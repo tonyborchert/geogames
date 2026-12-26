@@ -153,8 +153,8 @@ export type Question = QBase & (
   /** Marked point; the player names the city. */
   | { game: 'capital-name'; at: LngLat; territoryName: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
   | { game: 'city-locate'; cityName: string; territoryName: string; isCapital: boolean }
-  /** Great-circle line from origin, `lengthKm` long. Bands are distances from the line, best first; they get wider outward. */
-  | { game: 'line-city'; originName: string; origin: LngLat; bearing: number; lengthKm: number; minKmFromOrigin: number; bands: { km: number; score: number }[] }
+  /** A direction from a city: great circle from `origin`, `lengthKm` long (a quarter of the way round the earth). What counts is the angle off that direction as seen from the origin: best on the line, nothing at `halfAngle` degrees and beyond. */
+  | { game: 'line-city'; originName: string; origin: LngLat; bearing: number; lengthKm: number; minKmFromOrigin: number; halfAngle: number }
   | { game: 'territory-click'; name: string; borders: boolean }
   | { game: 'country-path'; from: string; to: string; optimal: number }
   | { game: 'city-path'; from: { name: string; at: LngLat; country: string }; to: { name: string; at: LngLat; country: string } }
