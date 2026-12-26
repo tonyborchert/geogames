@@ -108,6 +108,7 @@ export class RoomConnection {
       },
       next: () => this.send({ t: 'next' }),
       finish: () => this.finish(),
+      skipWaiting: () => this.send({ t: 'skip-waiting' }),
       dispose: () => this.leave(),
     };
   }

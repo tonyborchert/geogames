@@ -405,7 +405,7 @@ export class Globe {
       };
       const seen = (r: DOMRect) => r.left >= frame.left && r.right <= frame.right && r.top >= frame.top && r.bottom <= frame.bottom && !blocked.some((b) => over(r, b));
       const free = (visible: boolean) => sides.find((s) => { const r = place(s); return (!visible || seen(r)) && !taken.some((t) => t.of !== m && over(r, t.rect)); });
-      const side = free(true) ?? (plain ? undefined : sides.find((s) => seen(place(s)))) ?? free(false);
+      const side = free(true) ?? (plain ? undefined : sides.find((s) => seen(place(s))) ?? free(false));
       const rect = place(side ?? (plain ? sides[0]! : 'below'));
       if (side || !plain) taken.push({ of: m, rect }); else m.el.dataset.side = 'hidden';
     }

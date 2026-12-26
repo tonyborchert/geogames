@@ -46,7 +46,7 @@ function measure(stage: HTMLElement): Insets {
   if (!card) return { top: 64, right: 0, bottom: 0, left: 0 };
   if (!narrow) return { top: 64, right: 24, bottom: 24, left: Math.min(card.right - box.left, box.width * 0.6) };
   // A tall card leaves little room: then let the globe run under it instead of shrinking to a dot.
-  return { top: Math.min(card.bottom - box.top, box.height * 0.6), right: 0, bottom: 72, left: 0 };
+  return { top: Math.min(card.bottom - box.top, box.height * 0.66), right: 0, bottom: 72, left: 0 };
 }
 
 export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused }: StageProps) {

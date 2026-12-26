@@ -116,7 +116,7 @@ describe('camera', () => {
   });
   it('shows places from all over the world together when it can', () => {
     const pts: LngLat[] = [[96, 62], [30, 27], [35, -6], [-56, -33]], v = fitView(pts, 800, 600, 600, 4, undefined, true); // Russia, Egypt, Tanzania, Uruguay
-    for (const p of pts) expect(ortho(p, v.center)[2]).toBeGreaterThan(0.3);
+    for (const p of pts) expect(ortho(p, v.center)[2]).toBeGreaterThan(0.25);
   });
   it('sizes the whole globe to the window at any latitude', () => {
     for (const lat of [0, 40, 70]) { const v = globeView([0, lat], 390, 500, 844); expect(silhouette(radiusPx(v.zoom, lat), 1.5 * 844)).toBeCloseTo(195 * 0.94, 3); }

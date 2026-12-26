@@ -127,6 +127,22 @@ describe('rooms', () => {
     await a.phase('reveal', 1);
   });
 
+  it('lets those who answered move on without a silent player, but not at once', async () => {
+    const { port } = await serve({ limits: { skipWaitingMs: 400 } });
+    const [a, b] = await duo(port, cfg());
+    a.send({ t: 'start' });
+    await b.phase('question', 1);
+    b.send({ t: 'skip-waiting' }); // has not answered
+    b.answer({ type: 'skip' });
+    await b.until(() => b.view!.players[1]!.answered);
+    b.send({ t: 'skip-waiting' }); // too early
+    await sleep(500);
+    expect(a.view!.phase).toBe('question');
+    b.send({ t: 'skip-waiting' }); // not the host, and allowed
+    await a.phase('reveal', 1);
+    expect(a.view!.reveal!.results[a.me]!.score).toBe(0);
+  });
+
   it('keeps the round open while the last player reloads the page', async () => {
     const { port } = await serve({ limits: { roundGraceMs: 1200 } });
     const [a, b] = await duo(port, cfg());

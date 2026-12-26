@@ -7,7 +7,7 @@ export type SafeMsg =
   | { t: 'join'; v: number; name: string; room?: string; token?: string; instanceId?: string; avatar?: string }
   | { t: 'config'; config: unknown }
   | { t: 'answer'; questionId: string; answer: Answer }
-  | { t: 'start' | 'next' | 'finish' | 'lobby' | 'leave' | 'ping' };
+  | { t: 'start' | 'next' | 'skip-waiting' | 'finish' | 'lobby' | 'leave' | 'ping' };
 
 export const MAX_MESSAGE_BYTES = 32 * 1024;
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // no I, L, O
@@ -47,7 +47,7 @@ export function parseMessage(raw: string): SafeMsg | null {
       const answer = parseAnswer(x.answer);
       return answer && isStr(x.questionId, 200) ? { t: 'answer', questionId: x.questionId, answer } : null;
     }
-    case 'start': case 'next': case 'finish': case 'lobby': case 'leave': case 'ping': return { t: x.t };
+    case 'start': case 'next': case 'skip-waiting': case 'finish': case 'lobby': case 'leave': case 'ping': return { t: x.t };
     default: return null;
   }
 }

@@ -52,6 +52,7 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
   const { reveal, locked, submit, meId, view, assets: { byId, region } } = usePlay();
   const base = useRegionScene('q', q);
   const [assign, setAssign] = useState<Record<string, string>>({});
+  const [look, setLook] = useState<string | null>(null);
   const right = reveal?.solution.type === 'match' ? reveal.solution.assign : null;
   const answer = reveal?.results[meId]?.answer;
   const mine = reveal ? (answer?.type === 'match' ? answer.assign : {}) : assign;
@@ -60,7 +61,7 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
     ...base,
     fills: spots.map((t) => ({ id: t.id, color: '--map-highlight' })),
     marks: spots.map((t) => ({ id: t.id, kind: 'label', at: t.center, label: t.name, size: sizeDeg(t) })),
-    camera: reveal && spots.length ? { ...lookAt(q, 'r', spots.map((t) => t.center), closeUp(region, 9)), even: true } : base.camera,
+    camera: look && byId.has(look) ? lookAt(q, look, bboxPoints(byId.get(look)!.bbox), closeUp(region, 14)) : reveal && spots.length ? { ...lookAt(q, 'r', spots.map((t) => t.center), closeUp(region, 9)), even: true } : base.camera,
   });
   const name = (id?: string) => q.options.find((o) => o.id === id)?.label ?? '';
   // Each place belongs to one row, so choosing one that is already used swaps the two rows.
@@ -85,7 +86,7 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
               <tr key={r.rowId} className={right ? (ok ? 'right' : 'wrong') : ''}>
                 {q.stats.map((s, k) => <td key={s.id} className="num" data-label={unit(s) && unit(s) !== 'people' ? `${s.label}, ${unit(s)}` : s.label}>{cell(s, r.values[k] ?? null)}</td>)}
                 <td className="gg-assign">
-                  {right ? <span><Sign ok={!!ok} /><b>{name(right[r.rowId])}</b>{!ok && mine[r.rowId] && <s>{name(mine[r.rowId])}</s>}</span> : (
+                  {right ? <span><Sign ok={!!ok} /><button type="button" className="gg-link" title="Show on the globe" onClick={() => setLook(right[r.rowId]!)}>{name(right[r.rowId])}</button>{!ok && mine[r.rowId] && <s>{name(mine[r.rowId])}</s>}</span> : (
                     <select className="field" value={assign[r.rowId] ?? ''} disabled={locked} aria-label={`Place for row ${i + 1}`} onChange={(e) => set(r.rowId, e.target.value)}>
                       <option value="">Choose…</option>
                       {q.options.map((o) => { const used = Object.entries(assign).some(([row, id]) => id === o.id && row !== r.rowId); return <option key={o.id} value={o.id}>{o.label}{used ? ' (used)' : ''}</option>; })}

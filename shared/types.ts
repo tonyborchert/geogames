@@ -243,6 +243,8 @@ export interface GameClient {
   next(): void;
   /** Ends an endless game and shows results. Online: host only. */
   finish(): void;
+  /** Online, untimed questions: stop waiting for those who have not answered; they get no points for this round. */
+  skipWaiting?(): void;
   dispose(): void;
 }
 
@@ -266,6 +268,8 @@ export type ClientMsg =
   | { t: 'answer'; questionId: string; answer: Answer }
   | { t: 'next' }
   | { t: 'finish' }                          // host
+  /** Anyone who has answered, in an untimed question that has been open for a while: the others count as skipped. */
+  | { t: 'skip-waiting' }
   | { t: 'lobby' }                           // host: back to lobby
   | { t: 'leave' }
   | { t: 'ping' };

@@ -132,6 +132,9 @@ test('a player who goes back is told so and can return or leave; the host can en
 
   await a.getByRole('button', { name: 'Skip' }).click();
   await expect(a.getByText('Still waiting for Ben.')).toBeVisible({ timeout: 20_000 });
+  await a.getByRole('button', { name: 'Go on without Ben' }).click();
+  await expect(a.getByRole('button', { name: 'Next' })).toBeVisible();
+  await expect(b.getByRole('button', { name: 'Next' })).toBeVisible();
   await b.goBack();
   await bar.getByRole('button', { name: 'Leave' }).click();
   await expect(bar).toHaveCount(0);

@@ -29,11 +29,13 @@ export interface Limits {
   idleRoomMs: number;
   /** The next question starts by itself this long after a reveal. */
   autoNextMs: number;
+  /** An untimed question stays open at least this long before those who answered may move on without the others. */
+  skipWaitingMs: number;
 }
 export const DEFAULT_LIMITS: Limits = {
   maxPlayers: 16, maxRooms: 200, hostGraceMs: 10_000, roundGraceMs: 8_000, playerGraceMs: 120_000,
   seatSafeMs: 30_000, maxSeatsPerIp: 8,
-  emptyRoomMs: 5 * 60_000, idleRoomMs: 2 * 3600_000, autoNextMs: 12_000,
+  emptyRoomMs: 5 * 60_000, idleRoomMs: 2 * 3600_000, autoNextMs: 12_000, skipWaitingMs: 10_000,
 };
 
 /** Close codes the client understands: do not reconnect after these. */
@@ -63,6 +65,7 @@ class Room {
   emptySince: number | null = null;
   private view: SessionView | null = null;
   private revealAt: { round: number; at: number } | null = null;
+  private askedAt: { id: string; at: number } | null = null;
   private queued = false;
   private dead = false;
   // Game time stands still while nobody is connected, so a dropped network does not end a survival run.
@@ -183,6 +186,13 @@ class Room {
         if (this.session && this.view?.phase === 'question' && msg.questionId === this.session.questionId()) this.session.submit(id, msg.answer);
         return;
       case 'next': if (this.view?.phase === 'reveal') this.session?.next(id); return;
+      case 'skip-waiting': {
+        const v = this.session?.view();
+        if (!v || v.phase !== 'question' || v.msLeft !== null || !v.players.find((p) => p.id === id)?.answered) return;
+        if (!this.askedAt || this.askedAt.id !== v.question?.id || this.now() - this.askedAt.at < this.limits.skipWaitingMs) return;
+        for (const p of v.players) if (p.connected && !p.answered) this.session!.submit(p.id, { type: 'skip' });
+        return;
+      }
       case 'ping': conn.send(json({ t: 'pong' })); return;
     }
   }
@@ -231,6 +241,7 @@ class Room {
     // The session already hides these; a second lock, because leaking them would spoil the game.
     if (view.phase !== 'reveal' && view.phase !== 'finished') delete view.reveal;
     this.view = view;
+    if (view.phase === 'question' && view.question && this.askedAt?.id !== view.question.id) this.askedAt = { id: view.question.id, at: this.now() };
     if (view.phase !== 'reveal') this.revealAt = null;
     else if (this.revealAt?.round !== view.round) this.revealAt = { round: view.round, at: this.now() };
     return view;

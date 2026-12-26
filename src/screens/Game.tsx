@@ -103,7 +103,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
   }, [canPause, pause]);
 
   // Without a time limit one silent player holds everybody up; the server knows no "skip this player", only the end of the game.
-  const holding = !hotseat && canFinish && view.phase === 'question' && !clocked && !!me?.answered ? others.filter((p) => !p.answered) : [];
+  const holding = !hotseat && !!client.skipWaiting && view.phase === 'question' && !clocked && !!me?.answered ? others.filter((p) => !p.answered) : [];
   const holdKey = holding.length ? roundKey : '';
   useEffect(() => {
     setStuck(false);
@@ -146,7 +146,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
         <div className="veil solid"><div className="handover">{menu === '' && <><h2>Paused</h2><button className="btn primary big" autoFocus onClick={() => setAway(false)}>Continue</button></>}</div></div>
       )}
       {stuck && holding.length > 0 && (
-        <p className="notice lost" role="status"><span>Still waiting for {holding.map((p) => p.name).join(', ')}.</span><button className="btn small" onClick={() => setMenu('end')}>End the game</button></p>
+        <p className="notice lost" role="status"><span>Still waiting for {holding.map((p) => p.name).join(', ')}.</span><button className="btn small" onClick={() => client.skipWaiting?.()}>Go on without {holding.length > 1 ? 'them' : holding[0]!.name}</button></p>
       )}
       {view.phase === 'error' && (
         <div className="veil" role="alert"><div className="panel veil-card"><h2>The game stopped</h2><p>{view.error ?? 'Something went wrong.'}</p><button className="btn primary" onClick={onQuit}>Leave the game</button></div></div>

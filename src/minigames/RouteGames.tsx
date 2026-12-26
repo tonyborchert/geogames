@@ -98,6 +98,8 @@ function PathControls({ entry, onEnter, children }: { entry: Entry; onEnter?(): 
 }
 const Ends = ({ from, to }: { from: string; to: string }) => <><span className="gg-end"><Swatch color={SIDE.from} /><span>{from}</span></span> <span className="gg-to">to</span> <span className="gg-end"><Swatch color={SIDE.to} /><span>{to}</span></span></>;
 const nameMarks = (ids: string[], byId: Map<string, Territory>, color: (id: string) => string): Mark[] => ids.flatMap((id) => { const t = byId.get(id); return t ? [{ id: `n-${id}`, kind: 'label' as const, at: t.center, label: t.name, color: color(id), size: sizeDeg(t) }] : []; });
+/** The middle of a giant says nothing about where the route runs: Russia may be only Kaliningrad. */
+const centres = (ids: string[], byId: Map<string, Territory>): LngLat[] => ids.flatMap((id) => { const t = byId.get(id); return t && t.areaKm2 < 2e6 ? [t.center] : []; });
 const list = (ids: string[], byId: Map<string, Territory>) => (ids.length ? ids.map((id) => byId.get(id)?.name ?? id).join(', ') : 'nothing in between');
 
 export function CountryPath({ q }: { q: Q<'country-path'> }) {
@@ -119,7 +121,7 @@ export function CountryPath({ q }: { q: Q<'country-path'> }) {
     ...base, base: 'blank', members: undefined,
     fills: [...shown, q.from, q.to].map((id) => ({ id, color: tint(id) })),
     marks: nameMarks([q.from, q.to, ...shown], byId, tint),
-    camera: ends.length ? lookAt(q, reveal ? 'r' : 'q', [...ends, ...framed.flatMap((id) => byId.get(id) ?? [])].flatMap((t) => [t.center, ...(t === a || t === b ? bboxPoints(t.bbox) : [])]), closeUp(region, 14)) : base.camera,
+    camera: ends.length ? lookAt(q, reveal ? 'r' : 'q', [...ends.flatMap((t) => [t.center, ...bboxPoints(t.bbox)]), ...centres(framed, byId)], closeUp(region, 14)) : base.camera,
   });
   return (
     <Card title={<Ends from={a?.name ?? q.from} to={b?.name ?? q.to} />}
@@ -160,7 +162,7 @@ export function CityPath({ q }: { q: Q<'city-path'> }) {
       { id: 'from', kind: 'city', at: q.from.at, label: q.from.name, color: SIDE.from }, { id: 'to', kind: 'city', at: q.to.at, label: q.to.name, color: SIDE.to },
       ...nameMarks(shown, byId, tint),
     ],
-    camera: lookAt(q, reveal ? 'r' : 'q', [...straight, ...framed.flatMap((id) => { const t = byId.get(id); return t ? [t.center] : []; }), ...(best?.line ?? []), ...results.flatMap((r) => r.line)], closeUp(region, 8)),
+    camera: lookAt(q, reveal ? 'r' : 'q', [...straight, ...centres(framed, byId), ...(best?.line ?? route?.line ?? []), ...results.flatMap((r) => r.line)], closeUp(region, 8)),
   });
   return (
     <Card title={<Ends from={q.from.name} to={q.to.name} />}

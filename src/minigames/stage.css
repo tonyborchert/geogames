@@ -70,6 +70,7 @@
 .gg-end .gg-swatch { transform: translateY(1px); }
 .gg-to { color: var(--muted); font-weight: 400; font-size: .75em; margin: 0 .2em; }
 .gg-picked { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gg-picked .btn { flex: none; white-space: nowrap; }
 .gg-bands { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font-size: 13px; }
 .gg-bands li { display: grid; gap: 2px; }
 .gg-bands i { height: 10px; border-radius: 3px; background: var(--map-highlight); outline: 1px solid var(--line); outline-offset: 0; }
@@ -87,6 +88,7 @@
 .gg-table tr > :last-child { padding-right: 0; }
 .gg-assign { width: 190px; }
 .gg-assign > span { display: grid; grid-template-columns: 22px 1fr; gap: 0 8px; align-items: center; }
+.gg-assign .gg-link { margin: 0; text-align: left; font-weight: 700; }
 .gg-assign s { grid-column: 2; color: var(--muted); font-size: 14px; }
 
 /* ───────── Marks on the globe ───────── */
@@ -145,6 +147,8 @@
   .gg-row > .field { flex: 1 1 60%; min-width: 0; }
   /* Room for the globe: only the picked and the right choice matter once it is solved. */
   .gg-stage[data-phase=reveal] .gg-choice:disabled { display: none; }
+  .gg-stage[data-phase=reveal] .gg-flag { padding: 6px; }
+  .gg-stage[data-phase=reveal] .gg-flag img { height: 60px; }
   .gg-stage[data-phase=reveal] .gg-card.wide { max-height: 50%; }
   .gg-stage .maplibregl-ctrl-group { display: none; }
   .gg-stage .maplibregl-ctrl-attrib { max-width: 170px; }
