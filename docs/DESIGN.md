@@ -97,3 +97,5 @@ A game, not a manual. Every visible word has to earn its place: if the player wo
 - **Errors:** three or four words and one button.
 - Longer texts live only in Settings behind a line one has to open (sources, key for Street View).
 Limits, checked by a test that counts the visible words (without place names, player names and numbers): question 6, reveal 6, Home 8, Learn 20, Customize 25 beside the names of regions, results 8. Screen readers keep their full descriptions.
+
+**No circles round countries** (user: "just zoom in a bit"). A country that is asked about, answered or shown is never ringed, however small. The camera goes close enough that the filled shape itself is easy to see (at least about 60 px across on desktop, 48 px on a phone), with enough of its surroundings to tell where it is: for a tiny one that means a clearly closer view, and the player can zoom out. The same on reveal and in the review.
