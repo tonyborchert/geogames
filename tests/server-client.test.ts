@@ -74,6 +74,9 @@ describe('with a server', () => {
   });
 
   it('remembers a linked server only once the player has joined there, and keeps naming it', async () => {
+    // Development also looks on port 8787; a server that happens to run there must not decide this test.
+    const real = fetch;
+    vi.stubGlobal('fetch', (u: string, i?: RequestInit) => (String(u).includes(':8787') ? Promise.reject(new Error('none')) : real(u, i)));
     history.replaceState(null, '', '/?server=http://127.0.0.1:1&room=abcd');
     expect(await findServer()).toBeNull();
     expect(linkedRoom()).toBe('ABCD');
