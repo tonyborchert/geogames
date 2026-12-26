@@ -51,10 +51,10 @@ export function googlePanoResolver(): PanoResolver | undefined {
     if (bad) return null;
     const { StreetViewService } = await loadStreetView();
     const service = new StreetViewService();
-    // Official Google outdoor coverage first; user photospheres cannot be walked and are often indoors.
-    for (const [sources, radius] of [[['google', 'outdoor'], 5_000], [['google', 'outdoor'], 50_000], [['outdoor'], 50_000]] as const) {
+    // Google's own street pictures only; what users upload is often indoors and cannot be walked.
+    for (const radius of [5_000, 50_000]) {
       try {
-        const { data } = await service.getPanorama({ location: { lat, lng }, radius, sources: [...sources], preference: 'best' as google.maps.StreetViewPreference });
+        const { data } = await service.getPanorama({ location: { lat, lng }, radius, sources: ['google', 'outdoor'] as unknown as google.maps.StreetViewSource[], preference: 'best' as google.maps.StreetViewPreference });
         const at = data.location?.latLng, pano = data.location?.pano;
         if (pano && at) return { pano, at: [at.lng(), at.lat()] };
       } catch { /* nothing within this radius */ }

@@ -35,6 +35,9 @@ export function Streetview({ q }: { q: Q<'streetview'> }) {
   const { pin, confirm } = usePin(q);
   const [failed, setFailed] = useState(!q.pano || !streetViewReady());
   const [open, setOpen] = useState(false); // phones: the globe in the corner is large while in use
+  // A mouse still resting where the last button was must not blow the globe up over a new scene.
+  const [awake, setAwake] = useState(false);
+  useEffect(() => { const on = () => setAwake(true); addEventListener('pointermove', on, { once: true }); addEventListener('keydown', on, { once: true }); return () => { removeEventListener('pointermove', on); removeEventListener('keydown', on); }; }, []);
   const narrow = useNarrow();
   const want = reveal ? 'full' : 'corner';
   useEffect(() => { if (layout !== want) setLayout(want); }, [layout, want, setLayout]);
@@ -45,7 +48,7 @@ export function Streetview({ q }: { q: Q<'streetview'> }) {
   useEffect(() => { if (!leave) return; const t = setTimeout(moveOn, 700); return () => clearTimeout(t); }, [leave]); // eslint-disable-line react-hooks/exhaustive-deps
   const big = narrow && open;
   return <>
-    {!reveal && <div className="gg-photo-box">{!failed && <Panorama pano={q.pano!} onFail={() => setFailed(true)} />}</div>}
+    {!reveal && <div className="gg-photo-box" data-awake={awake || undefined}>{!failed && <Panorama pano={q.pano!} onFail={() => setFailed(true)} />}</div>}
     <Card title={reveal ? 'It was here' : failed ? 'This scene did not load' : 'Where are you?'}>
       {failed && !locked && <button type="button" className="btn primary gg-confirm" onClick={moveOn}>Move on</button>}
     </Card>

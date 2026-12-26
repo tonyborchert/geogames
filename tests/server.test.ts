@@ -462,18 +462,23 @@ describe('http', () => {
 });
 
 describe('street view lookup', () => {
+  const at = { lat: 1, lng: 2 }, user = { status: 'OK', pano_id: 'user', copyright: '© Google Fan', location: at }, car = { status: 'OK', pano_id: 'car', copyright: '© Google', location: at };
   const fake = (...replies: object[]) => {
     const urls: string[] = [];
     const f = (async (u: string) => { urls.push(u); return Response.json(replies[Math.min(urls.length, replies.length) - 1]); }) as unknown as typeof fetch;
     return { f, urls };
   };
-  const at = { lat: 1, lng: 2 };
-  it('widens the search and prefers official pictures', async () => {
-    const { f, urls } = fake({ status: 'ZERO_RESULTS' }, { status: 'OK', pano_id: 'user', copyright: '© Somebody', location: at }, { status: 'OK', pano_id: 'car', copyright: '© Google', location: at });
+  it('searches around the point until it finds one of Google\'s own pictures', async () => {
+    const { f, urls } = fake({ status: 'ZERO_RESULTS' }, user, user, user, car);
     expect(await googlePanos('K', f).resolve([2, 1])).toEqual({ pano: 'car', at: [2, 1] });
-    expect(urls).toHaveLength(3);
     expect(urls[0]).toContain('location=1%2C2');
-    expect(urls[0]).toContain('source=outdoor');
+    expect(new Set(urls.map((u) => new URL(u).searchParams.get('location'))).size).toBe(9);
+    expect(urls.every((u) => u.includes('source=outdoor') && Number(new URL(u).searchParams.get('radius')) <= 1000)).toBe(true);
+  });
+  it('never offers what somebody uploaded, and stays on the globe near its edges', async () => {
+    const { f, urls } = fake(user);
+    expect(await googlePanos('K', f).resolve([179.99, 89.9])).toBeNull();
+    for (const u of urls) { const [lat, lng] = new URL(u).searchParams.get('location')!.split(',').map(Number); expect(Math.abs(lat!)).toBeLessThanOrEqual(90); expect(Math.abs(lng!)).toBeLessThanOrEqual(180); }
   });
   it('turns itself off when the key is refused', async () => {
     const { f, urls } = fake({ status: 'REQUEST_DENIED' });
@@ -481,6 +486,6 @@ describe('street view lookup', () => {
     expect(await p.resolve([2, 1])).toBeNull();
     expect(p.ok).toBe(false);
     await p.resolve([2, 1]);
-    expect(urls).toHaveLength(1);
+    expect(urls).toHaveLength(2); // the first pair of searches, and nothing afterwards
   });
 });
