@@ -98,13 +98,15 @@ export interface MinigameMeta {
   regionKinds: Region['kind'][];
   /** Default seconds per question in timed play. */
   seconds: number;
+  /** 1 easy and quick … 3 hard or slow. Decides when survival asks it and what it is worth. */
+  level: 1 | 2 | 3;
 }
 
 export type AnswerMode = 'type' | 'choice' | 'map';
 
 // ───────────────────────── Game configuration ─────────────────────────
 
-/** survival: draining energy, harder over time, no reveal between questions. casual: no clock, endless. versus: fixed rounds, highest score wins. learn: every item until mastered, repeats misses. */
+/** survival: draining energy, harder over time, the solution shown briefly between questions (moves on by itself). casual: no clock, endless. versus: fixed rounds, highest score wins. learn: every item until mastered, repeats misses. */
 export type GameMode = 'survival' | 'casual' | 'versus' | 'learn';
 
 export interface GameConfig {
@@ -140,23 +142,20 @@ export interface Profile { id: string; name: string; config: GameConfig }
 interface QBase { id: string; regionId: string }
 export interface Choice { id: string; label: string }
 
-/** World map only: which side of the earth the globe starts on (`VIEWS` in shared/views.ts), so that nobody has to drag round the planet first. */
-export type StartView = 0 | 1 | 2;
-
 export type Question = QBase & (
   /** A Google Street View scene to look around in. `at` is where it was taken; clients must not show it before the reveal. */
   | { game: 'streetview'; at: LngLat; pano: string }
-  | { game: 'flag-name'; flag: string; answerMode: AnswerMode; choices?: Choice[]; view?: StartView }
+  | { game: 'flag-name'; flag: string; answerMode: AnswerMode; choices?: Choice[] }
   /** Highlight this territory on the globe. Clients must not label it. */
   | { game: 'territory-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
   /** Only this shape, alone and filling the view: no neighbours, no coastlines, no position hint. The reveal shows it in place. */
   | { game: 'outline-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
   /** Marked point; the player names the city. */
   | { game: 'capital-name'; at: LngLat; territoryName: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
-  | { game: 'city-locate'; cityName: string; territoryName: string; isCapital: boolean; view?: StartView }
+  | { game: 'city-locate'; cityName: string; territoryName: string; isCapital: boolean }
   /** Great-circle line from origin, `lengthKm` long. Bands are distances from the line, best first; they get wider outward. */
   | { game: 'line-city'; originName: string; origin: LngLat; bearing: number; lengthKm: number; minKmFromOrigin: number; bands: { km: number; score: number }[] }
-  | { game: 'territory-click'; name: string; borders: boolean; view?: StartView }
+  | { game: 'territory-click'; name: string; borders: boolean }
   | { game: 'country-path'; from: string; to: string; optimal: number }
   | { game: 'city-path'; from: { name: string; at: LngLat; country: string }; to: { name: string; at: LngLat; country: string } }
   | { game: 'stat-guess'; territoryId: string; territoryName: string; stat: StatDef; year?: number }
@@ -229,11 +228,11 @@ export interface SessionView {
   reveal?: Reveal;
   /** Ordered as joined. In non-versus modes with several players the team shares the best answer of each round. */
   players: PlayerState[];
-  /** survival only: how the previous question went, for a brief flash while the next one is already running. */
+  /** survival only: how the previous question went, for the feedback on the bar during and after the brief reveal. */
   last?: { questionId: string; score: number; correct: boolean; delta: number };
   /** survival only, once finished: every question asked with its solution and answers, in order. */
   history?: { question: Question; reveal: Reveal }[];
-  /** survival only. Drains at `drainPerSec` while phase === 'question'. Starts at 100, capped at `max`. */
+  /** survival only. Drains at `drainPerSec` while phase === 'question'; stands still (0) during the reveal. Starts at 100, capped at `max`. */
   energy?: {
     value: number; max: number; drainPerSec: number; lastDelta: number;
     /** From right answers in a row: how much the next right answer is multiplied by (1 = no boost), and progress 0..1 to the next level (1 at the top level). */

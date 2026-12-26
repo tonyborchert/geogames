@@ -169,3 +169,12 @@ The public site never contains a key. The game server hands one to the clients t
 
 ## Map detail grows with zoom (user feedback)
 `geo/world.topo.json` stays small for a quick start. Finer shapes load on demand when the player zooms in and replace the coarse ones without flicker, gaps between neighbours, or a change of colours, hover or hit results. At every zoom a player can reach, coasts and borders look smooth, small countries included. Same for the subdivision maps.
+
+## Fourth pass: user feedback after playing (overrides everything above)
+1. **Energy bar.** One plain, thick bar and nothing inside or beneath it: the three small boost bars are gone, no marks, no black end cap. The boost is a badge (×1.25, ×1.5, ×2) at the end of the bar that appears only while there is one, and the bar itself glows with it.
+2. **Every minigame has a known difficulty.** "Outline" (shape alone) is much harder than "Name it" (marked on the map). `MINIGAMES[id].level` (1 easy and quick … 3 hard or slow) drives both when a game is asked in survival and what it is worth.
+3. **Easy at the start, then harder.** Survival begins with level 1 games about the best-known places. Level 2 comes in after a few questions, level 3 later; places become less known at the same time. If only hard games were chosen, they start with the best-known places.
+4. **Reward follows effort.** Energy won = what the level is worth × how good the answer was × boost. Easy, quick games give clearly less than hard or slow ones. Versus points follow the same levels.
+5. **Closer is better.** In games that measure distance (Pin the city, Where am I?, On the line, Figures) the reward grows smoothly up to a clearly bigger one for a near-perfect answer; only a really poor answer costs energy.
+6. **The solution is always shown briefly before the next question,** in survival too: about 1 s after a right answer, about 2 s after a wrong one. It moves on by itself; Enter, click or tap moves on at once. Energy stands still meanwhile (`drainPerSec` 0) while the gain or loss runs on the bar. This is no pause a player can ask for. Survival uses the normal `reveal` phase for it.
+7. **Random start position.** "Find it", "Pin the city" and flags answered on the map start at a random position of the world, unrelated to the answer. The `view` hint is gone; the client picks the position from the question id, so everybody online gets the same one. Regions that fit the screen still start centred.
