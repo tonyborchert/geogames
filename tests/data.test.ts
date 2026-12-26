@@ -254,8 +254,9 @@ describe('city quality', () => {
 });
 
 /** Countries whose subdivisions all have a usable flag (or one that shows their name, NAME_ON_FLAG). The pending ones are still being fetched from Wikimedia Commons. */
-const COMPLETE_FLAGS = ['ARG', 'AUS', 'AUT', 'BRA', 'CAN', 'CHE', 'COL', 'DEU', 'ESP', 'ITA', 'JPN', 'MEX', 'NLD', 'POL', 'USA'];
-const PENDING_FLAGS = ['IDN', 'KOR', 'NOR', 'RUS', 'SWE'];
+const COMPLETE_FLAGS = ['ARG', 'AUS', 'AUT', 'BRA', 'CAN', 'CHE', 'COL', 'DEU', 'ESP', 'IDN', 'ITA', 'JPN', 'KOR', 'MEX', 'NLD', 'NOR', 'POL', 'RUS', 'SWE', 'USA'];
+/** Hiroshima: no file with a stated licence. Jeonnam-Gwangju, merged in July 2026: Wikidata knows no flag yet. */
+const NO_USABLE_FLAG = new Set(['JP-34', 'KR-46']);
 
 describe('flags', () => {
   const all = files.flatMap((f) => f.list);
@@ -275,13 +276,16 @@ describe('flags', () => {
   });
   it('cover every sovereign country and the countries listed as complete', () => {
     for (const c of world.countries) if (c.tier < 3) expect(c.flag, c.id).toBeTruthy();
-    const missing = (c: string) => subs.get(c)!.territories.filter((t) => !t.flag && !NAME_ON_FLAG.has(t.id)).map((t) => t.id);
+    const missing = (c: string) => subs.get(c)!.territories.filter((t) => !t.flag && !NAME_ON_FLAG.has(t.id) && !NO_USABLE_FLAG.has(t.id)).map((t) => t.id);
     for (const c of COMPLETE_FLAGS) expect(missing(c), c).toEqual([]);
-    // Once a pending country is complete it belongs in the other list.
-    for (const c of PENDING_FLAGS) expect(missing(c), c).not.toEqual([]);
   });
   it('never show the name they ask for', () => {
     expect(all.filter((t) => t.flag && NAME_ON_FLAG.has(t.id)).map((t) => t.id)).toEqual([]);
+  });
+  it('credits every subdivision flag with a licence', () => {
+    const credits = read<Record<string, { file: string; licence: string }>>('flags/credits.json');
+    const flagged = [...subs.values()].flatMap((s) => s.territories).filter((t) => t.flag).map((t) => t.id);
+    expect(flagged.filter((id) => !credits[id]?.licence)).toEqual([]);
   });
   it('are well-formed SVG', () => {
     const { window } = new JSDOM('');

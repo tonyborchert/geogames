@@ -1,0 +1,1 @@
+{"type":"Topology","transform":{"scale":[0.00005,0.00005],"translate":[118.1387,-26.2363]},"arcs":[[[0,0],[0,112500],[112500,0],[0,-112500],[-112500,0]]],"objects":{"territories":{"type":"GeometryCollection","geometries":[{"type":"MultiPolygon","id":"AUS","arcs":[[[0]]]}]},"lines":{"type":"GeometryCollection","geometries":[]}}}

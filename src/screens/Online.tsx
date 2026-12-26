@@ -2,34 +2,34 @@ import { useEffect, useState } from 'react';
 import { linkedRoom } from '../net/serverUrl.ts';
 import { go, useApp } from '../ui/app.ts';
 import { Page } from '../ui/bits.tsx';
+import { Icon } from '../ui/icons.tsx';
 import { playerName, savePlayerName } from '../ui/setup.ts';
 
 export function Online() {
-  const { server, setup, join } = useApp();
-  const [name, setName] = useState(() => playerName() || setup.names[0] || '');
+  const { server, setups: { versus }, join } = useApp();
+  const [name, setName] = useState(() => playerName() || versus.names[0] || '');
   const [code, setCode] = useState(() => linkedRoom() ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { if (server === null) go('#/'); }, [server]);
-  if (!server) return <p className="wait" role="status">Looking for the server…</p>;
+  if (!server) return <p className="wait" role="status">Looking…</p>;
   const connect = async (room?: string) => {
     savePlayerName(name.trim());
     setBusy(true); setError('');
-    try { await join({ name: name.trim() || 'Player', ...(room ? { room } : {}) }, room ? undefined : { ...setup.config, mode: 'versus' }); }
+    try { await join({ name: name.trim() || 'Player', ...(room ? { room } : {}) }, room ? undefined : versus.config); }
     catch (e) { setError(e instanceof Error ? explain(e) : 'That did not work.'); setBusy(false); }
   };
   return (
-    <Page title="Play online">
+    <Page title="Online">
       <main className="narrow stack">
         {server.foreign && (server.source === 'link'
-          ? <p className="notice">This link connects you to the server <b className="num">{new URL(server.url).host}</b>. Go on only if you trust who sent it.</p>
-          : <p className="notice">You are still using the server <b className="num">{new URL(server.url).host}</b> from an earlier visit. You can forget it in the settings.</p>)}
+          ? <p className="notice">Server from this link: <b className="num">{new URL(server.url).host}</b>. Only join if you trust the sender.</p>
+          : <p className="notice">Saved server: <b className="num">{new URL(server.url).host}</b> <a href="#/settings">Change</a></p>)}
         <div className="panel">
           <label className="label" htmlFor="o-name">Your name</label>
           <input id="o-name" className="field" maxLength={24} value={name} placeholder="Player" onChange={(e) => setName(e.target.value)} />
         </div>
         <form className="panel" onSubmit={(e) => { e.preventDefault(); if (code.length === 4) void connect(code); }}>
-          <h2>Join a room</h2>
           <label className="label" htmlFor="o-code">Room code</label>
           <div className="row">
             <input id="o-code" className="field code num" autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="ABCD" value={code}
@@ -37,13 +37,8 @@ export function Online() {
             <button className={`btn ${code.length === 4 ? 'primary' : ''}`} disabled={busy || code.length !== 4}>Join</button>
           </div>
         </form>
-        <div className="panel">
-          <h2>Open a room</h2>
-          <p className="muted">You get a code and a link to send. You choose what is played.</p>
-          <button className={`btn ${code.length === 4 ? '' : 'primary'}`} disabled={busy} onClick={() => void connect()}>Create a room</button>
-        </div>
+        <button className={`btn big ${code.length === 4 ? '' : 'primary'}`} disabled={busy} onClick={() => void connect()}><Icon name="plus" />Create room</button>
         <p role="alert" className={error ? 'stop' : 'sr-only'}>{error}</p>
-        <p className="hint">Server: <span className="num">{server.url}</span></p>
       </main>
     </Page>
   );
@@ -51,13 +46,13 @@ export function Online() {
 
 export function explain(e: Error & { reason?: string }): string {
   switch (e.reason) {
-    case 'no-room': return 'There is no room with that code. It may have closed.';
+    case 'no-room': return 'No room with that code.';
     case 'full': return 'That room is full.';
-    case 'version': return 'This page and the server have different versions. Reload the page.';
-    case 'unreachable': return 'The server does not answer. Try again in a moment.';
-    case 'replaced': return 'You opened this room in another tab.';
-    case 'idle': return 'The room was closed because nobody was playing.';
-    case 'rate': return 'Too many messages were sent. Join again in a moment.';
+    case 'version': return 'New version. Reload the page.';
+    case 'unreachable': return 'No answer. Try again.';
+    case 'replaced': return 'Open in another tab.';
+    case 'idle': return 'Nobody was playing.';
+    case 'rate': return 'Too fast. Join again.';
     default: return e.message || 'That did not work.';
   }
 }

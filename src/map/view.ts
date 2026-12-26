@@ -1,4 +1,4 @@
-import type { LngLat, Region } from '@shared/types';
+import type { LngLat, Region, Territory } from '@shared/types';
 
 /** Camera maths for a north-up globe. MapLibre keeps ground scale equal to Mercator at the centre latitude, hence the cos(lat). */
 const RAD = Math.PI / 180;
@@ -88,6 +88,10 @@ export function regionView(region: Pick<Region, 'kind' | 'center' | 'zoom'>, w: 
 }
 /** Least half-width in degrees worth showing in a region: close-ups in Switzerland must be closer than in Europe. */
 export const closeUp = (region: Pick<Region, 'zoom'>, most: number) => Math.min(most, (0.35 * 267) / 2 ** region.zoom);
+
+/** The same for one place: a tiny one with land neighbours is shown from near enough to see its shape. An island needs its sea around it to be told apart. */
+export const around = (t: Pick<Territory, 'areaKm2' | 'neighbors'>, region: Pick<Region, 'zoom'>, most: number) =>
+  Math.min(closeUp(region, most), t.neighbors.length ? (35 * Math.sqrt(Math.max(t.areaKm2, 0.01))) / 111.2 : Infinity);
 
 export function bboxPoints([w, s, e, n]: [number, number, number, number]): LngLat[] {
   const east = e < w ? e + 360 : e, mid = (w + east) / 2;

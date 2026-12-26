@@ -9,9 +9,9 @@
 .gg-shade { width: calc(var(--d, 0px) + 1px); height: calc(var(--d, 0px) + 1px); background: radial-gradient(circle closest-side, transparent 78%, color-mix(in oklab, var(--map-atmosphere) 18%, transparent) 92%, color-mix(in oklab, var(--map-atmosphere) 60%, transparent)); }
 
 /* ───────── Card ───────── */
-.gg-card { position: absolute; z-index: 3; left: 20px; top: 76px; width: 360px; display: grid; gap: var(--gap); }
+.gg-card { position: absolute; z-index: 3; left: 20px; top: calc(var(--hud-h, 64px) + 12px); width: 360px; display: grid; gap: var(--gap); }
 .gg-card > div:empty { display: none; }
-.gg-card.wide { width: min(620px, 55%); max-height: calc(100% - 100px); overflow: auto; }
+.gg-card.wide { width: min(620px, 55%); max-height: calc(100% - var(--hud-h, 64px) - 36px); overflow: auto; }
 .gg-title { margin: 0; font-family: var(--font-display); font-weight: var(--x-display-weight, 700); letter-spacing: var(--x-display-track, 0); font-size: 26px; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
 .gg-note, .gg-wait, .gg-read { margin: 0; color: var(--muted); font-size: 15px; }
 .gg-card .bad { color: var(--bad); }
@@ -115,26 +115,60 @@
 /* ───────── Picture rounds ───────── */
 .gg-photo-box, .gg-photo { position: absolute; inset: 0; background: var(--map-space); }
 .gg-photo-error, .gg-error { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; width: min(420px, calc(100% - 32px)); }
-.gg-stage[data-layout=hidden] .gg-frame { visibility: hidden; }
 .gg-stage[data-layout=corner] .gg-frame { z-index: 2; inset: auto 20px 136px auto; width: 340px; height: 250px; border-radius: var(--r); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
-.gg-corner-foot { position: absolute; z-index: 2; right: 20px; bottom: 80px; width: 340px; background: var(--surface); border-radius: var(--r-sm); }
-.gg-stage[data-layout=corner]:has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) :is(.gg-frame, .gg-corner-foot) { width: min(50%, 640px); }
-.gg-stage[data-layout=corner]:has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) .gg-frame { height: min(62%, 540px); }
+.gg-corner-foot { position: absolute; z-index: 2; right: 20px; bottom: 80px; width: 340px; display: flex; gap: 8px; }
+.gg-corner-foot .btn:first-child:not(:only-child) { flex: none; }
 .gg-stage[data-layout=corner] .gg-frame .maplibregl-ctrl-bottom-left { display: none; }
+@media (min-width: 761px) {
+  .gg-stage[data-layout=corner]:has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) :is(.gg-frame, .gg-corner-foot) { width: min(50%, 640px); }
+  .gg-stage[data-layout=corner]:has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) .gg-frame { height: min(62%, 540px); }
+}
+.gg-corner-foot .btn:disabled { opacity: 1; background: var(--surface); color: var(--muted); }
+.gg-corner-open { position: absolute; z-index: 3; right: 10px; bottom: 92px; width: 116px; height: 116px; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
 
-/* MapLibre's own controls, in theme colours */
+/* ───────── Zoom ───────── */
+.gg-zoom { position: absolute; z-index: 2; right: 12px; top: 50%; translate: 0 -50%; display: grid; }
+.gg-zoom .btn { width: 44px; height: 44px; }
+.gg-zoom .btn:first-child { border-end-start-radius: 0; border-end-end-radius: 0; }
+.gg-zoom .btn:last-child { border-start-start-radius: 0; border-start-end-radius: 0; }
+.gg-stage[data-layout=corner] .gg-zoom, .gg-stage:has([data-bare]) .gg-zoom { display: none; }
+[data-bare] .maplibregl-canvas { cursor: default; }
+
+/* ───────── Feel ───────── Transform and opacity only; the pins and lines on the globe move in globe.ts. */
+.gg-card { animation: gg-in var(--t-move, .26s) var(--ease-spring, cubic-bezier(.3, 1.4, .5, 1)) both; }
+.gg-card[data-verdict=no] { animation: gg-shake .38s ease-in-out; }
+.gg-card[data-verdict=ok] { animation: gg-yes .36s var(--ease-spring, cubic-bezier(.3, 1.4, .5, 1)); }
+.gg-card .gg-sign, .gg-points b { animation: gg-pop var(--t-pop, .34s) .12s var(--ease-spring, cubic-bezier(.3, 1.6, .5, 1)) both; }
+.gg-choice.picked, .gg-choice.right { animation: gg-lock var(--t-pop, .3s) var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)); }
+.gg-chips li { animation: gg-pop .28s var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)) both; }
+.gg-results li { animation: gg-in .3s ease-out both; }
+.gg-results li:nth-child(2) { animation-delay: .08s; } .gg-results li:nth-child(3) { animation-delay: .16s; } .gg-results li:nth-child(n + 4) { animation-delay: .24s; }
+.gg-table tr:is(.right, .wrong) .gg-assign > span { animation: gg-pop .34s calc(.15s + var(--i) * .2s) var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)) both; transform-origin: 0 50%; }
+.gg-table tr:is(.right, .wrong) .gg-sign { animation-delay: calc(.2s + var(--i) * .2s); }
+.gg-mark[data-kind=target]::before, .gg-mark[data-perfect]::after { content: ''; position: absolute; inset: -34px; border-radius: 50%; border: 5px solid var(--mark); opacity: 0; animation: gg-burst calc(.5s + var(--power) * .5s) .8s cubic-bezier(.15, .7, .3, 1); --to: calc(.7 + var(--power) * 2.1); }
+.gg-mark[data-perfect]::after { animation-delay: 1s; border-width: 9px; }
+@keyframes gg-in { from { opacity: 0; transform: translateY(-10px); } }
+@keyframes gg-pop { from { opacity: 0; transform: scale(.4); } }
+@keyframes gg-lock { 0% { transform: scale(.94); } 60% { transform: scale(1.025); } }
+@keyframes gg-yes { 40% { transform: scale(1.02); } }
+@keyframes gg-shake { 15%, 55% { transform: translateX(-7px); } 35%, 75% { transform: translateX(6px); } 90% { transform: translateX(-2px); } }
+@keyframes gg-burst { from { opacity: 1; transform: scale(.2); } to { opacity: 0; transform: scale(var(--to)); } }
+
+/* Survival: how the last answer went, where it was given, while the next question is already up. */
+.gg-pulse { position: absolute; z-index: 2; width: 0; height: 0; pointer-events: none; --c: var(--good); animation: gg-out .7s ease-out both; }
+.gg-pulse.no { --c: var(--bad); }
+.gg-pulse::before { content: ''; position: absolute; inset: -42px; border-radius: 50%; border: 6px solid var(--c); animation: gg-ring .6s cubic-bezier(.2, .7, .3, 1) both; }
+.gg-pulse .gg-sign { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; }
+@keyframes gg-ring { from { transform: scale(.2); } to { transform: scale(1.25); } }
+@keyframes gg-out { 0%, 55% { opacity: 1; } to { opacity: 0; } }
+
+/* MapLibre's own control, in theme colours */
 .gg-stage .maplibregl-ctrl-attrib { background: color-mix(in oklab, var(--surface) 80%, transparent); color: var(--text); font: 11px/1.5 var(--font); border-radius: 0 var(--r-sm) 0 0; }
 .gg-stage .maplibregl-ctrl-attrib a { color: inherit; }
-.gg-stage .maplibregl-ctrl-group { background: var(--surface); box-shadow: 0 0 0 1px var(--line); border-radius: var(--r-sm); overflow: hidden; }
-.gg-stage .maplibregl-ctrl-group button { width: 40px; height: 40px; }
-.gg-stage .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line); }
-.gg-stage .maplibregl-ctrl-group .maplibregl-ctrl-icon { background-image: none !important; display: grid; place-items: center; font-size: 22px; line-height: 1; color: var(--text); }
-.gg-stage .maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon::before { content: '+'; }
-.gg-stage .maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon::before { content: '−'; }
 
 @media (max-width: 760px) {
-  .gg-card, .gg-card.wide { left: 10px; right: 10px; top: 70px; width: auto; padding: 14px; gap: 10px; }
-  .gg-card.wide { max-height: calc(100% - 154px); }
+  .gg-card, .gg-card.wide { left: 10px; right: 10px; top: calc(var(--hud-h, 64px) + 6px); width: auto; padding: 14px; gap: 10px; }
+  .gg-card.wide { max-height: calc(100% - var(--hud-h, 64px) - 90px); }
   .gg-title { font-size: 21px; }
   .gg-flag { padding: 8px; }
   .gg-flag img { height: 110px; }
@@ -150,9 +184,12 @@
   .gg-stage[data-phase=reveal] .gg-flag { padding: 6px; }
   .gg-stage[data-phase=reveal] .gg-flag img { height: 60px; }
   .gg-stage[data-phase=reveal] .gg-card.wide { max-height: 50%; }
-  .gg-stage .maplibregl-ctrl-group { display: none; }
-  .gg-stage .maplibregl-ctrl-attrib { max-width: 170px; }
-  .gg-stage[data-game=streetview]:not([data-phase=reveal]) .gg-photo .maplibregl-ctrl-attrib { max-width: calc(100vw - 230px); }
+  .gg-stage .maplibregl-ctrl-attrib { max-width: calc(100vw - 84px); font-size: 10px; }
+  .gg-zoom { right: 8px; top: auto; bottom: 76px; translate: none; }
+  .gg-zoom .btn { width: 48px; height: 48px; }
+  .gg-stage[data-layout=corner] .gg-frame { inset: auto 10px 92px auto; width: 116px; height: 116px; }
+  .gg-corner-foot.big { left: 10px; right: 10px; width: auto; bottom: 92px; }
+  .gg-stage[data-layout=corner]:has(.gg-corner-foot.big) .gg-frame { left: 10px; width: auto; height: 52%; bottom: 150px; }
 }
 @media (max-width: 560px) {
   .gg-table thead { display: none; }

@@ -1,8 +1,11 @@
 /*
- * The four designs, each in light and dark. Every colour in the app comes from here (docs/DESIGN.md).
+ * The eight designs, each in light and dark. Every colour in the app comes from here (docs/DESIGN.md).
  * Selectors are plain attributes, not :root, so a design preview can carry its own data-design/data-mode anywhere in the page.
- * --line reaches 3:1 because it outlines controls; use --rule for dividers. --x-* are private to src/ui and hold shape, not colour choices.
+ * --line reaches 3:1 because it outlines controls; use --rule for dividers. --x-* are private to src/ui: shape, and the materials that designs.css builds from. --map-shelf is optional: a band of shallow water along the coasts.
+ * --map-shape colours a country that stands alone in the sea; where the highlight is readable there, it is the highlight.
  */
+
+[data-design] { --map-shape: var(--map-highlight); }
 
 /* ───────────── Meridian: modern, calm, precise ───────────── */
 [data-design='meridian'] {
@@ -58,7 +61,7 @@
   --good: #3cc98a; --good-text: #04170e; --bad: #ff8266; --bad-text: #230801; --warn: #ffc629; --warn-text: #14221b;
   --path-start: #ffc629; --path-end: #62bcec; --path-none: #8b9da2;
   --map-space: #051820; --map-atmosphere: #2f6474; --map-sea: #124252; --map-land: #ece5d3; --map-land-alt: #d9d0b8; --map-border: #7a745e;
-  --map-highlight: #0f7a4b; --map-label: #0a1d24; --map-label-bg: #f3efe4;
+  --map-highlight: #0f7a4b; --map-shape: #ece5d3; --map-label: #0a1d24; --map-label-bg: #f3efe4;
   --shadow: 0 3px 0 rgb(0 0 0 / .35);
 }
 
@@ -105,7 +108,7 @@
   --good: #00766b; --good-text: #ffffff; --bad: #c0184f; --bad-text: #ffffff; --warn: #ffc838; --warn-text: #25132f;
   --path-start: #b83800; --path-end: #4a1fb0; --path-none: #4f716c;
   --map-space: #d9f4e8; --map-atmosphere: #ffffff; --map-sea: #7ed8c9; --map-land: #fff6e3; --map-land-alt: #ffe6b8; --map-border: #6b4a5c;
-  --map-highlight: #d44a00; --map-label: #25132f; --map-label-bg: #ffffff;
+  --map-highlight: #d44a00; --map-shape: #b83800; --map-label: #25132f; --map-label-bg: #ffffff;
   --shadow: 0 5px 0 #a9dccb;
 }
 [data-design='orbit'][data-mode='dark'] {
@@ -115,8 +118,129 @@
   --good: #41dbc3; --good-text: #04201c; --bad: #ff86a3; --bad-text: #2c0411; --warn: #ffd24a; --warn-text: #231029;
   --path-start: #ffc24a; --path-end: #cdb4ff; --path-none: #7fa3a4;
   --map-space: #17091b; --map-atmosphere: #8a4796; --map-sea: #0b5c60; --map-land: #ffe0b0; --map-land-alt: #f6c98c; --map-border: #7a4a3c;
-  --map-highlight: #a02d92; --map-label: #231029; --map-label-bg: #fff4e8;
+  --map-highlight: #a02d92; --map-shape: #ffe0b0; --map-label: #231029; --map-label-bg: #fff4e8;
   --shadow: 0 5px 0 #180a1d;
+}
+
+/* ───────────── Autobahn: motorway ───────────── */
+[data-design='autobahn'] {
+  --r: 8px; --r-sm: 6px; --border-w: 2px; --gap: 12px;
+  --font: 'Barlow', system-ui, sans-serif; --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif; --mono: 'Barlow', system-ui, sans-serif;
+  --x-display-weight: 600; --x-display-track: 0em; --x-label-weight: 600;
+  --x-sign: #0b4ea2; --x-sign-text: #ffffff;
+  --x-panel: inset 0 0 0 1px var(--rule), var(--shadow);
+  --x-btn: inset 0 0 0 1.5px var(--line); --x-btn-primary: inset 0 0 0 2px var(--accent), inset 0 0 0 3.5px var(--accent-text);
+}
+[data-design='autobahn'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #e3e5e4; --surface: #ffffff; --surface-2: #edf0f1; --line: #6d7679; --rule: #cbd0d1; --text: #15191c; --muted: #4d565b;
+  --accent: #0b4ea2; --accent-hover: #083d82; --accent-text: #ffffff; --focus: #a34700;
+  --good: #0a6e3c; --good-text: #ffffff; --bad: #be1622; --bad-text: #ffffff; --warn: #ffcc00; --warn-text: #15191c;
+  --path-start: #0b4ea2; --path-end: #9c3d00; --path-none: #667074;
+  --map-space: #e3e5e4; --map-atmosphere: #ffffff; --map-sea: #bccbd4; --map-land: #f7f7f3; --map-land-alt: #e4e5df; --map-border: #727b7f;
+  --map-highlight: #0b4ea2; --map-label: #ffffff; --map-label-bg: #0b4ea2;
+  --shadow: 0 2px 0 rgb(21 25 28 / .14), 0 10px 24px rgb(21 25 28 / .08);
+}
+[data-design='autobahn'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #17191b; --surface: #24282b; --surface-2: #32383c; --line: #8b969c; --rule: #3c4347; --text: #f4f5f3; --muted: #b3bcc1;
+  --accent: #2a74cf; --accent-hover: #1c62ba; --accent-text: #ffffff; --focus: #ffcc00;
+  --good: #44c97f; --good-text: #04190c; --bad: #ff7468; --bad-text: #260503; --warn: #ffcc00; --warn-text: #15191c;
+  --path-start: #6fb0ff; --path-end: #ffcc00; --path-none: #8a9499;
+  --map-space: #101214; --map-atmosphere: #4a545b; --map-sea: #22282c; --map-land: #59636a; --map-land-alt: #485157; --map-border: #a5b0b6;
+  --map-highlight: #ffcc00; --map-label: #ffffff; --map-label-bg: #0b4ea2;
+  --shadow: 0 2px 0 rgb(0 0 0 / .4), 0 12px 28px rgb(0 0 0 / .35);
+}
+
+/* ───────────── Trailhead: routed wood in a national park ───────────── */
+[data-design='trailhead'] {
+  --r: 4px; --r-sm: 4px; --border-w: 2px; --gap: 14px;
+  --font: 'National Park Variable', system-ui, sans-serif; --font-display: 'National Park Variable', system-ui, sans-serif; --mono: 'National Park Variable', system-ui, sans-serif;
+  --x-display-weight: 800; --x-display-track: 0em; --x-label-weight: 700;
+  --x-panel: inset 0 -4px 0 var(--rule), var(--shadow);
+  --x-btn: inset 0 0 0 2px var(--line); --x-btn-primary: inset 0 -4px 0 rgb(0 0 0 / .28);
+}
+[data-design='trailhead'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #cdd8cb; --surface: #f1f5ee; --surface-2: #dfe8db; --line: #64725f; --rule: #b9c8b5; --text: #22201a; --muted: #4a5145;
+  --accent: #b34104; --accent-hover: #943403; --accent-text: #ffffff; --focus: #1b4f86;
+  --good: #24643a; --good-text: #ffffff; --bad: #8c1c3f; --bad-text: #ffffff; --warn: #f2b632; --warn-text: #22201a;
+  --x-board: #5b3a22; --x-board-2: #4a2e1a; --x-board-text: #f6efdc;
+  --path-start: #b34104; --path-end: #1b4f86; --path-none: #5f6d5e;
+  --map-space: #cdd8cb; --map-atmosphere: #f3f8f0; --map-sea: #a9c7c9; --map-land: #edf1e2; --map-land-alt: #d6dec6; --map-border: #66705a;
+  --map-highlight: #a83c03; --map-label: #f6efdc; --map-label-bg: #4a2e1a;
+  --shadow: 0 3px 0 rgb(34 32 26 / .18);
+}
+[data-design='trailhead'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #12211a; --surface: #2c2019; --surface-2: #3e2e24; --line: #a08467; --rule: #4c3a2d; --text: #f3ead6; --muted: #cdbb9f;
+  --accent: #ff8b3d; --accent-hover: #ffa364; --accent-text: #24130a; --focus: #ffd76a;
+  --good: #7fcb7a; --good-text: #0a1c08; --bad: #ff8a94; --bad-text: #2b060a; --warn: #f5c04a; --warn-text: #24190a;
+  --x-board: #5a3b26; --x-board-2: #49301f; --x-board-text: #f8efdb;
+  --path-start: #ffa65c; --path-end: #8cc7f2; --path-none: #8f9d8c;
+  --map-space: #0c1812; --map-atmosphere: #3f6650; --map-sea: #1b3a3c; --map-land: #56704f; --map-land-alt: #455b42; --map-border: #b4bd9a;
+  --map-highlight: #ffc190; --map-label: #f8efdb; --map-label-bg: #49301f;
+  --shadow: 0 3px 0 rgb(0 0 0 / .4);
+}
+
+/* ───────────── Survey: topographic sheet ───────────── */
+[data-design='survey'] {
+  --r: 0px; --r-sm: 0px; --border-w: 1px; --gap: 12px;
+  --font: 'Archivo Variable', system-ui, sans-serif; --font-display: 'Archivo Variable', system-ui, sans-serif; --mono: 'Archivo Variable', system-ui, sans-serif;
+  --x-display-weight: 700; --x-display-track: -0.025em; --x-label-weight: 600;
+  --x-panel: inset 0 0 0 1px var(--text);
+  --x-btn: inset 0 0 0 1px var(--line); --x-btn-primary: none;
+  --shadow: none;
+}
+[data-design='survey'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #eef2ee; --line: #7d8580; --rule: #d3d9d4; --text: #141a17; --muted: #56605a;
+  --accent: #cf2118; --accent-hover: #ac170f; --accent-text: #ffffff; --focus: #0f5f94;
+  --good: #1e6b3f; --good-text: #ffffff; --bad: #6f2163; --bad-text: #ffffff; --warn: #8a5a16; --warn-text: #ffffff;
+  --x-contour: #a9672c; --x-tint: #2d7f4d; --x-water: #1a76a8;
+  --path-start: #cf2118; --path-end: #0d4f7d; --path-none: #6f7873;
+  --map-space: #ffffff; --map-atmosphere: #d5e6ee; --map-sea: #cbe3ee; --map-shelf: #e2f1f7; --map-land: #fdfefb; --map-land-alt: #dfeada; --map-border: #8a6a48;
+  --map-highlight: #cf2118; --map-label: #141a17; --map-label-bg: #ffffff;
+}
+[data-design='survey'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #12181c; --surface: #182025; --surface-2: #243037; --line: #74848c; --rule: #303d45; --text: #eef3f1; --muted: #a4b2b6;
+  --accent: #ff6a55; --accent-hover: #ff8571; --accent-text: #250603; --focus: #7fd0f5;
+  --good: #67d391; --good-text: #051a0c; --bad: #e79be6; --bad-text: #260826; --warn: #e9b45e; --warn-text: #211502;
+  --x-contour: #e9a45b; --x-tint: #58c98a; --x-water: #6cc3ec;
+  --path-start: #ff8a78; --path-end: #7fd0f5; --path-none: #7f8e94;
+  --map-space: #0d1215; --map-atmosphere: #35505c; --map-sea: #152a34; --map-shelf: #1c3a47; --map-land: #33423f; --map-land-alt: #293634; --map-border: #cf9a63;
+  --map-highlight: #ff8f7d; --map-label: #eef3f1; --map-label-bg: #182025;
+}
+
+/* ───────────── Nautical: sea chart by day, red night bridge ───────────── */
+[data-design='nautical'] {
+  --r: 3px; --r-sm: 3px; --border-w: 1px; --gap: 14px;
+  --font: 'Public Sans Variable', system-ui, sans-serif; --font-display: 'Source Serif 4 Variable', Georgia, serif; --mono: 'Public Sans Variable', system-ui, sans-serif;
+  --x-display-weight: 600; --x-display-track: -0.015em; --x-label-weight: 600;
+  --x-panel: inset 0 0 0 1px var(--line);
+  --x-btn: inset 0 0 0 1px var(--line); --x-btn-primary: none;
+  --shadow: none;
+}
+[data-design='nautical'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #e6f2f8; --surface: #ffffff; --surface-2: #d8eaf3; --line: #5f7f91; --rule: #b7d2df; --text: #0e2433; --muted: #42596a;
+  --accent: #a3127a; --accent-hover: #840c61; --accent-text: #ffffff; --focus: #0a5c8c;
+  --good: #17694f; --good-text: #ffffff; --bad: #a8280f; --bad-text: #ffffff; --warn: #f0c24a; --warn-text: #0e2433;
+  --x-deep: #ffffff; --x-mid: #cfe6f1; --x-shoal: #9fcfe4; --x-land: #ecd9a0;
+  --path-start: #a3127a; --path-end: #0b4a75; --path-none: #5c7382;
+  --map-space: #e6f2f8; --map-atmosphere: #ffffff; --map-sea: #d3e9f3; --map-shelf: #9fcfe4; --map-land: #f0e0af; --map-land-alt: #e2cd90; --map-border: #7d6a3a;
+  --map-highlight: #a3127a; --map-label: #0e2433; --map-label-bg: #ffffff;
+}
+[data-design='nautical'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #0b0606; --surface: #170b0a; --surface-2: #2a1311; --line: #a3544a; --rule: #43201c; --text: #ffb9aa; --muted: #d08a7d;
+  --accent: #ff5a45; --accent-hover: #ff7a67; --accent-text: #1c0402; --focus: #ffd9a0;
+  --good: #7cb6cf; --good-text: #04141c; --bad: #ff4438; --bad-text: #1a0201; --warn: #e2a04a; --warn-text: #1c0f02;
+  --x-deep: #0d1a24; --x-mid: #12283a; --x-shoal: #1a3b54; --x-land: #2e1512;
+  --path-start: #ff8a78; --path-end: #7fc0e0; --path-none: #8b7a80;
+  --map-space: #070303; --map-atmosphere: #1b3a52; --map-sea: #0b1620; --map-shelf: #17364d; --map-land: #3d1c18; --map-land-alt: #2f1512; --map-border: #b0594d;
+  --map-highlight: #ff8370; --map-label: #ffb9aa; --map-label-bg: #170b0a;
 }
 
 /* ───────────── Base ───────────── */

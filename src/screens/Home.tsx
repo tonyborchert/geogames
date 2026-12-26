@@ -1,66 +1,76 @@
-import { useEffect } from 'react';
-import type { GameMode } from '@shared/types.ts';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { MINIGAMES } from '@shared/minigames.ts';
+import { isDiscord } from '../net/frame.ts';
+import { resumable } from '../net/online.ts';
 import { linkedRoom } from '../net/serverUrl.ts';
 import { go, useApp } from '../ui/app.ts';
-import { MODES } from '../ui/catalog.ts';
+import { Dialog } from '../ui/bits.tsx';
+import { MODES, regionInfo } from '../ui/catalog.ts';
 import { DesignButton } from '../ui/DesignPicker.tsx';
+import { isMuted, setMuted, subscribeMuted } from '../ui/feel.ts';
 import { Icon } from '../ui/icons.tsx';
 import { MiniGlobe } from '../ui/MiniGlobe.tsx';
-import { bestFor, blocker, DIFFICULTIES, gameCount, learnProgress, learnTotal, regionList, relevant, TIERS } from '../ui/setup.ts';
-
-const BEST = { survival: 'correct', casual: 'in a row', versus: 'points', learn: '' } as const;
+import { launchFrom } from './Launch.tsx';
+import { blocker, fits, lessonConfig, lessonState, loadLearnView, type PlayMode } from '../ui/setup.ts';
 
 export function Home() {
-  const { setup, server, play } = useApp();
-  const { config, names } = setup;
+  const { setups, server, play, conn, join } = useApp();
+  const [where, setWhere] = useState(false);
+  const [lost, setLost] = useState(false);
+  // The globe flies from here into the game.
+  useLayoutEffect(() => () => launchFrom(document.querySelector('.home .hero-globe')), []);
   useEffect(() => { document.title = 'GeoGames'; }, []);
-  const start = (mode: GameMode) => {
-    const c = { ...config, mode };
-    if (blocker(c)) go('#/setup'); else play(c, names);
+  const muted = useSyncExternalStore(subscribeMuted, isMuted);
+  const start = (mode: PlayMode) => {
+    const { config, names } = setups[mode];
+    if (blocker(config)) go(`#/customize/${mode}`);
+    else if (mode === 'versus' && server) setWhere(true);
+    else play(config, names);
   };
-  const known = learnProgress(config);
-  const items = learnTotal(config);
-  const lostInvite = server === null && linkedRoom();
+  const { last, answer } = loadLearnView(), progress = last && lessonState(last);
+  const invited = linkedRoom(), seat = server && !lost ? resumable(server.url) : null;
   return (
     <div className="home">
       <MiniGlobe detail className="hero-globe" />
       <header className="home-head">
         <h1 className="logo"><Icon name="globe" size={26} />GeoGames</h1>
-        <nav aria-label="App"><DesignButton /><a className="btn square" href="#/settings" aria-label="Settings"><Icon name="settings" /></a></nav>
+        <nav aria-label="App"><DesignButton /><button className="btn square" aria-label="Sound" aria-pressed={!muted} onClick={() => setMuted(!muted)}><Icon name={muted ? 'mute' : 'sound'} /></button><a className="btn square" href="#/settings" aria-label="Settings"><Icon name="settings" /></a></nav>
       </header>
       <main className="home-main">
-        {lostInvite && <p className="notice" role="status">Room {lostInvite} cannot be reached: its server does not answer. <a href="#/settings">Check the server address</a></p>}
-        <section className="now" aria-labelledby="now">
-          <p className="now-label">Your game</p>
-          <h2 id="now">{regionList(config, 3) || 'No region yet'}</h2>
-          <p className="now-line">
-            {[gameCount(config), relevant(config).tier && TIERS[config.tier - 1]!.label.replace('+ T', 'With t'), DIFFICULTIES[config.difficulty - 1]!.label].filter(Boolean).join(', ').toLowerCase().replace(/^./, (x) => x.toUpperCase())}
-          </p>
-          <a className="btn now-change" href="#/setup"><Icon name="sliders" size={18} />Change setup</a>
-        </section>
-        <section aria-labelledby="play">
-          <h2 id="play" className="section">Play</h2>
-          <ul className="modes-list">
-            {MODES.map((m) => {
-              const best = m.id === 'learn' ? null : bestFor({ ...config, mode: m.id });
-              return (
-                <li key={m.id}>
-                  <button className="mode-go" onClick={() => start(m.id)}>
-                    <Icon name={m.id} size={26} />
-                    <span><strong>{m.name}</strong><small>{m.id !== 'learn' || !items ? m.blurb : known ? `Continue: ${known.known.length} of ${known.total.toLocaleString('en')} known.` : `About ${items.toLocaleString('en')} items. Misses come back until you know them.`}</small></span>
-                    {best !== null ? <span className="best num"><b>{best.toLocaleString('en')}</b> best, {BEST[m.id]}</span> : <span className="go-arrow"><Icon name="next" /></span>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-        <nav className="more" aria-label="More ways to play">
-          <a className="more-link" href="#/duel"><Icon name="versus" /><span><strong>Quick duel</strong><small>One minigame, 10 rounds</small></span></a>
-          <a className="more-link" href="#/profiles"><Icon name="bookmark" /><span><strong>Profiles</strong><small>Saved and ready-made setups</small></span></a>
-          {server && <a className="more-link" href="#/online"><Icon name="people" /><span><strong>Online</strong><small>Open a room or join one</small></span></a>}
-        </nav>
+        {!conn && (seat ? <button className="btn home-note" onClick={() => { join(seat).catch(() => setLost(true)); }}><Icon name="people" size={18} />Return to room {seat.room}</button>
+          : invited && server ? <a className="btn home-note" href="#/online"><Icon name="people" size={18} />Join room {invited}</a>
+          : invited && server === null && <p className="notice home-note" role="status"><Icon name="offline" size={18} />Room {invited} is offline</p>)}
+        <div className="home-modes">
+          {MODES.map((m) => (
+            <section key={m.id} className={`mode-card mode-${m.id}`} aria-label={m.name}>
+              <button className="mode-big" onClick={() => start(m.id)}><span className="art" aria-hidden="true" /><Icon name={m.id} size={72} /><span className="mode-name">{m.name}</span></button>
+              <a className="mode-customize" href={`#/customize/${m.id}`} aria-label={`Customize ${m.name}`}><Icon name="sliders" size={20} />Customize</a>
+            </section>
+          ))}
+        </div>
+        <div className="home-learn">
+          <a className="learn-big" href="#/learn"><Icon name="learn" size={30} /><span className="mode-name">Learn</span></a>
+          {last && progress && progress.known.length > 0 && fits(last.game, last.place, last.tier) && (
+            <button className="learn-continue" onClick={() => play(lessonConfig(last, answer), [''])} aria-label={`Continue ${MINIGAMES[last.game].name}, ${regionInfo(last.place).name}, ${progress.known.length} of ${progress.total}`}>
+              <Icon name={last.game} size={26} /><span>{regionInfo(last.place).name}</span><span className="num">{progress.known.length}/{progress.total}</span><Icon name="next" size={18} />
+            </button>
+          )}
+        </div>
       </main>
+      {where && <DeviceDialog onClose={() => setWhere(false)} />}
     </div>
+  );
+}
+
+/** Versus: around this device, or in a room. */
+export function DeviceDialog({ onClose }: { onClose(): void }) {
+  const { setups: { versus }, play, conn } = useApp();
+  return (
+    <Dialog title="Versus" onClose={onClose}>
+      <div className="where-to">
+        <button className="btn" onClick={() => play(versus.config, versus.names)}><Icon name="system" size={44} />This device</button>
+        <button className="btn" onClick={() => go(conn || isDiscord() ? '#/room' : '#/online')}><Icon name="people" size={44} />Online</button>
+      </div>
+    </Dialog>
   );
 }

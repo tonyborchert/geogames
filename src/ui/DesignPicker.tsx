@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
-import { DESIGNS, getDesign, getMode, loadFonts, resolvedMode, setDesign, setMode, subscribeDesign, type Mode } from './design.ts';
+import { DESIGN_GROUPS, DESIGNS, getDesign, getMode, loadFonts, resolvedMode, setDesign, setMode, subscribeDesign, type Mode } from './design.ts';
 import { Dialog, Segmented } from './bits.tsx';
 import { Icon } from './icons.tsx';
 import { MiniGlobe } from './MiniGlobe.tsx';
@@ -15,10 +15,11 @@ export function DesignPicker() {
       <Segmented<Mode> label="Light or dark" value={mode} onChange={setMode} options={[
         { value: 'light', label: 'Light', icon: 'sun' }, { value: 'dark', label: 'Dark', icon: 'moon' }, { value: 'system', label: 'System', icon: 'system' },
       ]} />
-      <fieldset className="seg-set">
-        <legend className="label">Design</legend>
+      {DESIGN_GROUPS.map((g) => (
+      <fieldset key={g.name} className="seg-set">
+        <legend className="label">{g.name}</legend>
         <div className="previews">
-          {DESIGNS.map((d) => (
+          {DESIGNS.filter((d) => g.ids.includes(d.id)).map((d) => (
             <label key={d.id} className="preview-pick">
               <input type="radio" name={name} checked={design === d.id} onChange={() => setDesign(d.id)} aria-label={`${d.name}: ${d.blurb}`} />
               <span className="preview themed" data-design={d.id} data-mode={shown}>
@@ -33,6 +34,7 @@ export function DesignPicker() {
           ))}
         </div>
       </fieldset>
+      ))}
     </div>
   );
 }

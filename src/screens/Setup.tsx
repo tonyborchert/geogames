@@ -1,60 +1,39 @@
 import { useEffect, useState } from 'react';
-import { Dialog, Page } from '../ui/bits.tsx';
-import { Icon } from '../ui/icons.tsx';
-import { SetupForm, Summary } from '../ui/SetupForm.tsx';
-import { blocker, learnProgress, loadProfiles, newId, parseShare, saveProfiles } from '../ui/setup.ts';
-import { useApp } from '../ui/app.ts';
+import type { GameConfig } from '@shared/types.ts';
+import { useApp, useEnter } from '../ui/app.ts';
+import { Help, Page } from '../ui/bits.tsx';
+import { modeName } from '../ui/catalog.ts';
+import { Marks, SetupForm } from '../ui/SetupForm.tsx';
+import { blocker, parseShare, type PlayMode } from '../ui/setup.ts';
+import { DeviceDialog } from './Home.tsx';
 
-export function SetupScreen({ query }: { query: string }) {
-  const { setup, setSetup, play } = useApp();
-  const [shared, setShared] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState('');
+export function Customize({ mode, query }: { mode: PlayMode; query: string }) {
+  const { setups, setSetup, play, server } = useApp();
+  const setup = setups[mode];
+  const [shared, setShared] = useState('');
+  const [bad, setBad] = useState(false);
+  const [where, setWhere] = useState(false);
   useEffect(() => {
     if (!query) return;
     const s = parseShare(`?${query}`);
-    if (s) { setSetup({ ...setup, config: s.config }); setShared(s.name); } else setNote('This link does not hold a valid setup.');
-    history.replaceState(null, '', '#/setup');
+    if (s) { setSetup(mode, { ...setup, config: { ...s.config, mode } }); setShared(s.name); } else setBad(true);
+    history.replaceState(null, '', `#/customize/${mode}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
-  const stop = blocker(setup.config);
-  const known = setup.config.mode === 'learn' ? learnProgress(setup.config) : null;
+  const start = blocker(setup.config) ? null : () => { if (mode === 'versus' && server) setWhere(true); else play(setup.config, setup.names); };
+  useEnter(start);
+  const change = (config: GameConfig) => setSetup(mode, { ...setup, config });
   return (
-    <Page title="Set up a game" actions={<a className="btn" href="#/profiles"><Icon name="bookmark" size={18} />Profiles</a>}>
-      <div className="with-side">
-        <main>
-          {shared && <p className="notice" role="status">Shared setup loaded: <b>{shared}</b>. Save it as a profile to keep it.</p>}
-          {note && <p className="notice" role="status">{note}</p>}
-          <SetupForm config={setup.config} onChange={(config) => setSetup({ ...setup, config })} names={setup.names} onNames={(names) => setSetup({ ...setup, names })} />
-        </main>
-        <aside className="side panel" aria-label="Summary">
-          <Summary config={setup.config} onChange={(config) => setSetup({ ...setup, config })} />
-          {known && !stop && <p className="known"><span><b className="num">{known.known.length}</b> of <span className="num">{known.total.toLocaleString('en')}</span> known already.</span>
-            <button className="btn small" onClick={() => play(setup.config, setup.names, { fresh: true })}>Start over</button></p>}
-          <div className="side-go">
-            <button className="btn" onClick={() => setSaving(true)} disabled={!!stop}><Icon name="bookmark" size={18} /><span>Save<span className="wide-only"> as profile</span></span></button>
-            <button className="btn primary big" disabled={!!stop} onClick={() => play(setup.config, setup.names)}>{known ? 'Continue' : 'Start'}</button>
-          </div>
-        </aside>
+    <Page title={modeName(mode)} actions={<Help mode={mode} />}>
+      <main>
+        {bad && <p className="notice" role="status">This link is broken</p>}
+        <SetupForm config={setup.config} onChange={change} names={setup.names} onNames={(names) => setSetup(mode, { ...setup, names })} shared={shared} />
+      </main>
+      <div className="go-bar">
+        <Marks config={setup.config} onChange={change} />
+        <button className="btn primary big" disabled={!start} onClick={() => start?.()}>Start</button>
       </div>
-      {saving && <SaveDialog initial={shared ?? ''} onClose={() => setSaving(false)} onSave={(name) => {
-        const kept = saveProfiles([...loadProfiles(), { id: newId(), name, config: setup.config }]);
-        setNote(kept ? `Saved as ${name}.` : `Saved as ${name}, but this browser blocks storage: it is gone when you close the tab.`);
-        setShared(null); setSaving(false);
-      }} />}
+      {where && <DeviceDialog onClose={() => setWhere(false)} />}
     </Page>
-  );
-}
-
-export function SaveDialog({ initial, title = 'Save as profile', onSave, onClose }: { initial: string; title?: string; onSave(name: string): void; onClose(): void }) {
-  const [name, setName] = useState(initial);
-  return (
-    <Dialog title={title} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
-        <label className="label" htmlFor="pname">Name</label>
-        <input id="pname" className="field" autoFocus maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
-        <div className="dialog-go"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!name.trim()}>Save</button></div>
-      </form>
-    </Dialog>
   );
 }

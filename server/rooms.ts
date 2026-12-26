@@ -183,14 +183,14 @@ class Room {
         return;
       case 'answer':
         // Answers to an earlier question are late, not wrong.
-        if (this.session && this.view?.phase === 'question' && msg.questionId === this.session.questionId()) this.session.submit(id, msg.answer);
+        if (this.session && this.view?.phase === 'question' && msg.questionId === this.session.questionId()) this.session.submit(id, msg.answer, msg.questionId);
         return;
       case 'next': if (this.view?.phase === 'reveal') this.session?.next(id); return;
       case 'skip-waiting': {
         const v = this.session?.view();
         if (!v || v.phase !== 'question' || v.msLeft !== null || !v.players.find((p) => p.id === id)?.answered) return;
         if (!this.askedAt || this.askedAt.id !== v.question?.id || this.now() - this.askedAt.at < this.limits.skipWaitingMs) return;
-        for (const p of v.players) if (p.connected && !p.answered) this.session!.submit(p.id, { type: 'skip' });
+        for (const p of v.players) if (p.connected && !p.answered) this.session!.submit(p.id, { type: 'skip' }, v.question!.id);
         return;
       }
       case 'ping': conn.send(json({ t: 'pong' })); return;
@@ -240,6 +240,7 @@ class Room {
     const view = this.session.view();
     // The session already hides these; a second lock, because leaking them would spoil the game.
     if (view.phase !== 'reveal' && view.phase !== 'finished') delete view.reveal;
+    if (view.phase !== 'finished') delete view.history;
     this.view = view;
     if (view.phase === 'question' && view.question && this.askedAt?.id !== view.question.id) this.askedAt = { id: view.question.id, at: this.now() };
     if (view.phase !== 'reveal') this.revealAt = null;

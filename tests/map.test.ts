@@ -4,7 +4,8 @@ import { GameData } from '@shared/data';
 import { destination, distanceKm, offLineKm, QUARTER_KM } from '@shared/geo';
 import type { LngLat, Territory } from '@shared/types';
 import { lineParts, unwrap, zoneQuads } from '../src/map/bands.ts';
-import { hitItem, hitTerritory, seamLines, type HitItem } from '../src/map/hit.ts';
+import { hitItem, hitTerritory, seamLines, SEEN_PX, type HitItem } from '../src/map/hit.ts';
+import { mainShape } from '../src/map/outline.ts';
 import { degPerPx, fitView, globeView, ortho, radiusPx, regionView, silhouette } from '../src/map/view.ts';
 import { parseNumber } from '../src/minigames/number.ts';
 
@@ -35,29 +36,28 @@ describe('hit testing', () => {
     hitItem({ id, center, areaKm2 } as Territory, { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] });
   const big = box('BIG', 0, 0, 10, 10, 1.2e6), next = box('NEXT', 10, 0, 20, 10, 1.2e6), tiny = box('TINY', 5, 5, 5.01, 5.01, 1), isle = box('ISLE', 30, 0, 30.1, 0.1, 100);
   const all = [big, next, tiny, isle], far = 0.1, near = 0.0002; // degrees per pixel: zoomed out and zoomed in
-  const hit = (at: LngLat, scale: number, dots: string[] = [], target?: string) => hitTerritory(at, all, { degPerPx: scale, touch: false, dots: new Set(dots), target })?.id ?? null;
+  const full = (at: LngLat, scale: number, target?: string, touch = false) => hitTerritory(at, all, { degPerPx: scale, touch, borders: true, target });
+  const hit = (at: LngLat, scale: number, target?: string) => full(at, scale, target)?.id ?? null;
   it('finds the shape under the pointer', () => { expect(hit([2, 2], far)).toBe('BIG'); expect(hit([12, 2], far)).toBe('NEXT'); });
-  it('gives a visible dot priority over the shape around it, only while it is tiny', () => {
-    expect(hit([5.5, 5.5], far, ['TINY'])).toBe('TINY');
-    expect(hit([5.5, 5.5], far)).toBe('BIG');
-    expect(hit([5.02, 5.02], near, ['TINY'])).toBe('BIG');
-    expect(hit([5.005, 5.005], near, ['TINY'])).not.toBeNull();
+  it('lets a small place be hit within a few pixels, but only when it was asked for', () => {
+    expect(hit([5.017, 5.005], 0.002, 'TINY')).toBe('TINY');
+    expect(hit([5.017, 5.005], 0.002, 'BIG')).toBe('BIG');
+    expect(hit([5.04, 5.005], 0.002, 'TINY')).toBe('BIG');
+  });
+  it('asks for a closer look instead of judging a click on something too small to see', () => {
+    const from = 1; // one degree per pixel
+    expect(full([5.9, 5.9], from, 'TINY')).toMatchObject({ far: true, zoomBy: 2.5 });
+    expect(full([5.9, 5.9], from, 'BIG')).toMatchObject({ id: 'BIG', zoomBy: 0 });
+    expect(full([5.9, 60], from, 'TINY')).toBeNull(); // nothing small around there
   });
   it('accepts near misses at any zoom and rejects open water', () => {
-    expect(hit([31, 0.5], far)).toBe('ISLE');
-    expect(hit([33, 0.5], far)).toBeNull();
-    expect(hit([30.101, 0.05], near)).toBe('ISLE');
-    expect(hit([31, 0.5], near)).toBeNull();
-  });
-  it('gives the asked place the benefit of the doubt', () => {
-    expect(hit([5.5, 5.5], far, [], 'TINY')).toBe('TINY');
-    expect(hit([5.5, 5.5], far, ['TINY'], 'BIG')).toBe('TINY'); // on the dot itself
-    expect(hit([5.9, 5.5], far, ['TINY'], 'BIG')).toBe('BIG');
-    expect(hit([9.5, 2], far, [], 'NEXT')).toBe('BIG');
+    expect(hit([-0.03, 5], 0.01)).toBe('BIG');
+    expect(hit([-0.3, 5], 0.01)).toBeNull();
+    expect(hit([-3, 5], 1)).toBe('BIG');
   });
   it('respects holes and the antimeridian', () => {
     const ring = hitItem({ id: 'R', center: [1, 1], areaKm2: 1e6 } as Territory, { type: 'Polygon', coordinates: [[[0, 0], [9, 0], [9, 9], [0, 9], [0, 0]], [[3, 3], [6, 3], [6, 6], [3, 6], [3, 3]]] });
-    const o = { degPerPx: 0.01, touch: false, dots: new Set<string>() };
+    const o = { degPerPx: 0.01, touch: false, borders: true };
     expect(hitTerritory([4.5, 4.5], [ring], o)).toBeNull();
     const fiji = box('F', 178, -18, 182, -16, 1e5);
     expect(hitTerritory([-179, -17], [fiji], o)?.id).toBe('F');
@@ -67,38 +67,55 @@ describe('hit testing', () => {
 
 describe('tapping the middle of a place, on the real map', () => {
   const data = new GameData(async (p) => JSON.parse(readFileSync(`public/data/${p}`, 'utf8')));
-  const screens = [{ name: 'phone', w: 390, h: 640, H: 844, touch: true }, { name: 'small phone', w: 360, h: 440, H: 640, touch: true }, { name: 'desktop', w: 876, h: 712, H: 800, touch: false }];
-  it.each(screens)('never counts as another one ($name)', async ({ w, h, H, touch }) => {
+  const screens = [{ name: 'phone', w: 390, h: 640, H: 844, touch: true }, { name: 'small phone', w: 360, h: 440, H: 640, touch: true }, { name: 'desktop', w: 876, h: 712, H: 800, touch: false }]
+    .flatMap((s) => [0, 2, 4].map((closer) => ({ ...s, closer })));
+  it.each(screens)('never counts as another one, and always leads to it ($name, zoomed by $closer)', async ({ w, h, H, touch, closer }) => {
     const world = await data.world(), wrong: string[] = [];
-    let asked = 0, zoomed = 0;
+    let asked = 0;
     for (const region of world.regions) {
       const all = region.country ? (await data.sub(region.country)).territories : world.countries;
       const geo = await data.geo(region.country ?? 'world'), byId = new Map(all.map((t) => [t.id, t]));
       const items = geo.features.flatMap((f): HitItem[] => { const t = byId.get(String(f.id)); return t && f.geometry ? [hitItem(t, f.geometry)] : []; });
-      const pool = region.country ? all : all.filter((t) => t.regions.includes(region.id)), ids = new Set(pool.map((t) => t.id));
-      const start = regionView(region, w, h, H).zoom, lat = region.center[1];
+      const ids = new Set((region.country ? all : all.filter((t) => t.regions.includes(region.id))).map((t) => t.id));
+      const start = Math.min(12, regionView(region, w, h, H).zoom + closer);
       for (const borders of [true, false]) for (const a of items) {
-        // Without borders nobody can aim at something smaller than three pixels.
-        if (!ids.has(a.id) || (!borders && a.sizeDeg / degPerPx(start, lat) < 3)) continue;
-        // Whoever could be asked for is a neighbour on screen; the others cannot influence the result.
-        const near = items.filter((b) => b !== a && Math.hypot((b.center[0] - a.center[0]) * Math.cos(a.center[1] * Math.PI / 180), b.center[1] - a.center[1]) < 40 * degPerPx(start, lat)).map((b) => b.id);
-        for (const target of [a.id, ...near]) {
+        if (!ids.has(a.id)) continue;
+        const lat = a.center[1], first = degPerPx(start, lat), seen = a.sizeDeg / first >= SEEN_PX;
+        const near = items.filter((b) => b !== a && Math.hypot((b.center[0] - a.center[0]) * Math.cos(lat * Math.PI / 180), b.center[1] - lat) < 40 * first).map((b) => b.id);
+        // What cannot be seen cannot be aimed at, except by someone who was asked for it and knows where it is.
+        for (const target of seen ? [a.id, ...near] : [a.id]) {
           asked++;
-          let zoom = start, hit = null;
-          for (let tries = 0; tries < 3; tries++) {
+          let zoom = start, tight = 0, hit = null;
+          for (let tries = 0; tries < 9; tries++) {
             const scale = degPerPx(zoom, lat), off = 0.5 * scale; // a tap lands on whole pixels
-            hit = hitTerritory([a.center[0] + off, a.center[1] - off], items, { degPerPx: scale, touch, dots: borders ? ids : new Set(), target });
-            if (!hit?.zoomBy || tries === 2) break;
-            zoom = Math.min(9, zoom + hit.zoomBy); zoomed++;
+            hit = hitTerritory([a.center[0] + off, a.center[1] - off], items, { degPerPx: scale, touch, borders, target });
+            if (!hit?.zoomBy || (!hit.far && ++tight > 2)) break;
+            zoom = Math.min(12, zoom + hit.zoomBy);
           }
           if (hit?.id !== a.id) wrong.push(`${region.id}: middle of ${a.id}, asked ${target}, counted ${hit?.id} (${borders ? 'borders' : 'no borders'}, zoom ${zoom.toFixed(1)}, ${(a.sizeDeg / degPerPx(zoom, lat)).toFixed(1)} px)`);
         }
       }
     }
-    console.log(asked, 'pairs,', zoomed, 'closer looks');
-    expect(asked).toBeGreaterThan(3000);
+    expect(asked).toBeGreaterThan(1500);
     expect(wrong).toEqual([]);
   }, 60000);
+});
+
+describe('the shape shown alone', () => {
+  const data = new GameData(async (p) => JSON.parse(readFileSync(`public/data/${p}`, 'utf8')));
+  const extent = async (which: string, id: string) => {
+    const f = (await data.geo(which)).features.find((x) => x.id === id)!, { points } = mainShape(f.geometry!), lngs = points.map((p) => p[0]);
+    return { west: Math.min(...lngs), east: Math.max(...lngs) };
+  };
+  it('leaves out far-flung parts but keeps archipelagos', async () => {
+    expect((await extent('world', 'USA')).west).toBeGreaterThan(-130); // no Alaska or Hawaii
+    expect((await extent('world', 'ESP')).west).toBeGreaterThan(-10); // no Canary Islands
+    const indonesia = await extent('world', 'IDN');
+    expect(indonesia.west).toBeLessThan(96);
+    expect(indonesia.east).toBeGreaterThan(140);
+    const hawaii = await extent('USA', 'US-HI');
+    expect(hawaii.west).toBeLessThan(-159);
+  });
 });
 
 describe('camera', () => {

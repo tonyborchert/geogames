@@ -1,9 +1,11 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { isDiscord } from '../net/frame.ts';
 import { findServer, saveServer, tryServer } from '../net/serverUrl.ts';
 import { useApp } from '../ui/app.ts';
-import { Page } from '../ui/bits.tsx';
+import { Page, Switch } from '../ui/bits.tsx';
 import { DesignPicker } from '../ui/DesignPicker.tsx';
+import { isMuted, setMuted, subscribeMuted } from '../ui/feel.ts';
+import { Profiles } from './Profiles.tsx';
 import { playerName, savePlayerName } from '../ui/setup.ts';
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => {
@@ -13,30 +15,31 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 
 export function Settings() {
   const [name, setName] = useState(playerName);
+  const muted = useSyncExternalStore(subscribeMuted, isMuted);
   return (
     <Page title="Settings">
       <main className="settings">
-        <Section title="Look"><DesignPicker /></Section>
-        <Section title="Your name">
-          <label className="label" htmlFor="s-name">Shown to others in online rooms</label>
-          <input id="s-name" className="field" maxLength={24} value={name} placeholder="Player" onChange={(e) => { setName(e.target.value); savePlayerName(e.target.value.trim()); }} />
+        <Section title="Design"><DesignPicker /></Section>
+        <Section title="Sound"><Switch label="Sounds" checked={!muted} onChange={(on) => setMuted(!on)} /></Section>
+        <Section title="Profiles"><Profiles /></Section>
+        <Section title="Name">
+          <input id="s-name" aria-label="Your name" className="field" maxLength={24} value={name} placeholder="Player" onChange={(e) => { setName(e.target.value); savePlayerName(e.target.value.trim()); }} />
         </Section>
         {!isDiscord() && <MapsKey />}
         {!isDiscord() && <Server />}
         <Section title="Sources">
-          <ul className="sources">
-            <Source href="https://www.naturalearthdata.com" name="Natural Earth">outlines and borders, public domain. Made with Natural Earth.</Source>
-            <Source href="https://www.geonames.org" name="GeoNames">city data, © GeoNames, CC BY 4.0</Source>
-            <Source href="https://data.worldbank.org" name="World Bank">country figures, CC BY 4.0</Source>
-            <Source href="https://ec.europa.eu/eurostat" name="Eurostat">population of European regions, © European Union, CC BY 4.0</Source>
-            <Source href="https://www.wikidata.org" name="Wikidata">names, capitals, areas and population of states, CC0</Source>
-            <Source href="https://github.com/mledoze/countries" name="mledoze/countries">country names and areas, ODbL 1.0</Source>
-            <Source href="https://www.geoboundaries.org" name="geoBoundaries">Indonesian boundaries by BPS and OCHA, CC BY 3.0 IGO</Source>
+          <details className="credits"><summary>Data and licences</summary><ul className="sources">
+            <Source href="https://www.naturalearthdata.com" name="Natural Earth">borders, public domain</Source>
+            <Source href="https://www.geonames.org" name="GeoNames">cities, CC BY 4.0</Source>
+            <Source href="https://data.worldbank.org" name="World Bank">figures, CC BY 4.0</Source>
+            <Source href="https://ec.europa.eu/eurostat" name="Eurostat">European regions, © European Union, CC BY 4.0</Source>
+            <Source href="https://www.wikidata.org" name="Wikidata">states, CC0</Source>
+            <Source href="https://github.com/mledoze/countries" name="mledoze/countries">countries, ODbL 1.0</Source>
+            <Source href="https://www.geoboundaries.org" name="geoBoundaries">Indonesia, by BPS and OCHA, CC BY 3.0 IGO</Source>
             <Source href="https://flagicons.lipis.dev" name="flag-icons">country flags, MIT</Source>
-            <Source href="https://commons.wikimedia.org" name="Wikimedia Commons">state flags by its contributors, listed below</Source>
-            <Source href="https://www.esri.com" name="Esri World Imagery">satellite pictures by Esri, Maxar, Earthstar Geographics and the GIS User Community</Source>
-            <Source href="https://maplibre.org" name="MapLibre">draws the globe, BSD 3-Clause</Source>
-          </ul>
+            <Source href="https://commons.wikimedia.org" name="Wikimedia Commons">state flags, see below</Source>
+            <Source href="https://maplibre.org" name="MapLibre">globe, BSD 3-Clause</Source>
+          </ul></details>
           <FlagCredits />
         </Section>
       </main>
@@ -60,10 +63,10 @@ function FlagCredits() {
   };
   return (
     <details className="credits" onToggle={(e) => { if (e.currentTarget.open && !list) void load(); }}>
-      <summary>Authors of the state flags</summary>
+      <summary>State flags</summary>
       {list ? <ul className="sources">{list.map((c) => (
         <li key={c.file}><a href={`https://commons.wikimedia.org/wiki/File:${encodeURIComponent(c.file)}`} target="_blank" rel="noreferrer">{c.file.replace(/\.\w+$/, '')}</a>: {c.author}, {c.licence}</li>
-      ))}</ul> : <p className="hint" role="status">{failed ? 'The list did not load. Close and open it to try again.' : 'Loading…'}</p>}
+      ))}</ul> : <p className="hint" role="status">{failed ? 'Did not load. Close and open again.' : 'Loading…'}</p>}
     </details>
   );
 }
@@ -76,22 +79,21 @@ function MapsKey() {
   // Only the player's own key is shown; one that came with the site must not appear in the field.
   const [key, setKey] = useState(ownKey);
   const [note, setNote] = useState('');
-  useEffect(() => { void import('../map/google.ts').then((m) => { setApi(m); }).catch(() => setNote('This part did not load. Reload the page.')); }, []);
+  useEffect(() => { void import('../map/google.ts').then((m) => { setApi(m); }).catch(() => setNote('Did not load. Reload the page.')); }, []);
   const save = (k: string) => {
     api?.setMapsKey(k); setKey(k);
-    setNote(k ? 'Saved. Reload the page to use it.' : api?.getMapsKey() ? 'Removed. The key of this site is used again after a reload.' : 'Removed. Where am I? shows satellite pictures.');
+    setNote(k ? 'Saved' : 'Removed');
   };
-  const siteKey = !key && !!api?.getMapsKey();
+  const works = !!api?.streetViewReady();
   return (
     <Section title="Google Street View">
-      {siteKey ? <p>Street View already works in Where am I?, with a key that belongs to this site. You can use your own instead.</p>
-        : <p>Where am I? shows Street View when you add your own Google Maps key. Without one it shows a satellite picture of the place instead. Everything else works the same.</p>}
+      <p className="muted">{works ? 'On' : 'Off: needs a server or your own key'}</p>
       <form onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
-        <label className="label" htmlFor="s-key" style={{ marginTop: 14 }}>Google Maps JavaScript API key</label>
+        <label className="label" htmlFor="s-key" style={{ marginTop: 14 }}>Google Maps API key</label>
         <div className="row"><input id="s-key" className="field num" autoComplete="off" spellCheck={false} value={key} onChange={(e) => { setKey(e.target.value); setNote(''); }} /><button className="btn" disabled={!api}>Save</button>
           {key && <button type="button" className="btn quiet" disabled={!api} onClick={() => save('')}>Remove</button>}</div>
       </form>
-      <p className="hint">Your key is stored only in this browser and sent only to Google. Restrict the key to this website in the Google Cloud console, because Google may bill its use.</p>
+      <p className="hint">Stays in this browser, sent only to Google. Google may bill its use: restrict it to this site.</p>
       <p role="status" className="hint">{note}</p>
     </Section>
   );
@@ -110,16 +112,15 @@ function Server() {
   };
   const forget = async () => { saveServer(null); setUrl(''); setServer(await findServer()); };
   return (
-    <Section title="Connect to a server">
-      <p className="muted">Online rooms need a game server. Paste the address you were given.</p>
+    <Section title="Server">
       <form onSubmit={(e) => { e.preventDefault(); void connect(); }}>
-        <label className="label" htmlFor="s-url" style={{ marginTop: 14 }}>Server address</label>
+        <label className="label" htmlFor="s-url">Address</label>
         <div className="row"><input id="s-url" className="field num" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://" value={url} onChange={(e) => { setUrl(e.target.value); setState(''); }} />
           <button className="btn" disabled={!url.trim() || state === 'busy'}>Connect</button>
           {server?.source === 'saved' && <button type="button" className="btn quiet" onClick={() => void forget()}>Forget</button>}</div>
       </form>
       <p role="status" className={state === 'fail' ? 'stop' : 'hint'}>
-        {state === 'busy' ? 'Looking for the server…' : state === 'fail' ? 'No GeoGames server answers at that address. It must start with https://.' : server ? <>Connected. <a href="#/online">Play online</a></> : 'Not connected.'}
+        {state === 'busy' ? 'Looking…' : state === 'fail' ? 'No server there. Use https://' : server ? <>Connected. <a href="#/online">Play</a></> : 'Not connected'}
       </p>
     </Section>
   );

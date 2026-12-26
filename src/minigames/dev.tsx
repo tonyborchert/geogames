@@ -1,9 +1,11 @@
 /**
  * Development only: http://localhost:5204/src/minigames/dev.html?game=line-city&region=world&players=3&seed=2
- * Plays the real engine and data. More parameters: answer=type|choice|map, borders=0, tier, difficulty, design, mode, pano=1 (made-up panorama) or pano=google (real ones, needs a key).
+ * Plays the real engine and data. More parameters: answer=type|choice|map, borders=0, tier, difficulty, design, mode, play=survival, pano=1 (made-up scenes) or pano=google (real ones, needs a key).
  */
 import '../ui/design.ts';
 import '../ui/theme.css';
+import '../ui/app.css';
+import '../ui/designs.css';
 import { StrictMode, useEffect, useMemo, useReducer } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DEFAULT_CONFIG } from '@shared/config';
@@ -25,9 +27,9 @@ function Harness() {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const count = Number(get('players', '1'));
   const session = useMemo(() => {
-    const players = Array.from({ length: count }, (_, i) => ({ id: `p${i + 1}`, name: ['Tony', 'Ana', 'Ben', 'Mira'][i] ?? `Player ${i + 1}`, color: PLAYER_COLORS[i]! }));
+    const players = Array.from({ length: count }, (_, i) => ({ id: `p${i + 1}`, name: ['Mia', 'Ana', 'Ben', 'Mira'][i] ?? `Player ${i + 1}`, color: PLAYER_COLORS[i]! }));
     return new GameSession({
-      ...DEFAULT_CONFIG, mode: 'versus', rounds: 50, timeLimit: null, regions: [get('region', 'world')], minigames: [get('game', 'city-locate') as MinigameId], perRegion: {},
+      ...DEFAULT_CONFIG, mode: get('play', 'versus') as 'versus' | 'survival', rounds: 50, timeLimit: null, regions: [get('region', 'world')], minigames: [get('game', 'city-locate') as MinigameId], perRegion: {},
       tier: Number(get('tier', '1')) as Tier, difficulty: Number(get('difficulty', '1')) as Tier,
       options: { ...DEFAULT_CONFIG.options, answerMode: get('answer', 'type') as AnswerMode, borders: get('borders', '1') === '1' },
     }, players, { data, resolvePano: get('pano', '') === 'google' ? googlePanoResolver() : params.has('pano') ? async (at) => ({ pano: 'fake', at }) : undefined, now: () => performance.now(), seed: Number(get('seed', '1')) });

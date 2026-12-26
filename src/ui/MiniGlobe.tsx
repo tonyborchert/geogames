@@ -7,6 +7,7 @@ export function MiniGlobe({ detail = false, className = '' }: { detail?: boolean
       <circle className="g-halo" cx="500" cy="500" r="520" />
       <circle className="g-sea" cx="500" cy="500" r="500" />
       <path className="g-grid" d={GRATICULE} />
+      <path className="g-shelf" d={LAND} />
       <path className="g-land" d={LAND} />
       <path className="g-alt" d={SAU + FRA} />
       <path className="g-hit" d={DZA} />

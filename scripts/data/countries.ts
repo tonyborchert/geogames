@@ -9,6 +9,9 @@ const NE = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/maste
 export const naturalEarth = (name: string) => downloadJson(`${name}.geojson`, `${NE}${name}.geojson`);
 export const loadMledoze = () => downloadJson<any[]>('countries.json', 'https://raw.githubusercontent.com/mledoze/countries/master/countries.json');
 
+/** Territory id of a Natural Earth map unit; null when it is left out. */
+export const unitId = (p: any): string | null => (DROP_ADM0.has(p.ADM0_A3) ? null : p.GU_A3 in UNIT_TO_ID ? UNIT_TO_ID[p.GU_A3]! : p.ADM0_A3 in UNIT_TO_ID ? UNIT_TO_ID[p.ADM0_A3]! : p.ADM0_A3);
+
 export interface CountryBuild { territories: Territory[]; borders: BorderPoints; shapes: Map<string, Shape>; simplified: Topo; iso2: Map<string, string> }
 
 async function worldBank(): Promise<Map<string, Territory['stats']>> {
@@ -41,8 +44,7 @@ export async function buildCountries(): Promise<CountryBuild> {
   const german = new Map<string, string[]>();
   for (const f of units.features) {
     const p = f.properties;
-    if (DROP_ADM0.has(p.ADM0_A3)) continue;
-    const id = p.GU_A3 in UNIT_TO_ID ? UNIT_TO_ID[p.GU_A3] : p.ADM0_A3 in UNIT_TO_ID ? UNIT_TO_ID[p.ADM0_A3] : p.ADM0_A3;
+    const id = unitId(p);
     if (!id) continue;
     if (p.TYPE !== 'Overlay' && (p.GU_A3 === id || p.ADM0_A3 === id)) german.set(id, [...(german.get(id) ?? []), ...(p.TYPE === 'Geo unit' && p.GU_A3 !== id ? [] : [p.NAME_DE, p.NAME_EN])]);
     if (id === 'RUS') {

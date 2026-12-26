@@ -1,68 +1,26 @@
 import { useId, useState } from 'react';
 import { CONFIG_LIMITS, gamesFor } from '@shared/config.ts';
 import { MINIGAMES } from '@shared/minigames.ts';
-import { MINIGAME_IDS, type GameConfig } from '@shared/types.ts';
+import { MINIGAME_IDS, type GameConfig, type MinigameId } from '@shared/types.ts';
 import { Segmented, Switch } from './bits.tsx';
-import { MODES, REGIONS, regionInfo } from './catalog.ts';
+import { MODES, modeName, regionInfo } from './catalog.ts';
 import { Icon } from './icons.tsx';
-import { DIFFICULTIES, TIERS, blocker, describe, fits, leftOut, list, relevant, setPerRegion, smallPools, toggleGame, toggleRegion, whyNot } from './setup.ts';
+import { PlacePicker } from './PlacePicker.tsx';
+import { ProfileChips } from './ProfileChips.tsx';
+import { blocker, DIFFICULTIES, fits, list, minPeople, playMode, relevant, setPerRegion, smallPools, TIERS, toggleGame, toggleRegion, usedGames, whyNot } from './setup.ts';
 
-const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-const GROUPS = [...new Set(REGIONS.map((r) => r.group))];
-
-function Regions({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChange(c: GameConfig): void }) {
-  const [q, setQ] = useState('');
-  const hits = REGIONS.filter((r) => plain(`${r.name} ${r.units} ${r.group}`).includes(plain(q.trim())));
-  return (
-    <section className="step" aria-labelledby="st-where">
-      <div className="step-head">
-        <h2 id="st-where">Where</h2>
-        <span className="count num">{c.regions.length} chosen</span>
-        {c.regions.length > 0 && <button className="btn quiet small" onClick={() => onChange({ ...c, regions: [], perRegion: {} })}>Clear</button>}
-      </div>
-      <div className="search">
-        <Icon name="search" size={18} />
-        <input className="field" type="search" aria-label="Search regions" placeholder="Search regions, for example Caribbean or Japan" value={q} onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && q.trim() && hits[0]) { e.preventDefault(); onChange(toggleRegion(c, hits[0].id, matrix)); setQ(''); } }} />
-      </div>
-      {q.trim() !== '' && <p className="hint" role="status">{hits.length ? `Enter toggles ${hits[0]!.name}.` : 'No region with that name.'}</p>}
-      <div className="groups">
-        {GROUPS.map((g) => {
-          const items = hits.filter((r) => r.group === g);
-          return items.length > 0 && (
-            <fieldset key={g} className="group">
-              <legend>{g}</legend>
-              <div className="chips">
-                {items.map((r) => (
-                  <label key={r.id} className="chip">
-                    <input type="checkbox" checked={c.regions.includes(r.id)} onChange={() => onChange(toggleRegion(c, r.id, matrix))} />
-                    <span><Icon name="check" size={16} />{r.name}{r.kind === 'country' && <small>{r.units}</small>}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-/** "Flags (no flags for its Bundesländer)", one entry per reason. */
-function notHere(region: string, tier: GameConfig['tier']): string {
-  const by = new Map<string, string[]>();
-  for (const g of MINIGAME_IDS) { const why = whyNot(g, region, tier); if (why) by.set(why, [...(by.get(why) ?? []), MINIGAMES[g].name]); }
-  return [...by].map(([why, names]) => `${list(names)} (${why})`).join('; ');
-}
+/** Why a minigame is off; what Street View lacks can be changed in the settings. */
+export const Why = ({ game, tag, id }: { game: MinigameId; tag: string; id?: string }) =>
+  <small id={id}>{game === 'streetview' && tag.startsWith('Needs a ') ? <a href="#/settings">{tag}</a> : tag}</small>;
 
 function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChange(c: GameConfig): void }) {
-  const possible = (g: (typeof MINIGAME_IDS)[number]) => !c.regions.length || c.regions.some((r) => fits(g, r, c.tier));
+  const possible = (g: MinigameId) => !c.regions.length || c.regions.some((r) => fits(g, r, c.tier));
+  const names = (ids: string[]) => list(ids.map((r) => regionInfo(r).name));
   return (
     <section className="step" aria-labelledby="st-games">
       <div className="step-head">
         <h2 id="st-games">Minigames</h2>
         {!matrix && <>
-          <span className="count num">{c.minigames.filter(possible).length} chosen</span>
           <button className="btn quiet small" onClick={() => onChange({ ...c, minigames: [...MINIGAME_IDS] })}>All</button>
           <button className="btn quiet small" onClick={() => onChange({ ...c, minigames: [] })}>None</button>
         </>}
@@ -72,13 +30,13 @@ function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChan
           {MINIGAME_IDS.map((id) => {
             const ok = possible(id);
             const missing = c.regions.filter((r) => !fits(id, r, c.tier));
-            const why = missing[0] && whyNot(id, missing[0], c.tier);
+            const tag = !missing.length ? '' : ok ? `Not in ${missing.length > 1 ? `${missing.length} places` : regionInfo(missing[0]!).name}` : whyNot(id, missing[0]!, c.tier)!;
             return (
-              <label key={id} className="tile">
-                <input type="checkbox" checked={ok && c.minigames.includes(id)} disabled={!ok} aria-label={MINIGAMES[id].name} aria-describedby={`g-${id}`} onChange={() => onChange(toggleGame(c, id))} />
+              <label key={id} className="tile" title={ok && missing.length > 1 ? names(missing) : undefined}>
+                <input type="checkbox" checked={ok && c.minigames.includes(id)} disabled={!ok} aria-label={MINIGAMES[id].name} aria-describedby={tag ? `g-${id}` : undefined} onChange={() => onChange(toggleGame(c, id))} />
                 <span className="tile-in">
-                  <Icon name={id} size={28} /><strong>{MINIGAMES[id].name}</strong>
-                  <small id={`g-${id}`}>{ok ? MINIGAMES[id].blurb : `Not possible here: ${why}.`}{ok && missing.length > 0 && <em>Not in {list(missing.map((r) => regionInfo(r).name), 3)}.</em>}</small>
+                  <Icon name={id} size={44} /><strong>{MINIGAMES[id].name}</strong>
+                  {tag && <Why game={id} tag={tag} id={`g-${id}`} />}
                   <span className="tick"><Icon name="check" size={16} /></span>
                 </span>
               </label>
@@ -91,39 +49,37 @@ function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChan
           {c.regions.map((r) => (
             <fieldset key={r} className="matrix-row">
               <legend>{regionInfo(r).name}</legend>
-              {MINIGAME_IDS.map((g) => (
-                <label key={g} title={`${MINIGAMES[g].name}: ${whyNot(g, r, c.tier) ?? regionInfo(r).name}`}>
-                  <input type="checkbox" aria-label={`${MINIGAMES[g].name} in ${regionInfo(r).name}`} disabled={!fits(g, r, c.tier)} checked={fits(g, r, c.tier) && gamesFor(c, r).includes(g)} onChange={() => onChange(toggleGame(c, g, r))} />
-                  <span><Icon name={g} size={20} /><em>{MINIGAMES[g].name}</em></span>
-                </label>
-              ))}
-              {notHere(r, c.tier) && <p className="hint">Not here: {notHere(r, c.tier)}.</p>}
+              {MINIGAME_IDS.map((g) => {
+                const why = whyNot(g, r, c.tier), label = `${MINIGAMES[g].name} in ${regionInfo(r).name}`;
+                return (
+                  <label key={g} title={why ? `${MINIGAMES[g].name}: ${why}` : MINIGAMES[g].name}>
+                    <input type="checkbox" aria-label={why ? `${label}: ${why}` : label} disabled={!!why} checked={!why && gamesFor(c, r).includes(g)} onChange={() => onChange(toggleGame(c, g, r))} />
+                    <span><Icon name={g} size={24} /><em>{MINIGAMES[g].name}</em></span>
+                  </label>
+                );
+              })}
             </fieldset>
           ))}
-          {!c.regions.length && <p className="hint">Choose regions above to fill this table.</p>}
         </div>
       )}
-      <Switch label="Different games per region" hint="Opens a table of regions and minigames." checked={matrix} onChange={(on) => onChange(setPerRegion(c, on))} />
     </section>
   );
 }
 
-function People({ mode, names, onNames }: { mode: GameConfig['mode']; names: string[]; onNames(n: string[]): void }) {
+function People({ names, min, onNames }: { names: string[]; min: number; onNames(n: string[]): void }) {
   return (
-    <section className="step" aria-labelledby="st-people">
-      <div className="step-head"><h2 id="st-people">People on this device</h2></div>
-      <p className="hint">{names.length < 2 ? 'Add people to share this screen.'
-        : mode === 'versus' ? 'You take turns: everyone answers the same question before the solution shows.' : 'You play as one team: talk it over and give one answer together.'}</p>
+    <fieldset>
+      <legend className="label">Players</legend>
       <ol className="people">
         {names.map((n, i) => (
           <li key={i}>
-            <input className="field" maxLength={24} aria-label={`Name of person ${i + 1}`} placeholder={i ? `Player ${i + 1}` : 'Your name'} value={n} onChange={(e) => onNames(names.map((x, j) => (j === i ? e.target.value : x)))} />
-            {names.length > 1 && <button className="btn quiet square" aria-label={`Remove ${n || `player ${i + 1}`}`} onClick={() => onNames(names.filter((_, j) => j !== i))}><Icon name="close" size={18} /></button>}
+            <input className="field" maxLength={24} aria-label={`Player ${i + 1}`} placeholder={names.length > 1 ? `Player ${i + 1}` : 'You'} value={n} onChange={(e) => onNames(names.map((x, j) => (j === i ? e.target.value : x)))} />
+            {names.length > min && <button className="btn quiet square" aria-label={`Remove ${n || `player ${i + 1}`}`} onClick={() => onNames(names.filter((_, j) => j !== i))}><Icon name="close" size={18} /></button>}
           </li>
         ))}
       </ol>
-      {names.length < 8 && <button className="btn" onClick={() => onNames([...names, ''])}><Icon name="plus" size={18} />Add a person</button>}
-    </section>
+      {names.length < 8 && <button className="btn small" onClick={() => onNames([...names, ''])}><Icon name="plus" size={16} />Add player</button>}
+    </fieldset>
   );
 }
 
@@ -147,60 +103,69 @@ function Rounds({ value, onChange }: { value: number; onChange(n: number): void 
 
 const TIMES = [10, 20, 30, 60, 120];
 
-/** Everything about a game except starting it. Used by the setup screen and by the host of a room. */
-export function SetupForm({ config: c, onChange, names, onNames }: { config: GameConfig; onChange(c: GameConfig): void; names?: string[]; onNames?(n: string[]): void }) {
+/** Everything about a game except starting it. The host of a room also picks the mode here. */
+export function SetupForm({ config: c, onChange, names, onNames, modes, shared }: {
+  config: GameConfig; onChange(c: GameConfig): void; names?: string[]; onNames?(n: string[]): void; modes?: boolean; shared?: string;
+}) {
   // Remembered here because an empty region list leaves no trace of the switch in the config.
   const [matrixOn, setMatrixOn] = useState(false);
+  const [more, setMore] = useState(false);
   const matrix = Object.keys(c.perRegion).length > 0 || (matrixOn && !c.regions.length);
   const r = relevant(c);
   const opt = (o: Partial<GameConfig['options']>) => onChange({ ...c, options: { ...c.options, ...o } });
+  const games = (n: GameConfig, on: boolean) => { setMatrixOn(on); onChange(n); };
   const times = typeof c.timeLimit === 'number' && !TIMES.includes(c.timeLimit) ? [...TIMES, c.timeLimit].sort((a, b) => a - b) : TIMES;
   return (
     <div className="setup-form">
-      <section className="step" aria-labelledby="st-mode">
-        <div className="step-head"><h2 id="st-mode">Mode</h2></div>
-        <div className="tiles modes" role="radiogroup" aria-labelledby="st-mode">
-          {MODES.map((m) => (
-            <label key={m.id} className="tile">
-              <input type="radio" name="mode" checked={c.mode === m.id} aria-label={m.name} aria-describedby={`m-${m.id}`} onChange={() => onChange({ ...c, mode: m.id })} />
-              <span className="tile-in"><Icon name={m.id} size={28} /><strong>{m.name}</strong><small id={`m-${m.id}`}>{m.blurb}</small><span className="tick"><Icon name="check" size={16} /></span></span>
-            </label>
-          ))}
+      {modes && <div className="mode-pick"><Segmented label="Mode" hideLabel value={c.mode} options={MODES.map((m) => ({ value: m.id, label: m.name, icon: m.id }))} onChange={(mode) => onChange({ ...c, mode })} /></div>}
+      <ProfileChips config={c} onChange={onChange} shared={shared} />
+      <section className="step" aria-labelledby="st-where">
+        <div className="step-head">
+          <h2 id="st-where">Places</h2>
+          {c.regions.length > 0 && <button className="btn quiet small" onClick={() => games({ ...c, regions: [], perRegion: {} }, matrix)}>Clear</button>}
         </div>
+        <PlacePicker chosen={c.regions} onPick={(id) => onChange(toggleRegion(c, id, matrix))} />
       </section>
-      <Regions c={c} matrix={matrix} onChange={onChange} />
-      <Games c={c} matrix={matrix} onChange={(n) => { setMatrixOn(matrix ? !(Object.keys(n.perRegion).length === 0) : Object.keys(n.perRegion).length > 0); onChange(n); }} />
-      <section className="step" aria-labelledby="st-how">
-        <div className="step-head"><h2 id="st-how">How it plays</h2></div>
-        <div className="options">
-          {r.tier && <Segmented label="Which countries" value={c.tier} options={[...TIERS]} onChange={(tier) => onChange({ ...c, tier })}
-            hint={['The ones most people have heard of.', 'Every sovereign country, small ones too.', 'Also dependent territories such as Greenland or Aruba.'][c.tier - 1]} />}
-          <Segmented label={c.mode === 'survival' ? 'Starting difficulty' : 'Difficulty'} value={c.difficulty} options={[...DIFFICULTIES]} onChange={(difficulty) => onChange({ ...c, difficulty })} />
-          {r.answer && <Segmented label="Answer names by" value={c.options.answerMode === 'map' && !r.mapAnswer ? 'type' : c.options.answerMode}
-            options={[{ value: 'type', label: 'Typing' }, { value: 'choice', label: 'Four choices' }, ...(r.mapAnswer ? [{ value: 'map' as const, label: 'Clicking the globe' }] : [])]}
-            hint={c.options.answerMode === 'map' && r.mapAnswer ? 'Only flags can be answered on the globe. Other names are typed.' : undefined} onChange={(answerMode) => opt({ answerMode })} />}
-          {r.borders && <Segmented label="Borders in Find it" value={c.options.borders ? 'on' : 'off'} options={[{ value: 'on', label: 'Shown' }, { value: 'off', label: 'Hidden' }]} onChange={(v) => opt({ borders: v === 'on' })} />}
-          {r.cities && <Segmented label="Cities to pin" value={c.options.cities} options={[{ value: 'capitals', label: 'Capitals' }, { value: 'big', label: 'Big cities too' }]} onChange={(cities) => opt({ cities })} />}
+      <Games c={c} matrix={matrix} onChange={onChange} />
+      <section className="more-options">
+        <button type="button" className="btn fold" aria-expanded={more} onClick={() => setMore(!more)}><Icon name="sliders" size={18} />More options<Icon name="down" size={18} /></button>
+        {more && <div className="options">
+          {r.tier && <Segmented label="Countries" value={c.tier} options={[...TIERS]} onChange={(tier) => onChange({ ...c, tier })} />}
+          <Segmented label="Difficulty" value={c.difficulty} options={[...DIFFICULTIES]} onChange={(difficulty) => onChange({ ...c, difficulty })} />
+          {r.answer && <Segmented label="Answers" value={c.options.answerMode === 'map' && !r.mapAnswer ? 'type' : c.options.answerMode}
+            options={[{ value: 'type', label: 'Type' }, { value: 'choice', label: '4 choices' }, ...(r.mapAnswer ? [{ value: 'map' as const, label: 'Globe (flags)' }] : [])]} onChange={(answerMode) => opt({ answerMode })} />}
+          {r.borders && <Segmented label="Borders" value={c.options.borders ? 'on' : 'off'} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} onChange={(v) => opt({ borders: v === 'on' })} />}
+          {r.cities && <Segmented label="Cities" value={c.options.cities} options={[{ value: 'capitals', label: 'Capitals' }, { value: 'big', label: '+ Big cities' }]} onChange={(cities) => opt({ cities })} />}
           {r.rounds && <Rounds value={c.rounds} onChange={(rounds) => onChange({ ...c, rounds })} />}
-          {r.timed && <Segmented<string> label="Time per question" value={String(c.timeLimit)} options={[{ value: 'auto', label: 'Fits the game' }, ...times.map((s) => ({ value: String(s), label: `${s} s` })), { value: 'null', label: 'No limit' }]}
+          {r.timed && <Segmented<string> label="Time" value={String(c.timeLimit)} options={[{ value: 'auto', label: 'Auto' }, ...times.map((s) => ({ value: String(s), label: `${s} s` })), { value: 'null', label: 'No limit' }]}
             onChange={(v) => onChange({ ...c, timeLimit: v === 'auto' ? 'auto' : v === 'null' ? null : Number(v) })} />}
-        </div>
+          {names && onNames && <People min={minPeople(playMode(c.mode))} names={names} onNames={onNames} />}
+          <Switch label="Different games per place" checked={matrix} onChange={(on) => games(setPerRegion(c, on), on)} />
+        </div>}
       </section>
-      {names && onNames && <People mode={c.mode} names={names} onNames={onNames} />}
     </div>
   );
 }
 
-/** With `onChange` it also offers a way out when only a handful of well-known countries are left. */
-export function Summary({ config, onChange }: { config: GameConfig; onChange?(c: GameConfig): void }) {
-  const stop = blocker(config), out = stop ? [] : leftOut(config), few = smallPools(config);
+/** What stands in the way of a good game, next to Start. */
+export function Marks({ config, onChange }: { config: GameConfig; onChange(c: GameConfig): void }) {
+  const stop = blocker(config), few = smallPools(config);
   return (
-    <div className="summary" aria-live="polite">
-      {few.length > 0 && (
-        <p className="few"><span>Few well-known countries: {list(few.map((f) => `${f.name} has ${f.count}`), 4)}.</span>{onChange && <button className="btn small" onClick={() => onChange({ ...config, tier: 2 })}>Use all countries</button>}</p>
-      )}
-      {stop ? <p className="stop">{stop}</p> : describe(config).map((s, i) => <p key={i} className={i ? '' : 'lead'}>{s}</p>)}
-      {out.length > 0 && <><p className="left-out">Left out: {out.join('; ')}.</p><p className="left-out-short">Some games are left out in some regions. See Minigames.</p></>}
+    <div className="marks" role="status">
+      {few.length > 0 && <p className="few"><span>{few.length > 1 ? `Few countries in ${few.length} places` : <>{few[0]!.name}: only <span className="num">{few[0]!.count}</span></>}</span><button className="btn small" onClick={() => onChange({ ...config, tier: 2 })}>Use all</button></p>}
+      {stop && <p className="stop">{stop}</p>}
+    </div>
+  );
+}
+
+/** What a guest is about to play. */
+export function Facts({ config: c }: { config: GameConfig }) {
+  const r = relevant(c), time = c.timeLimit === 'auto' ? null : c.timeLimit === null ? 'No limit' : `${c.timeLimit} s`;
+  const tags = [modeName(c.mode), ...c.regions.map((id) => regionInfo(id).name), r.tier && TIERS[c.tier - 1]!.label, DIFFICULTIES[c.difficulty - 1]!.label, r.rounds && `${c.rounds} rounds`, r.timed && time];
+  return (
+    <div className="facts-list" aria-label="Game" role="group">
+      <ul className="tags">{tags.filter(Boolean).map((t) => <li key={String(t)}>{t}</li>)}</ul>
+      <ul className="tags">{usedGames(c).map((g) => <li key={g}><Icon name={g} size={22} />{MINIGAMES[g].name}</li>)}</ul>
     </div>
   );
 }

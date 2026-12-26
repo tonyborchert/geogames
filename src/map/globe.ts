@@ -1,37 +1,59 @@
-import { AttributionControl, Map as GLMap, Marker, type DataDrivenPropertyValueSpecification, type FilterSpecification, type GeoJSONSource, type StyleSpecification } from './engine.ts';
+import { AttributionControl, Map as GLMap, Marker, type DataDrivenPropertyValueSpecification, type ExpressionSpecification, type FilterSpecification, type GeoJSONSource, type StyleSpecification } from './engine.ts';
 import type { LngLat, Region, Territory } from '@shared/types';
+import { feature } from 'topojson-client';
+import type { GeometryCollection, Topology } from 'topojson-specification';
+import { Detail, DETAIL_ANCHORS, type Box } from './detail.ts';
 import { lineParts, zoneQuads, type ZoneSpec } from './bands.ts';
-import { hitItem, hitTerritory, seamLines, sizeDeg, TINY_PX, type Hit, type HitItem } from './hit.ts';
-import { cameraDistance, degPerPx, fitView, globeView, regionView, radiusPx, silhouette, type View } from './view.ts';
+import { hitItem, hitTerritory, withRings, seamLines, sizeDeg, TINY_PX, type Hit, type HitItem } from './hit.ts';
+import { fmtKm } from './format.ts';
+import { mainShape } from './outline.ts';
+import { cameraDistance, degPerPx, fitView, globeView, ortho, regionView, radiusPx, silhouette, type View } from './view.ts';
 
 /** A theme token such as '--good', or a literal player colour. */
 export type Paint = string;
-export interface Mark { id: string; at: LngLat; kind: 'pin' | 'city' | 'target' | 'label'; label?: string; color?: Paint; drag?: boolean; /** Degrees across, so a name does not cover the tiny place it belongs to. */ size?: number }
-export type Camera = { key: string } & ({ region: Region } | { points: LngLat[]; minHalf?: number; /** No point matters more than the others. */ even?: boolean });
+export interface Mark { id: string; at: LngLat; kind: 'pin' | 'city' | 'target' | 'label'; label?: string; color?: Paint; drag?: boolean; /** Degrees across, so a name does not cover the tiny place it belongs to. */ size?: number; /** Shown after the label, counting up while the line with the same id grows. */ km?: number; /** 0..1, how good the best guess was: a target answers more strongly the closer it was. */ power?: number }
+export type Camera = { key: string } & ({ region: Region } | { /** Fill the view with this territory's shape. */ shape: string } | { points: LngLat[]; minHalf?: number; /** No point matters more than the others. */ even?: boolean });
 
 /** Everything on the globe, as plain data. `apply` compares it piece by piece, so passing an equal scene again costs nothing. */
 export interface Scene {
-  /** borders: outlined shapes. uniform: land without any inner line. blank: only `fills` exist. */
-  base: 'borders' | 'uniform' | 'blank';
+  /**
+   * borders: outlined shapes. uniform: land without any inner line. blank: only `fills` exist.
+   * shape: only the main part of each fill, without grid, and the globe cannot be moved, since any of that tells where it is.
+   */
+  base: 'borders' | 'uniform' | 'blank' | 'shape';
   camera: Camera;
   /** Alpha-3 when its subdivisions are the playing field. */
   country?: string;
   /** Territories in play; the rest of the land is toned down. */
   members?: string[];
   fills?: { id: string; color: Paint }[];
-  /** Tiny territories that get an enlarged visible target. */
-  dots?: string[];
-  lines?: { id: string; points: LngLat[]; color: Paint; dashed?: boolean }[];
+  lines?: { id: string; points: LngLat[]; color: Paint; dashed?: boolean; /** Shoots out from its first point when it appears. */ grow?: boolean }[];
+  /** Light up once when they first appear here, one after the other. */
+  glow?: string[];
   zones?: ZoneSpec | null;
   marks?: Mark[];
   hover?: boolean;
 }
 export type Insets = { top: number; right: number; bottom: number; left: number };
-export interface ClickInfo { at: LngLat; hit(dots: string[], target?: string): Hit | null; closer(by: number): void }
+export interface ClickInfo {
+  at: LngLat;
+  hit(target?: string): Hit | null;
+  /** On-screen size of a territory at this zoom. */
+  sizePx(id: string): number;
+  closer(by: number): void;
+  /** Runs `then` unless this turns out to be the first half of a double click, which zooms and calls `never`. */
+  single(then: () => void, never: () => void): void;
+}
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 export const ZONE_OPACITY = [0.62, 0.42, 0.26, 0.14];
-const DOT_SIZE = 6.5;
+/** Below this size a territory also comes as a whole fine shape, good enough to fill the screen. */
+const SMALL_KM2 = 3000;
+const dataUrl = (path: string) => `${import.meta.env.BASE_URL}data/${path}`;
+let small: Promise<GeoJSON.Feature[]> | null = null;
+const smallShapes = () => (small ??= fetch(dataUrl('geo/small.topo.json')).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText)))).then((t: Topology) => feature(t, t.objects.territories as GeometryCollection).features).catch(() => []));
+const MAX_ZOOM = 12, BARE_ZOOM = 14, GRID_OPACITY = 0.22;
+const DOUBLE_MS = 280;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const graticule: GeoJSON.Feature = {
@@ -57,7 +79,7 @@ function toRgba(css: string): string {
   return `rgba(${r},${g},${b},${a! / 255})`;
 }
 
-const src = (data: GeoJSON.FeatureCollection = EMPTY, extra = {}) => ({ type: 'geojson' as const, data, maxzoom: 9, ...extra });
+const src = (data: GeoJSON.FeatureCollection = EMPTY, extra = {}) => ({ type: 'geojson' as const, data, maxzoom: MAX_ZOOM, tolerance: 0.2, ...extra });
 // Shapes are cut at 180°. The cut would look like a border, so it is painted over in the land's own colour.
 const SEAM: FilterSpecification = ['==', ['geometry-type'], 'LineString'], SHAPE: FilterSpecification = ['!=', ['geometry-type'], 'LineString'];
 const SEAM_WIDTH: DataDrivenPropertyValueSpecification<number> = ['interpolate', ['linear'], ['zoom'], 0, 1.6, 3, 2, 7, 3];
@@ -67,26 +89,30 @@ const land = (s: string): StyleSpecification['layers'] => [
   { id: `${s}-line`, type: 'line', source: s, filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.6, 3, 1, 7, 1.8] } },
   { id: `${s}-seam`, type: 'line', source: s, filter: SEAM, paint: { 'line-width': SEAM_WIDTH } },
 ];
+const SHELF_OPACITY = [0.45, 1];
 const style = (): StyleSpecification => ({
   version: 8,
   projection: { type: 'globe' },
   sources: {
     grid: src({ type: 'FeatureCollection', features: [graticule] }),
     world: src(EMPTY, { promoteId: 'id' }), sub: src(EMPTY, { promoteId: 'id' }),
-    zones: src(), fills: src(), tiny: src(), dots: src(EMPTY, { promoteId: 'id' }), lines: src(EMPTY, { tolerance: 0 }),
+    zones: src(), fills: src(), tiny: src(), lines: src(EMPTY, { tolerance: 0 }),
   },
   layers: [
     { id: 'sea', type: 'background' },
-    { id: 'grid', type: 'line', source: 'grid', paint: { 'line-width': 0.7, 'line-opacity': 0.22 } },
+    { id: 'grid', type: 'line', source: 'grid', paint: { 'line-width': 0.7, 'line-opacity': GRID_OPACITY } },
+    // Shallow water along the coasts, in the designs that have a colour for it.
+    ...[22, 9].map((width, i): StyleSpecification['layers'][number] => ({ id: `shelf-${i}`, type: 'line', source: 'world', filter: SHAPE, layout: { 'line-join': 'round', visibility: 'none' }, paint: { 'line-width': width, 'line-opacity': SHELF_OPACITY[i]! } })),
     ...land('world'), ...land('sub'),
-    { id: 'zones', type: 'fill', source: 'zones', paint: { 'fill-antialias': false, 'fill-opacity': ['match', ['get', 'band'], 0, ZONE_OPACITY[0]!, 1, ZONE_OPACITY[1]!, 2, ZONE_OPACITY[2]!, ZONE_OPACITY[3]!] } },
     { id: 'fills', type: 'fill', source: 'fills', filter: SHAPE, paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false } },
     { id: 'fills-line', type: 'line', source: 'fills', filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-width': 1.4 } },
     { id: 'fills-seam', type: 'line', source: 'fills', filter: SEAM, paint: { 'line-width': SEAM_WIDTH, 'line-color': ['get', 'color'] } },
+    ...DETAIL_ANCHORS,
+    { id: 'zones', type: 'fill', source: 'zones', paint: { 'fill-antialias': false, 'fill-opacity': ['match', ['get', 'band'], 0, ZONE_OPACITY[0]!, 1, ZONE_OPACITY[1]!, 2, ZONE_OPACITY[2]!, ZONE_OPACITY[3]!] } },
+    { id: 'glow', type: 'line', source: 'fills', filter: ['==', ['get', 'id'], ''], layout: { 'line-join': 'round' }, paint: { 'line-width': 0, 'line-opacity': 0, 'line-blur': 2, 'line-color': ['get', 'color'] } },
     { id: 'line-casing', type: 'line', source: 'lines', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': 4.6, 'line-opacity': 0.8 } },
     { id: 'line-solid', type: 'line', source: 'lines', filter: ['!', ['get', 'dashed']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': 2.8, 'line-color': ['get', 'color'] } },
     { id: 'line-dashed', type: 'line', source: 'lines', filter: ['get', 'dashed'], paint: { 'line-width': 2.8, 'line-dasharray': [2, 1.6], 'line-color': ['get', 'color'] } },
-    { id: 'dots', type: 'circle', source: 'dots', paint: { 'circle-radius': DOT_SIZE, 'circle-stroke-width': 1.5 } },
     { id: 'tiny', type: 'circle', source: 'tiny', paint: { 'circle-radius': 13, 'circle-opacity': 0.25, 'circle-color': ['get', 'color'], 'circle-stroke-width': 3.5, 'circle-stroke-color': ['get', 'color'] } },
   ],
 });
@@ -98,10 +124,17 @@ export class Globe {
   /** Space covered by cards, measured when the camera moves. */
   insets: () => Insets = () => ({ top: 0, right: 0, bottom: 0, left: 0 });
 
+  readonly detail: Detail;
   /** What lies over the globe on screen, so names keep clear of it. */
   obstacles: () => DOMRect[] = () => [];
 
+  /** No long flights: the next question is already running. */
+  fast = false;
+
   private scene: Scene | null = null;
+  private bare = false;
+  private lastClick = { t: -Infinity, x: 0, y: 0 };
+  private waiting: { timer: number; never(): void } | null = null;
   private seams = new Map<string, GeoJSON.Feature[]>();
   private applied = new Map<string, string>();
   private ready = false;
@@ -111,7 +144,7 @@ export class Globe {
   private territories = new Map<string, Territory>();
   private features = new Map<string, GeoJSON.Feature>();
   private hits = { world: [] as HitItem[], sub: [] as HitItem[] };
-  private marks = new Map<string, { marker: Marker; el: HTMLElement; text: HTMLElement; json: string; size: number }>();
+  private marks = new Map<string, { marker: Marker; el: HTMLElement; text: HTMLElement; label: string; km?: number; json: string; size: number }>();
   private hovered: { source: string; id: string } | null = null;
   private halo: HTMLElement;
   private shade: HTMLElement;
@@ -123,30 +156,45 @@ export class Globe {
     const add = (cls: string) => root.appendChild(Object.assign(document.createElement('div'), { className: cls }));
     this.halo = add('gg-halo');
     const box = add('gg-canvas');
-    this.shade = add('gg-shade');
+    this.shade = add('gg-shade'); // moved under the pins below
     const first = style();
     for (const l of first.layers) if (l.type === 'background') l.paint = { 'background-color': this.color('--map-sea') };
     this.map = new GLMap({
-      container: box, style: first, center: [10, 20], zoom: 1, minZoom: -1.5, maxZoom: 9, attributionControl: false,
+      container: box, style: first, center: [10, 20], zoom: 1, minZoom: -1.5, maxZoom: MAX_ZOOM, attributionControl: false,
       dragRotate: false, touchPitch: false, pitchWithRotate: false, doubleClickZoom: false, boxZoom: false, fadeDuration: 0,
     });
+    this.detail = new Detail(this.map, dataUrl, () => this.root.dispatchEvent(new Event('detail')));
+    this.map.getCanvas().after(this.shade);
     this.map.touchZoomRotate.disableRotation();
     this.map.keyboard.disableRotation();
-    this.map.addControl(new AttributionControl({ compact: false, customAttribution: 'Map: Natural Earth' }), 'bottom-left');
-    this.map.on('load', () => { this.ready = true; this.sizeFilter(); this.repaint(); this.sync(); });
+    this.map.scrollZoom.setWheelZoomRate(1 / 220);
+    this.map.scrollZoom.setZoomRate(1 / 65);
+    this.map.addControl(new AttributionControl({ compact: false, customAttribution: 'Natural Earth, <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>, geoBoundaries' }), 'bottom-left');
+    this.map.on('load', () => { this.ready = true; this.look(); this.sizeFilter(); this.repaint(); this.sync(); });
     this.map.on('render', () => this.drawHalo());
     this.map.on('zoom', () => this.sizeFilter());
+    this.map.on('move', () => this.look());
     this.map.on('movestart', (e) => { root.dataset.moving = ''; if ((e as { originalEvent?: Event }).originalEvent) this.moved = true; });
-    this.map.on('moveend', () => { delete root.dataset.moving; this.placeLabels(); });
+    this.map.on('moveend', () => { delete root.dataset.moving; this.placeLabels(); if (!this.bare && this.map.getMaxZoom() > MAX_ZOOM && this.map.getZoom() <= MAX_ZOOM) this.map.setMaxZoom(MAX_ZOOM); });
     this.map.on('click', (e) => {
       const at: LngLat = [((e.lngLat.lng + 540) % 360 + 360) % 360 - 180, e.lngLat.lat];
       if (this.offGlobe(e.point)) return;
       const touch = (e.originalEvent as PointerEvent).pointerType ? (e.originalEvent as PointerEvent).pointerType !== 'mouse' : matchMedia('(pointer: coarse)').matches;
       if (e.originalEvent.detail) this.map.getCanvas().blur(); // no keyboard focus ring after a pointer click
+      if (this.bare) return;
+      const { lastClick: last } = this, t = performance.now();
+      this.lastClick = { t, x: e.point.x, y: e.point.y };
+      if (t - last.t < DOUBLE_MS && Math.hypot(e.point.x - last.x, e.point.y - last.y) < 30) {
+        this.lastClick.t = -Infinity;
+        this.cancelWait();
+        return this.zoomBy(1.6, at);
+      }
       this.onClick?.({
         at,
-        hit: (dots, target) => this.pick(at, touch, dots, target),
-        closer: (by) => { this.moved = true; this.map.easeTo({ center: at, zoom: Math.min(9, this.map.getZoom() + by), duration: 450 }); },
+        hit: (target) => this.pick(at, touch, target),
+        sizePx: (id) => { const x = this.territories.get(id); return x ? sizeDeg(x) / this.scale() : Infinity; },
+        closer: (by) => { this.moved = true; this.look(at, by); this.map.easeTo({ center: at, zoom: Math.min(MAX_ZOOM, this.map.getZoom() + by), duration: 450 }); },
+        single: (then, never) => { this.cancelWait(); this.waiting = { never, timer: window.setTimeout(() => { this.waiting = null; then(); }, DOUBLE_MS) }; },
       });
     });
     this.map.on('mousemove', (e) => this.hover(e.point));
@@ -159,8 +207,72 @@ export class Globe {
     (root as HTMLElement & { geoGlobe?: Globe }).geoGlobe = this; // lets browser tests click real places
   }
 
+  cancelWait(): void {
+    if (!this.waiting) return;
+    clearTimeout(this.waiting.timer);
+    this.waiting.never();
+    this.waiting = null;
+  }
+
+  /** For buttons, keys and double clicks; `around` stays where it is on the screen. */
+  zoomBy(by: number, around?: LngLat): void {
+    if (this.bare || !this.ready) return;
+    this.moved = true;
+    const m = this.map, from = { zoom: m.getZoom(), center: m.getCenter() }, zoom = Math.max(-1.5, Math.min(MAX_ZOOM, from.zoom + by));
+    let center = from.center;
+    if (around) {
+      // On a globe easeTo cannot hold a point, so the final centre is found by trying the zoom out unseen.
+      const keep = m.project(around), mid = m.project(from.center);
+      m.jumpTo({ zoom });
+      for (let i = 0; i < 3; i++) {
+        const now = m.project(around);
+        center = m.unproject([mid.x + now.x - keep.x, mid.y + now.y - keep.y]);
+        m.jumpTo({ center });
+      }
+      m.jumpTo(from);
+    }
+    this.look(around, by);
+    m.easeTo({ zoom, center, duration: reduced() ? 0 : 260 });
+  }
+
+  /** Tells the finer map what is, or will soon be, in view. */
+  private look(at?: LngLat, by = 0): void {
+    const c = this.map.getCenter(), [x, y] = at ?? [c.lng, c.lat], zoom = Math.min(MAX_ZOOM, this.map.getZoom() + by), deg = degPerPx(zoom, y);
+    const h = (this.root.clientHeight / 2) * deg, w = ((this.root.clientWidth / 2) * deg) / Math.max(0.05, Math.cos(Math.min(89, Math.abs(y) + h) * Math.PI / 180));
+    const box: Box = [x - w, y - h, x + w, y + h];
+    this.detail.look(zoom, box);
+    if (zoom > 5) void this.refine();
+  }
+
+  /** Swaps the coarse outlines of small places, some of them mere triangles, for fine ones. */
+  private refined = false;
+  private async refine(): Promise<void> {
+    if (this.refined) return;
+    this.refined = true;
+    for (const f of await smallShapes()) {
+      const id = String(f.id), t = this.territories.get(id), i = this.hits.world.findIndex((h) => h.id === id);
+      if (!t || i < 0) continue;
+      this.features.set(id, { type: 'Feature', properties: { id }, geometry: f.geometry });
+      this.hits.world[i] = hitItem(t, f.geometry);
+    }
+    this.applied.delete('fills');
+    if (this.bare) this.applied.delete('camera');
+    this.sync();
+  }
+
+  /** Where a place is on the screen now, or null when it is out of sight. */
+  screenAt(at: LngLat): { x: number; y: number } | null {
+    if (!this.ready) return null;
+    const { lng, lat } = this.map.getCenter();
+    const r = radiusPx(this.map.getZoom(), lat);
+    if (ortho(at, [lng, lat])[2] < r / (r + cameraDistance(this.root.clientHeight))) return null; // beyond the horizon
+    const { x, y } = this.map.project(at);
+    return x < 0 || y < 0 || x > this.root.clientWidth || y > this.root.clientHeight ? null : { x, y };
+  }
+
   /** Between two players or games: forget pins and view, keep the map. */
   reset(): void {
+    this.cancelWait();
     clearTimeout(this.refitTimer);
     this.onClick = this.onDrag = null;
     this.scene = null;
@@ -171,6 +283,8 @@ export class Globe {
 
   destroy(): void {
     clearTimeout(this.refitTimer);
+    cancelAnimationFrame(this.grown.frame);
+    this.lit.timers.forEach(clearTimeout);
     this.observers.forEach((o) => o.disconnect());
     this.marks.forEach((m) => m.marker.remove());
     this.map.remove();
@@ -193,7 +307,9 @@ export class Globe {
       return [out, ...cuts];
     });
     this.whenReady(() => this.source(which).setData({ type: 'FeatureCollection', features }));
-    for (const k of ['fills', 'dots']) this.applied.delete(k);
+    if (which === 'world') this.refined = false;
+    this.applied.delete('fills');
+    if (this.scene && 'shape' in this.scene.camera) this.applied.delete('camera'); // it was waiting for this
     this.sync();
   }
 
@@ -202,7 +318,7 @@ export class Globe {
   /** Call when a card changed size: re-aims unless the player has moved the globe since. */
   refit(): void {
     clearTimeout(this.refitTimer);
-    this.refitTimer = window.setTimeout(() => { if (!this.moved && this.ready && this.scene) this.aim(this.scene.camera, 350); }, 60);
+    this.refitTimer = window.setTimeout(() => { if (!this.moved && this.ready && this.scene) this.aim(this.scene.camera, this.bare ? 0 : this.fast ? 200 : 350); }, 60);
   }
 
   private queue: (() => void)[] = [];
@@ -225,17 +341,33 @@ export class Globe {
     this.queue.splice(0).forEach((f) => f());
     const s = this.scene;
     if (!s) { if (this.first) this.map.jumpTo(globeView([10, 20], this.root.clientWidth, this.root.clientHeight)); return; }
+    this.setBare(s.base === 'shape');
     if (this.changed('base', [s.base, s.country, s.members, s.hover])) { this.hover(null); this.paintLand(); }
     if (this.changed('fills', s.fills ?? [])) this.drawFills();
-    if (this.changed('dots', s.dots ?? [])) {
-      this.source('dots').setData({ type: 'FeatureCollection', features: (s.dots ?? []).flatMap((id) => this.centre(id, {})) });
-    }
-    if (this.changed('lines', s.lines ?? [])) this.drawLines();
+    if (this.changed('lines', s.lines ?? [])) this.startLines();
+    if (this.changed('glow', s.glow ?? [])) this.startGlow(s.glow ?? []);
     if (this.changed('zones', s.zones)) this.source('zones').setData({ type: 'FeatureCollection', features: s.zones ? zoneQuads(s.zones) : [] });
     this.drawMarks(s.marks ?? []);
     // A new key always flies there; other changes only re-aim a globe the player has not turned.
-    if (this.changed('camera', s.camera.key)) { this.moved = false; this.aim(s.camera, this.first ? 0 : 1300); this.first = false; this.changed('view', s.camera); }
-    else if (this.changed('view', s.camera) && !this.moved) this.aim(s.camera, 700);
+    if (this.changed('camera', s.camera.key)) { this.moved = false; this.aim(s.camera, this.first || this.bare ? 0 : this.fast ? 380 : 1300); this.first = false; this.changed('view', s.camera); }
+    else if (this.changed('view', s.camera) && !this.moved) this.aim(s.camera, this.fast ? 300 : 700);
+  }
+
+  /** Everything but the fills disappears at once and comes back slowly. Layers stay loaded, so the way back has no gaps. */
+  private setBare(on: boolean): void {
+    if (this.bare === on) return;
+    this.bare = on;
+    this.applied.delete('fills');
+    const m = this.map, show = (layer: string, p: 'line-opacity' | 'fill-opacity', v: number) => {
+      m.setPaintProperty(layer, `${p}-transition` as 'line-opacity', { duration: on || this.fast ? 0 : 1100, delay: 0 } as never);
+      m.setPaintProperty(layer, p, on ? 0 : v);
+    };
+    show('grid', 'line-opacity', GRID_OPACITY);
+    SHELF_OPACITY.forEach((v, i) => show(`shelf-${i}`, 'line-opacity', v));
+    for (const l of ['world', 'sub']) { show(`${l}-fill`, 'fill-opacity', 1); show(`${l}-line`, 'line-opacity', 1); show(`${l}-seam`, 'line-opacity', 1); }
+    for (const h of [m.dragPan, m.scrollZoom, m.touchZoomRotate, m.keyboard]) if (on) h.disable(); else h.enable();
+    this.root.toggleAttribute('data-bare', on);
+    if (on) m.setMaxZoom(BARE_ZOOM);
   }
 
   /** `until`: the zoom at which the real shape becomes large enough to see and hit. */
@@ -247,20 +379,59 @@ export class Globe {
   }
 
   private drawFills(): void {
-    const fills = this.scene?.fills ?? [];
+    const fills = this.scene?.fills ?? [], first = this.territories.get(fills[0]?.id ?? '');
+    if (this.bare && first && first.areaKm2 < SMALL_KM2) void this.refine();
+    this.paintDetail();
     this.source('fills').setData({
       type: 'FeatureCollection',
-      features: fills.flatMap(({ id, color }) => { const f = this.features.get(id); return f ? [f, ...(this.seams.get(id) ?? [])].map((x) => ({ ...x, properties: { id, color: this.color(color) } })) : []; }),
+      features: fills.flatMap(({ id, color }) => { const f = this.features.get(id); if (f && this.bare) return [{ ...f, geometry: mainShape(f.geometry).geometry, properties: { id, color: this.color(color) } }]; return f ? [f, ...(this.seams.get(id) ?? [])].map((x) => ({ ...x, properties: { id, color: this.color(color) } })) : []; }),
     });
-    this.source('tiny').setData({ type: 'FeatureCollection', features: fills.flatMap(({ id, color }) => this.centre(id, { color: this.color(color) })) });
+    this.source('tiny').setData({ type: 'FeatureCollection', features: this.bare ? [] : fills.flatMap(({ id, color }) => this.centre(id, { color: this.color(color) })) });
   }
 
-  private drawLines(): void {
+  /** Lines marked `grow` are drawn a little longer each frame, with their distance counting along. */
+  private startLines(): void {
+    const g = this.grown, lines = this.scene?.lines ?? [], fresh = lines.filter((l) => l.grow && !g.ids.has(l.id));
+    g.ids = new Set(lines.map((l) => l.id));
+    cancelAnimationFrame(g.frame);
+    if (!fresh.length || reduced()) { g.since = 0; this.drawLines(); return; }
+    g.since = performance.now();
+    const ids = new Set(fresh.map((l) => l.id)), ms = this.fast ? 400 : 850;
+    const step = () => {
+      const t = Math.min(1, (performance.now() - g.since) / ms), part = 1 - (1 - t) ** 3;
+      this.drawLines(ids, part);
+      for (const id of ids) { const m = this.marks.get(`pin-${id}`); if (m) this.writeLabel(m, part); }
+      if (t < 1) g.frame = requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  private startGlow(ids: string[]): void {
+    const fresh = ids.filter((id) => !this.lit.ids.has(id)), m = this.map;
+    this.lit.ids = new Set(ids);
+    this.lit.timers.splice(0).forEach(clearTimeout);
+    if (!fresh.length || reduced()) return;
+    const set = (ms: number, width: number, opacity: number) => {
+      for (const [p, v] of [['line-width', width], ['line-opacity', opacity]] as const) { m.setPaintProperty('glow', `${p}-transition` as 'line-width', { duration: ms, delay: 0 } as never); m.setPaintProperty('glow', p, v); }
+    };
+    const gap = 150;
+    fresh.forEach((id, i) => this.lit.timers.push(window.setTimeout(() => {
+      m.setFilter('glow', ['==', ['get', 'id'], id]);
+      set(0, 3, 1);
+      this.lit.timers.push(window.setTimeout(() => set(i === fresh.length - 1 ? 900 : gap, 22, 0), 40));
+    }, i * gap)));
+  }
+
+  private writeLabel(m: { text: HTMLElement; label: string; km?: number }, part = 1): void {
+    m.text.textContent = [m.label, m.km === undefined ? '' : fmtKm(m.km * part)].filter(Boolean).join(', ');
+  }
+
+  private drawLines(ids?: Set<string>, part = 1): void {
     this.source('lines').setData({
       type: 'FeatureCollection',
       features: (this.scene?.lines ?? []).map((l) => ({
         type: 'Feature', properties: { color: this.color(l.color), dashed: !!l.dashed },
-        geometry: { type: 'MultiLineString', coordinates: lineParts(l.points) },
+        geometry: { type: 'MultiLineString', coordinates: lineParts(ids?.has(l.id) ? l.points.slice(0, Math.max(2, Math.ceil(l.points.length * part))) : l.points) },
       })),
     });
   }
@@ -268,6 +439,12 @@ export class Globe {
   private paintLand(): void {
     const s = this.scene, c = (p: Paint) => this.color(p), m = this.map;
     if (!s) return;
+    this.paintDetail();
+    const shelf = getComputedStyle(this.root).getPropertyValue('--map-shelf').trim();
+    for (const i of [0, 1]) {
+      m.setLayoutProperty(`shelf-${i}`, 'visibility', shelf && s.base !== 'blank' ? 'visible' : 'none');
+      if (shelf) m.setPaintProperty(`shelf-${i}`, 'line-color', c('--map-shelf'));
+    }
     for (const layer of ['world', 'sub']) {
       const field = (s.country ? 'sub' : 'world') === layer;
       const show = s.base !== 'blank' && (layer === 'world' || field);
@@ -282,6 +459,28 @@ export class Globe {
       m.setPaintProperty(`${layer}-line`, 'line-color', s.base === 'uniform' ? base : c('--map-border'));
     }
   }
+  /** The same colours on the finer map, where the fills are part of the land instead of lying on top. */
+  private paintDetail(): void {
+    const s = this.scene, c = (p: Paint) => this.color(p);
+    if (!s || !this.ready) return;
+    this.detail.use(s.country);
+    if (s.base === 'shape') return this.detail.setPaint(null);
+    const id: ExpressionSpecification = ['get', 'id'], among = (list: string[]): ExpressionSpecification => ['in', id, ['literal', list]];
+    const own = s.country ? this.hits.sub.map((h) => h.id) : s.base === 'uniform' ? null : s.members ?? null;
+    const plain: string | ExpressionSpecification = own ? ['case', among(own), c('--map-land'), c('--map-land-alt')] : c('--map-land');
+    const base: string | ExpressionSpecification = s.base === 'blank' ? c('--map-sea')
+      : s.hover && s.base === 'borders' ? ['case', ['all', ['boolean', ['feature-state', 'hover'], false], own && s.country ? among(own) : true], this.mix('--map-land', '--map-highlight', 0.35), plain] : plain;
+    const fills = new Map((s.fills ?? []).map((f) => [f.id, c(f.color)]));
+    const ofFill: ExpressionSpecification = ['any', ...['a', 'b'].map((k): ExpressionSpecification => ['in', ['get', k], ['literal', [...fills.keys()]]])];
+    this.detail.setPaint({
+      sea: c('--map-sea'),
+      land: fills.size ? ['match', id, ...[...fills].flat(), base] as unknown as ExpressionSpecification : base,
+      lines: s.base === 'uniform' ? (fills.size ? ['case', ofFill, c('--map-border'), c('--map-land')] : c('--map-land')) : c('--map-border'),
+      only: s.base === 'blank' ? ofFill : null,
+      shelf: s.base !== 'blank' && getComputedStyle(this.root).getPropertyValue('--map-shelf').trim() ? c('--map-shelf') : null,
+    });
+  }
+
   private mix(a: Paint, b: Paint, k: number): string {
     const nums = (p: Paint) => (this.color(p).match(/[\d.]+/g) ?? []).map(Number), x = nums(a), y = nums(b);
     return `rgba(${[0, 1, 2].map((i) => Math.round((x[i] ?? 0) * (1 - k) + (y[i] ?? 0) * k)).join(',')},1)`;
@@ -297,15 +496,17 @@ export class Globe {
     m.setPaintProperty('zones', 'fill-color', c('--map-highlight'));
     m.setPaintProperty('fills-line', 'line-color', c('--map-border'));
     m.setPaintProperty('line-casing', 'line-color', c('--map-label')); // contrasts with the land in every design
-    m.setPaintProperty('dots', 'circle-color', ['case', ['boolean', ['feature-state', 'hover'], false], c('--map-highlight'), c('--map-label-bg')]);
-    m.setPaintProperty('dots', 'circle-stroke-color', c('--map-label'));
     this.paintLand();
     this.drawFills();
     this.drawLines();
   }
 
-  private pick(at: LngLat, touch: boolean, dots: string[], target?: string): Hit | null {
-    return hitTerritory(at, this.hits[this.scene?.country ? 'sub' : 'world'], { degPerPx: degPerPx(this.map.getZoom(), this.map.getCenter().lat), touch, dots: new Set(dots), target });
+  private scale() { return degPerPx(this.map.getZoom(), this.map.getCenter().lat); }
+  private pick(at: LngLat, touch: boolean, target?: string): Hit | null {
+    let items = this.hits[this.scene?.country ? 'sub' : 'world'];
+    const fine = this.detail.shapesAt(at, 40 * this.scale());
+    if (fine) items = items.map((i) => { const rings = fine.get(i.id); return rings ? withRings(i, rings) : { ...i, rings: [], boxes: [] }; });
+    return hitTerritory(at, items, { degPerPx: this.scale(), touch, borders: this.scene?.base === 'borders', target });
   }
 
   /** Lights up exactly what a click would count as. */
@@ -315,11 +516,11 @@ export class Globe {
     let id: string | null = null;
     if (p && s?.hover && s.base === 'borders' && this.ready && !this.offGlobe(p)) {
       const { lng, lat } = this.map.unproject([p.x, p.y]).wrap();
-      id = this.pick([lng, lat], false, s.dots ?? [])?.id ?? null;
+      id = this.pick([lng, lat], false)?.id ?? null;
     }
     const source = s?.country ? 'sub' : 'world';
     if (id === this.hovered?.id && source === this.hovered?.source) return;
-    const light = (h: { source: string; id: string }, hover: boolean) => { for (const src of [h.source, 'dots']) this.map.setFeatureState({ source: src, id: h.id }, { hover }); };
+    const light = (h: { source: string; id: string }, hover: boolean) => { this.map.setFeatureState(h, { hover }); this.detail.hover(h.id, hover); };
     if (this.hovered) light(this.hovered, false);
     this.hovered = id ? { source, id } : null;
     if (this.hovered) light(this.hovered, true);
@@ -330,9 +531,11 @@ export class Globe {
     const z = Math.floor(this.map.getZoom() * 4) / 4;
     if (!this.ready || z === this.filterZoom) return;
     this.filterZoom = z;
-    for (const l of ['dots', 'tiny']) this.map.setFilter(l, ['>', ['get', 'until'], z]);
+    this.map.setFilter('tiny', ['>', ['get', 'until'], z]);
   }
   private filterZoom = NaN;
+  private grown = { since: 0, frame: 0, ids: new Set<string>() };
+  private lit = { ids: new Set<string>(), timers: [] as number[] };
 
   private offGlobe(p: { x: number; y: number }): boolean {
     const c = this.map.project(this.map.getCenter());
@@ -356,7 +559,10 @@ export class Globe {
     const W = this.root.clientWidth, H = this.root.clientHeight;
     if (!W || !H) return;
     const i = this.insets(), w = Math.max(120, W - i.left - i.right), h = Math.max(120, H - i.top - i.bottom);
-    const v: View = 'points' in cam ? fitView(cam.points, w, h, H, cam.minHalf, undefined, cam.even) : regionView(cam.region, w, h, H);
+    const shape = 'shape' in cam ? this.features.get(cam.shape) : null;
+    if (shape === undefined) return; // comes with setGeo
+    const v: View = shape ? fitView(mainShape(shape.geometry).points, w, h, H, 0.0005, 0.78)
+      : 'points' in cam ? fitView(cam.points, w, h, H, cam.minHalf, undefined, cam.even) : 'region' in cam ? regionView(cam.region, w, h, H) : globeView([0, 0], w, h, H);
     const to = { ...v, padding: i, bearing: 0, pitch: 0 };
     if (!duration || reduced()) this.map.jumpTo(to); else this.map.flyTo({ ...to, duration, curve: 1.2 });
   }
@@ -375,19 +581,32 @@ export class Globe {
         el.append(document.createElement('i'), text);
         const marker = new Marker({ element: el, anchor: 'center', opacityWhenCovered: '0' }).setLngLat(m.at).addTo(this.map);
         marker.on('drag', () => { const p = marker.getLngLat().wrap(); this.onDrag?.(m.id, [p.lng, p.lat]); });
-        this.marks.set(m.id, cur = { marker, el, text, json, size: 0 });
+        this.marks.set(m.id, cur = { marker, el, text, label: '', json, size: 0 });
+        if (m.kind === 'pin') this.drop(el); else pop(text);
       }
       cur.json = json;
       cur.size = m.size ?? 90;
       cur.el.classList.add('gg-mark');
       cur.el.dataset.kind = m.kind;
       cur.el.style.setProperty('--mark', m.color ? (m.color.startsWith('--') ? `var(${m.color})` : m.color) : 'var(--map-highlight)');
-      cur.text.textContent = m.label ?? '';
+      cur.el.style.setProperty('--power', String(m.power ?? 0));
+      cur.el.toggleAttribute('data-perfect', (m.power ?? 0) >= 0.95);
+      cur.label = m.label ?? '';
+      cur.km = m.km;
+      this.writeLabel(cur);
       cur.marker.setDraggable(!!m.drag);
       const at = cur.marker.getLngLat();
-      if (at.lng !== m.at[0] || at.lat !== m.at[1]) cur.marker.setLngLat(m.at);
+      if (at.lng !== m.at[0] || at.lat !== m.at[1]) { cur.marker.setLngLat(m.at); if (m.kind === 'pin') this.drop(cur.el); }
     }
     if (dirty) requestAnimationFrame(() => this.placeLabels());
+  }
+
+  private drop(mark: HTMLElement): void {
+    if (reduced()) return;
+    mark.firstElementChild!.animate?.([
+      { translate: '0 -54px', opacity: 0, easing: 'cubic-bezier(.5, 0, .9, .6)' }, { translate: '0 0', opacity: 1, offset: 0.5, easing: 'ease-out' },
+      { translate: '0 -9px', offset: 0.7, easing: 'ease-in' }, { translate: '0 0', offset: 0.88 }, { translate: '0 0' },
+    ], { duration: 460 });
   }
 
   /** Puts each label on the first side where it covers no other label or pin; the last resort is hiding plain names. */
@@ -421,6 +640,8 @@ export class Globe {
     }
   }
 }
+
+const pop = (e: HTMLElement) => { if (!reduced()) e.animate?.([{ scale: 0.5, opacity: 0 }, { scale: 1.1, opacity: 1, offset: 0.6 }, { scale: 1 }], { duration: 320, easing: 'ease-out' }); };
 
 // One map for the whole game, whatever mounts and unmounts around it. It is dropped shortly after the last stage is gone.
 let idle: { globe: Globe; el: HTMLElement; timer: number } | null = null;

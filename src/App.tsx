@@ -5,17 +5,19 @@ import { initDiscord, type DiscordIdentity } from './net/discord.ts';
 import { isDiscord } from './net/frame.ts';
 import type { LocalGameClient } from './net/local.ts';
 import { resumable, RoomConnection } from './net/online.ts';
-import { findServer, linkedRoom, type FoundServer } from './net/serverUrl.ts';
+import { fetchMapsKey, findServer, linkedRoom, probeServer, type FoundServer } from './net/serverUrl.ts';
 import { AppCtx, go, nav, replaceTo, useApp, type AppState } from './ui/app.ts';
-import { learnProgress, loadSetup, playerName, saveLearn, savePlayerName, saveSetup, type Setup } from './ui/setup.ts';
-import { Duel } from './screens/Duel.tsx';
+import { Icon } from './ui/icons.tsx';
+import { play as playSound } from './ui/feel.ts';
+import { lessonOf, lessonState, loadSetups, parseShare, playerName, playMode, saveLesson, savePlayerName, saveSetups, setStreet, type PlayMode, type Setup } from './ui/setup.ts';
 import { Game } from './screens/Game.tsx';
 import { Home } from './screens/Home.tsx';
+import { Launch } from './screens/Launch.tsx';
+import { Learn } from './screens/Learn.tsx';
 import { Online } from './screens/Online.tsx';
-import { Profiles } from './screens/Profiles.tsx';
 import { Room, RoomBar, seedLobby } from './screens/Room.tsx';
 import { Settings } from './screens/Settings.tsx';
-import { SetupScreen } from './screens/Setup.tsx';
+import { Customize } from './screens/Setup.tsx';
 
 const data = new GameData(async (path) => {
   const res = await fetch(`${import.meta.env.BASE_URL}data/${path}`);
@@ -30,12 +32,19 @@ const onHash = (f: () => void) => {
 };
 const useHash = () => useSyncExternalStore(onHash, () => location.hash);
 
+/** Addresses from before Survival and Versus had setups of their own; links to them are still around. */
+function moved(path: string, query: string): string | null {
+  if (path === 'setup') { const s = parseShare(`?${query}`); return `#/customize/${playMode(s?.config.mode ?? 'survival')}${query && `?${query}`}`; }
+  if (path === 'duel') return '#/customize/versus';
+  return path === 'profiles' ? '#/settings' : null;
+}
 const inGame = (path: string) => path === 'play' || path === 'results';
 
 interface LocalRun { config: GameConfig; names: string[]; n: number }
 
 export function App() {
-  const [setup, setSetupState] = useState(loadSetup);
+  const [setups, setSetups] = useState(loadSetups);
+  const [streetReady, setStreetReady] = useState(false);
   const [server, setServer] = useState<FoundServer | null | undefined>(undefined);
   const [conn, setConn] = useState<RoomConnection | null>(null);
   const [joining, setJoining] = useState(false);
@@ -44,9 +53,9 @@ export function App() {
   const connRef = useRef<RoomConnection | null>(null);
   const [path = '', query = ''] = useHash().replace(/^#\/?/, '').split('?');
 
-  const setSetup = useCallback((s: Setup) => { setSetupState(s); saveSetup(s); }, []);
-  const play = useCallback((config: GameConfig, names: string[], { fresh = false } = {}) => {
-    if (fresh) saveLearn(config, [], 0);
+  const setSetup = useCallback((mode: PlayMode, s: Setup) => setSetups((all) => { const next = { ...all, [mode]: s }; saveSetups(next); return next; }), []);
+  const play = useCallback((config: GameConfig, names: string[]) => {
+    playSound('go');
     setRun((r) => ({ config, names, n: (r?.n ?? 0) + 1 }));
     if (location.hash === '#/results') replaceTo('#/play'); else go('#/play');
     window.scrollTo(0, 0);
@@ -102,19 +111,63 @@ export function App() {
     if (inGame(path)) { if (!run) replaceTo('#/'); } else if (run) setRun(null);
     if (path === 'room' && !conn && !joining && server !== undefined) replaceTo(server ? '#/online' : '#/');
   }, [path, run, conn, joining, server]);
+  const to = moved(path, query);
+  useEffect(() => { if (to) replaceTo(to); }, [to]);
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
 
-  const app = useMemo<AppState>(() => ({ setup, setSetup, server, setServer, play, conn, join, leaveRoom }), [setup, setSetup, server, play, conn, join, leaveRoom]);
+  // Street View needs a key: the player's own, or one the server lends while it is up. A server that only came with a link is asked once the player joins there.
+  const lender = server && (server.source !== 'link' || conn) ? server.url : null;
+  useEffect(() => {
+    let off: (() => void) | undefined, gone = false;
+    void import('./map/google.ts').then((m) => {
+      if (gone) return;
+      const update = () => setStreetReady(m.streetViewReady());
+      off = m.subscribeStreetView(update);
+      update();
+    }).catch(() => { /* offline: no Street View either */ });
+    return () => { gone = true; off?.(); };
+  }, []);
+  useEffect(() => {
+    let gone = false;
+    void import('./map/google.ts').then(async (m) => {
+      m.setSessionMapsKey(null);
+      const key = lender ? await fetchMapsKey(lender) : null;
+      if (!gone) m.setSessionMapsKey(key);
+    }).catch(() => {});
+    return () => { gone = true; };
+  }, [lender]);
+  setStreet(streetReady && (!conn || server?.health.streetview) ? 'ok' : lender ? 'key' : 'server');
+  // The host may have stopped in the meantime.
+  useEffect(() => {
+    if (path || !server || conn) return;
+    let gone = false;
+    void probeServer(server.url).then((h) => { if (!gone && !h) setServer(null); });
+    return () => { gone = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
+
+  // What every game needs, fetched while somebody is still choosing, so that the first start is as quick as the later ones.
+  useEffect(() => {
+    if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    const load = (url: string) => fetch(url).then((r) => r.blob());
+    const t = setTimeout(() => {
+      void Promise.all([import('./net/local.ts'), import('./map/index.ts'), data.world(), data.cities(), data.borders(), load(`${import.meta.env.BASE_URL}data/geo/world.topo.json`),
+        import('maplibre-gl/dist/maplibre-gl-worker.mjs?url').then((m) => load(m.default))]).catch(() => { /* the start itself reports it */ });
+    }, 1200);
+    return () => clearTimeout(t);
+  }, []);
+
+  const app = useMemo<AppState>(() => ({ setups, setSetup, server, setServer, play, conn, join, leaveRoom }), [setups, setSetup, server, play, conn, join, leaveRoom]);
 
   const screen = () => {
     if (discord && !conn && server) return <NameGate onName={(name) => connectTo(server.url, { name, instanceId: discord.instanceId })} />;
+    if (to) return null;
     switch (path) {
-      case 'setup': return <SetupScreen query={query} />;
-      case 'duel': return <Duel />;
-      case 'profiles': return <Profiles />;
+      case 'customize/survival': case 'customize/versus': return <Customize key={path} mode={path === 'customize/versus' ? 'versus' : 'survival'} query={query} />;
+      case 'learn': return <Learn />;
       case 'settings': return <Settings />;
       case 'online': return <Online />;
-      case 'room': return conn ? <Room conn={conn} data={data} /> : <p className="wait" role="status">Joining the room…</p>;
+      case 'room': return conn ? <Room conn={conn} data={data} /> : <p className="wait" role="status">Joining…</p>;
       case 'play': case 'results': return run ? <LocalGame key={run.n} run={run} /> : null;
       default: return <Home />;
     }
@@ -127,8 +180,8 @@ function NameGate({ onName }: { onName(name: string): Promise<void> }) {
   const [error, setError] = useState('');
   return (
     <div className="page"><main className="narrow">
-      <form className="panel" onSubmit={(e) => { e.preventDefault(); savePlayerName(name.trim()); onName(name.trim() || 'Player').catch(() => setError('The server does not answer. Try again in a moment.')); }}>
-        <h1>Join the game</h1>
+      <form className="panel" onSubmit={(e) => { e.preventDefault(); savePlayerName(name.trim()); onName(name.trim() || 'Player').catch(() => setError('No answer. Try again.')); }}>
+        <h1>Join</h1>
         <label className="label" htmlFor="gate">Your name</label>
         <div className="row"><input id="gate" className="field" autoFocus maxLength={24} value={name} onChange={(e) => setName(e.target.value)} /><button className="btn primary">Join</button></div>
         {error && <p className="stop" role="alert">{error}</p>}
@@ -138,27 +191,28 @@ function NameGate({ onName }: { onName(name: string): Promise<void> }) {
 }
 
 function LocalGame({ run }: { run: LocalRun }) {
-  const { play, setSetup, setup } = useApp();
+  const { play, setSetup } = useApp();
   const [client, setClient] = useState<LocalGameClient | null>(null);
   const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     let c: LocalGameClient | null = null, gone = false;
     // The engine and the globe load only when a game starts, so that Home paints fast.
     Promise.all([import('./net/local.ts'), import('./map/index.ts')]).then(([local, map]) => {
       if (gone) return;
-      const known = run.config.mode === 'learn' ? learnProgress(run.config)?.known : undefined;
+      const known = run.config.mode === 'learn' ? lessonState(lessonOf(run.config)).known : undefined;
       c = local.createLocalGame(run.config, run.names, data, map.googlePanoResolver() ?? undefined, known);
       setClient(c);
     }).catch((e: unknown) => { console.error(e); if (!gone) setFailed(true); });
     return () => { gone = true; c?.dispose(); };
   }, [run]);
-  if (failed) return <div className="veil" role="alert"><div className="panel veil-card"><h2>The game could not load</h2><p>Check your connection, then try again.</p><a className="btn" href="#/">Home</a><button className="btn primary" onClick={() => location.reload()}>Reload</button></div></div>;
-  if (!client) return <p className="wait" role="status">Loading the globe…</p>;
+  if (failed) return <div className="veil" role="alert"><div className="panel veil-card"><h2>Could not load</h2><a className="btn" href="#/">Home</a><button className="btn primary" onClick={() => location.reload()}>Reload</button></div></div>;
   const leave = (to: string) => { nav.block = null; replaceTo(to); };
-  return <RunningLocal client={client} config={run.config} onQuit={() => leave('#/')} again={() => play(run.config, run.names)} change={() => { setSetup({ ...setup, config: run.config }); leave('#/setup'); }} />;
+  return <>{client && <RunningLocal onReady={setReady} client={client} config={run.config} onQuit={() => leave(run.config.mode === 'learn' ? '#/learn' : '#/')} again={() => play(run.config, run.names)}
+    change={() => { const mode = playMode(run.config.mode); setSetup(mode, { config: { ...run.config, mode }, names: run.names }); leave(`#/customize/${mode}`); }} />}<Launch done={ready} /></>;
 }
 
-function RunningLocal({ client, config, onQuit, again, change }: { client: LocalGameClient; config: GameConfig; onQuit(): void; again(): void; change(): void }) {
+function RunningLocal({ client, config, onReady, onQuit, again, change }: { client: LocalGameClient; config: GameConfig; onReady(on: boolean): void; onQuit(): void; again(): void; change(): void }) {
   const view = useSyncExternalStore(client.subscribe, client.getView);
   const [askQuit, setAskQuit] = useState(0);
   const phase = view?.phase, learn = view?.learn;
@@ -176,10 +230,12 @@ function RunningLocal({ client, config, onQuit, again, change }: { client: Local
     return () => { nav.block = null; };
   }, [running, phase]);
   useEffect(() => {
-    if (learn && (phase === 'reveal' || phase === 'finished')) saveLearn(config, client.masteredKeys(), learn.total);
+    if (learn && (phase === 'reveal' || phase === 'finished')) saveLesson(lessonOf(config), client.masteredKeys(), learn.total);
   }, [client, config, learn, phase]);
-  if (!view) return <p className="wait" role="status">Loading…</p>;
+  useEffect(() => { if (phase && phase !== 'loading') onReady(true); }, [phase, onReady]);
+  if (!view) return null;
   const unfinished = learn && learn.mastered < learn.total;
-  return <Game client={client} view={view} data={data} turn={client.turn} beginTurn={() => client.beginTurn()} pause={client.setPaused} paused={client.paused} canFinish askQuit={askQuit} onQuit={onQuit}
-    resultActions={<><button className="btn" onClick={onQuit}>Home</button><button className="btn" onClick={change}>Change setup</button><button className="btn primary big" onClick={again}>{unfinished ? 'Continue learning' : 'Play again'}</button></>} />;
+  return <Game client={client} view={view} data={data} turn={client.turn} beginTurn={() => client.beginTurn()} pause={client.setPaused} paused={client.paused} canFinish={config.mode === 'learn'} askQuit={askQuit} onQuit={onQuit}
+    again={again} resultActions={<><button className="btn primary big" onClick={again}><Icon name={unfinished ? 'next' : 'restart'} />{unfinished ? 'Continue' : 'Again'}</button>
+      {learn ? <button className="btn" onClick={onQuit}>Minigames</button> : <><button className="btn" onClick={change}><Icon name="sliders" size={18} />Customize</button><button className="btn" onClick={onQuit}>Home</button></>}</>} />;
 }

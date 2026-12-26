@@ -25,18 +25,17 @@ export const REGIONS: RegionInfo[] = [
     ['TUR', 'Turkey', 'provinces'], ['RUS', 'Russia', 'federal subjects'], ['ZAF', 'South Africa', 'provinces'],
     ['IDN', 'Indonesia', 'provinces'], ['COL', 'Colombia', 'departments'], ['SWE', 'Sweden', 'counties'],
     ['NOR', 'Norway', 'counties'], ['KOR', 'South Korea', 'provinces and metropolitan cities'],
-  ] as [string, string, string][]).map(([id, name, units]): RegionInfo => ({ id, name, kind: 'country', units, group: 'Inside one country' })),
+  ] as [string, string, string][]).map(([id, name, units]): RegionInfo => ({ id, name, kind: 'country', units, group: 'Inside a country' })),
 ];
 const BY_ID = new Map(REGIONS.map((r) => [r.id, r]));
 export const regionInfo = (id: string): RegionInfo => BY_ID.get(id) ?? { id, name: id, kind: 'area', units: 'countries', group: 'Other' };
 
 export const MODES = [
-  { id: 'survival', name: 'Survival', blurb: 'Energy drains faster every round. Good answers refill it.' },
-  { id: 'casual', name: 'Just for fun', blurb: 'No clock and no end. Stop when you like.' },
-  { id: 'versus', name: 'Versus', blurb: 'Everyone gets the same questions. Highest total wins.' },
-  { id: 'learn', name: 'Learn', blurb: 'Every item once. Misses come back until you know them.' },
+  { id: 'survival', name: 'Survival', blurb: 'Right adds energy, wrong takes it. Streaks add more.' },
+  { id: 'versus', name: 'Versus', blurb: 'Same questions for all. Most points win.' },
 ] as const;
-export const modeName = (id: string) => MODES.find((m) => m.id === id)?.name ?? id;
+const MODE_NAMES: Record<string, string> = { survival: 'Survival', versus: 'Versus', learn: 'Learn' };
+export const modeName = (id: string) => MODE_NAMES[id] ?? id;
 
 /** Games answered with a name, so the answer style applies. */
 export const NAME_GAMES: MinigameId[] = ['flag-name', 'territory-name', 'capital-name'];

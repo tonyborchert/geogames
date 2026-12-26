@@ -1,11 +1,13 @@
 # Data
 
-Everything in `public/data` is made by `npm run data` (`scripts/build-data.ts`, parts in `scripts/data/`) in the shapes of `shared/types.ts`. Do not edit the output by hand; change `scripts/data/config.ts`, `subconfig.ts` or `flagconfig.ts` and rebuild.
+Everything in `public/data` is made by two scripts, `npm run data` (`scripts/build-data.ts`) and then `npx tsx scripts/build-detail.ts` for the finer geometry (parts of both in `scripts/data/`), in the shapes of `shared/types.ts`. Do not edit the output by hand; change `scripts/data/config.ts`, `subconfig.ts` or `flagconfig.ts` and rebuild.
 
 | File | Content |
 |---|---|
 | `world.json` | regions, stat definitions, 245 countries and territories |
 | `geo/world.topo.json` | their outlines, object `territories`, feature id = `Territory.id` |
+| `geo/detail/`, `geo/detail-<A3>/` | finer outlines of the world and of each country's subdivisions, in cells that load while zooming in |
+| `geo/small.topo.json` | fine, uncut outlines of the 67 territories below 3,000 km² |
 | `borders.json` | up to 40 points along each land border, from the unsimplified outlines |
 | `cities.json` | about 26,000 cities, by population |
 | `sub/<A3>.json`, `geo/sub-<A3>.topo.json` | first-level subdivisions of 26 countries |
@@ -15,17 +17,19 @@ Everything in `public/data` is made by `npm run data` (`scripts/build-data.ts`, 
 
 | Source | Used for | Licence | Attribution to show |
 |---|---|---|---|
-| [Natural Earth](https://www.naturalearthdata.com) 10m | outlines, borders | public domain | Made with Natural Earth |
+| [Natural Earth](https://www.naturalearthdata.com) 10m | outlines of the coarse maps, borders, Antarctica | public domain | Made with Natural Earth |
 | [GeoNames](https://www.geonames.org) cities15000, alternateNamesV2 | cities, their other names | CC BY 4.0 | City data © GeoNames, CC BY 4.0 |
 | [World Bank](https://data.worldbank.org) API v2 | country stats, latest value of each, 2014 or newer | CC BY 4.0 | Statistics: World Bank, CC BY 4.0 |
 | [Wikidata](https://www.wikidata.org) | subdivision names, capitals, areas, population; population of some territories | CC0 | Wikidata |
 | [Eurostat](https://ec.europa.eu/eurostat) `demo_r_pjanaggr3` | population of European and Turkish regions | CC BY 4.0 | Regional population © European Union, Eurostat |
 | [mledoze/countries](https://github.com/mledoze/countries) | country names, areas, UN membership | ODbL 1.0 | Country names and areas: mledoze/countries, ODbL |
-| [geoBoundaries](https://www.geoboundaries.org) (BPS, WFP, OCHA) | Indonesia's 38 provinces | CC BY 3.0 IGO | Indonesian boundaries: BPS / OCHA via geoBoundaries, CC BY 3.0 IGO |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright): [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html); boundaries of microstates and eight North American lakes from [Nominatim](https://nominatim.org) | coasts, small states and lakes of the finer maps | ODbL 1.0 | © OpenStreetMap contributors (with a link to openstreetmap.org/copyright) |
+| [geoBoundaries CGAZ](https://www.geoboundaries.org) (borders: US Department of State) | borders and most subdivisions of the finer maps | CC BY 4.0 | Boundaries: geoBoundaries, CC BY 4.0 |
+| geoBoundaries gbOpen, national releases | subdivisions of the finer maps: Indonesia (BPS, WFP, OCHA; also the coarse map) and Argentina (IGN, OCHA) CC BY 3.0 IGO; Italy (ISTAT) CC BY 3.0; United Kingdom (ONS) OGL v3; Norway CC0; China PDDL | as listed | Boundaries: BPS / OCHA, IGN Argentina and ISTAT via geoBoundaries. Contains National Statistics data © Crown copyright and database right |
 | [flag-icons](https://flagicons.lipis.dev) | country flags | MIT | Flags: flag-icons (MIT) |
 | [Wikimedia Commons](https://commons.wikimedia.org) | subdivision flags | per file, see `flags/credits.json` | Regional flags: Wikimedia Commons contributors |
 
-ODbL is share-alike for databases: `world.json` contains names and areas from mledoze/countries, so it may be reused under ODbL 1.0.
+ODbL is share-alike for databases: `world.json` contains names and areas from mledoze/countries, so it may be reused under ODbL 1.0. The same holds for `geo/detail*` and `geo/small.topo.json`, whose coasts are from OpenStreetMap.
 
 ## Rebuilding
 
@@ -36,6 +40,20 @@ npm run data
 Needs `unzip` and, the first time, about 300 MB of downloads. They are kept in `.cache/dl`, and later runs take well under a minute. A cached file is never refreshed on its own: delete it (or all of `.cache/dl`) to get newer data.
 Wikimedia limits how many flag originals an anonymous client may fetch; the build waits as long as the server asks, so a first run can take a long time in the flag step. `OFFLINE_FLAGS=1 npm run data` uses only cached flags and leaves the others out.
 The build stops if a country's subdivision count changes, if a shape has no territory or the other way round, or if an expected source polygon is gone. It prints differences between its sources (capitals, areas, borders) for a person to read. `npx vitest run tests/data` checks the shipped files.
+
+### Finer geometry
+
+```
+npx tsx scripts/build-detail.ts              # everything
+npx tsx scripts/build-detail.ts world DEU    # only these
+```
+
+Run it after every `npm run data`: it also puts the true centre and box of small territories into `world.json`. The first run downloads about 1.2 GB (the OpenStreetMap land file) and needs several GB of memory. Finished steps are kept in `.cache/detail`; delete that directory after changing a source, a tolerance or a border decision.
+
+1. Country areas from geoBoundaries, with the border decisions below and microstates from OpenStreetMap, are simplified as one topology and cut with OpenStreetMap's land. Land that the border lines miss goes to the nearest country. Lagoons and estuaries that the coarse map shows as water stay water.
+2. A country's subdivisions divide exactly that land, so both maps have the same coast.
+3. Each map is written at two levels: from zoom 5.5 with 300 m, from zoom 8 with 60 m tolerance, down to 1.5 m for the smallest states. Islands below about 0.08 km² are left out (0.004 km² in small island states).
+4. The levels are cut into cells of at most 12,000 points. `index.json` is `{ levels: [{ minZoom, maxError, cells: [{ file, bbox }] }] }`. A cell is TopoJSON with `territories` (id) and `lines` (`a`, `b`; without `b` it is a coast), the latter without the cut edges. What no territory covers is sea. Cells with sea only are not written, and none cross 180° or lie south of 60° S.
 
 SVG flags are refused if they hold scripts, event handlers, embedded images, `foreignObject`, entities, or references to anything outside the file. Refused or large (over 60 kB) ones are replaced by Commons' own PNG rendering.
 
@@ -62,12 +80,11 @@ SVG flags are refused if they hold scripts, event handlers, embedded images, `fo
 
 - Subdivision populations come from different years; each value carries its year. India is mostly the 2011 census (the latest), Mexico partly 2010 and 2015. Papua's six provinces: five have no population, because published figures predate the split.
 - Subdivision areas are the stated figure that best fits the drawn outline, so some include inland waters and some do not.
-- Natural Earth generalises Korean city outlines (Incheon, Busan, Daegu).
+- The coarse maps are Natural Earth's and generalise a lot (Korean cities, Monaco by a kilometre). When the finer cells appear, some borders move by up to a few kilometres, more in deserts and on disputed lines.
 - No highest elevation: no authoritative list was available, so `elevationMax` is not in `statDefs`.
 - Taiwan has population, area and density only.
-- No flags where the file is only the parent state's flag (French overseas parts, Svalbard, Caribbean Netherlands), and none for regions of China, India, Turkey and South Africa, which have no flags in common official use. The regions of England and Northern Ireland have none, and neither do nine French regions: French Guiana, Réunion, Grand Est, and those that only use a logo with their name (Guadeloupe, Mayotte, Île-de-France, Hauts-de-France, Occitanie, Pays de la Loire). Most Mexican state flags are the state's arms on white, as used in practice; few are fixed by law.
-- Subdivision flags are incomplete until every file has been fetched from Commons; territories without one have no `flag`. The build log lists them as `not cached`, and `PENDING_FLAGS` in `tests/data.test.ts` names the countries concerned.
-- Flags on which the region's name can be read at the size the game shows them have been left out, because they answer the question: 21 US states, Guam, seven South Korean regions, some Indonesian provinces, seven Mexican states, five Italian regions and a few others (`NAME_ON_FLAG` in `flagconfig.ts`). They were found with text recognition on renderings 340 px high and by eye. Lettering too small to read (Florida) and national flags (Nicaragua, El Salvador) stay.
+- No flags where the file is only the parent state's flag (French overseas parts, Svalbard, Caribbean Netherlands), and none for regions of China, India, Turkey and South Africa, which have no flags in common official use. The regions of England and Northern Ireland have none, and neither do nine French regions: French Guiana, Réunion, Grand Est, and those that only use a logo with their name (Guadeloupe, Mayotte, Île-de-France, Hauts-de-France, Occitanie, Pays de la Loire). Hiroshima is missing because its file states no licence; the build refuses such files. Most Mexican state flags are the state's arms on white, as used in practice; few are fixed by law.
+- Flags on which the region's name can be read at the size the game shows them have been left out, because they answer the question: 21 US states, Guam, all South Korean regions but Seoul, most Indonesian provinces, Oslo, seven Mexican states, five Italian regions and a few others (`NAME_ON_FLAG` in `flagconfig.ts`). They were found with text recognition on renderings 340 px high and by eye. Lettering too small to read (Florida) and national flags (Nicaragua, El Salvador) stay.
 - `fonttools/region-flags`, a public-domain copy of Wikipedia flags, was considered as a mirror. It is not used: of the countries here it covers only AU, CA, CO, DE, ES, GB, MX and US, and it was last updated in May 2024.
 - Some national flags are nearly the same at small size: Chad and Romania, Indonesia and Monaco.
 - Shapes that cross 180° (Russia, Fiji, Antarctica) are split there. A border drawn around each polygon shows a line along the 180th meridian unless segments with both ends at ±180° are skipped.

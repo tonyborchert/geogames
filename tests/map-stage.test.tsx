@@ -9,9 +9,11 @@ import { DEFAULT_CONFIG } from '@shared/config';
 // A map without WebGL that records what the real Globe class does to it.
 const maps = vi.hoisted(() => [] as { handlers: Record<string, ((e?: unknown) => void)[]>; paint: Record<string, unknown>; removed: boolean; fire(t: string, e?: unknown): void; markers: number }[]);
 vi.mock('../src/map/engine.ts', () => {
+  const handler = () => ({ on: true, disableRotation() {}, enable() { this.on = true; }, disable() { this.on = false; } });
   class FakeMap {
     handlers: Record<string, ((e?: unknown) => void)[]> = {}; paint: Record<string, unknown> = {}; removed = false; markers = 0;
-    touchZoomRotate = { disableRotation() {} }; keyboard = { disableRotation() {} };
+    touchZoomRotate = handler(); keyboard = handler(); dragPan = handler(); scrollZoom = { ...handler(), setWheelZoomRate() {}, setZoomRate() {} };
+    getMaxZoom() { return 12; } setMaxZoom() {}
     canvas = document.createElement('canvas');
     constructor() { maps.push(this); }
     on(t: string, f: () => void) { (this.handlers[t] ??= []).push(f); return this; }
@@ -57,7 +59,8 @@ const stage = (v: SessionView, me = 'me', key?: string) => <StrictMode><Minigame
 const settle = () => act(async () => { await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); });
 const live = () => maps.filter((m) => !m.removed);
 async function mount(v: SessionView) { const r = render(stage(v)); await settle(); act(() => live()[0]!.fire('load')); await settle(); return r; }
-const clickMap = (lng: number, lat: number) => act(() => live()[0]!.fire('click', { lngLat: { lng, lat }, point: { x: 0, y: 0 }, originalEvent: { pointerType: 'mouse', detail: 1 } }));
+let clicks = 0; // apart from each other, or they would be double clicks
+const clickMap = (lng: number, lat: number) => act(() => live()[0]!.fire('click', { lngLat: { lng, lat }, point: { x: (clicks++ % 5) * 40, y: 0 }, originalEvent: { pointerType: 'mouse', detail: 1 } }));
 
 beforeEach(() => {
   submit.mockClear();
@@ -67,8 +70,8 @@ beforeEach(() => {
 });
 afterEach(cleanup); // the idle map carries over to the next test, as it does between questions
 
+const box = () => screen.getByRole<HTMLInputElement>('textbox');
 describe('MinigameStage state', () => {
-  const box = () => screen.getByRole<HTMLInputElement>('textbox');
   it('keeps typed text through view updates and clears it on the next question', async () => {
     const r = await mount(viewOf(typed('q1')));
     expect(document.activeElement).toBe(box());
@@ -111,7 +114,7 @@ describe('MinigameStage state', () => {
     await mount(viewOf({ id: 'q1', regionId: 'world', game: 'territory-click', name: 'Bland', borders: false }));
     clickMap(-60, 5);
     expect(submit).not.toHaveBeenCalled();
-    expect(screen.getByText(/open water/)).toBeTruthy();
+    expect(screen.getByText('Water')).toBeTruthy();
     clickMap(16, 5);
     expect(submit).toHaveBeenCalledWith({ type: 'territory', id: 'BBB' });
   });
@@ -127,7 +130,7 @@ describe('MinigameStage state', () => {
     expect(submit).toHaveBeenCalledOnce(); // nothing entered, nothing sent
   });
   it('counts survival energy as time, and stands still while paused', async () => {
-    const energy = { value: 2, max: 100, drainPerSec: 2, lastDelta: 0 }; // one second left
+    const energy = { value: 2, max: 100, drainPerSec: 2, lastDelta: 0, boost: { level: 0, factor: 1, progress: 0 } }; // one second left
     const v = viewOf(pin('e1'), { msLeft: 60000, energy });
     const paused = (on: boolean) => <StrictMode><MinigameStage view={v} meId="me" data={data} onSubmit={submit} paused={on} /></StrictMode>;
     const r = render(paused(true));
@@ -156,6 +159,92 @@ describe('MinigameStage state', () => {
     await mount(viewOf(typed('v1'), { config: { ...DEFAULT_CONFIG, mode: 'versus', regions: ['world'] }, phase: 'reveal', reveal: { solution: { type: 'territory', id: 'AAA', name: 'Aland' }, results: { me: res(0, 'Osaka', false), other: res(0.8, 'Aland', true) } } }));
     expect(screen.getByText('You said Osaka')).toBeTruthy();
     expect(screen.getByText('+800')).toBeTruthy();
+  });
+  it('shows an outline alone and still, and puts it back among its neighbours on reveal', async () => {
+    const q: Question = { id: 'o1', regionId: 'world', game: 'outline-name', territoryId: 'AAA', answerMode: 'type' };
+    const r = await mount(viewOf(q)), map = live()[0]! as unknown as { paint: Record<string, unknown>; dragPan: { on: boolean }; scrollZoom: { on: boolean } };
+    expect(screen.queryByText(/Aland/)).toBeNull();
+    for (const p of ['world-fill.fill-opacity', 'world-line.line-opacity', 'grid.line-opacity']) expect(map.paint[p]).toBe(0);
+    expect([map.dragPan.on, map.scrollZoom.on]).toEqual([false, false]);
+    r.rerender(stage(viewOf(q, { phase: 'reveal', reveal: { solution: { type: 'territory', id: 'AAA', name: 'Aland' }, results: {} } })));
+    await settle();
+    expect(screen.getAllByText('Aland').length).toBeGreaterThan(0);
+    expect(map.paint['world-fill.fill-opacity']).toBe(1);
+    expect([map.dragPan.on, map.scrollZoom.on]).toEqual([true, true]);
+  });
+  describe('survival', () => {
+    const config = { ...DEFAULT_CONFIG, mode: 'survival' as const, regions: ['world'] };
+    const energy = { value: 80, max: 100, drainPerSec: 2, lastDelta: 0, boost: { level: 0, factor: 1, progress: 0 } };
+    const run = (q: Question, over: Partial<SessionView> = {}) => viewOf(q, { config, energy, msLeft: null, players: [player('me')], ...over });
+    const choice = (id: string): Question => ({ id, regionId: 'world', game: 'territory-name', territoryId: 'AAA', answerMode: 'choice', choices: countries.map((t) => ({ id: t.id, label: t.name })) });
+    const wait = (ms: number) => act(() => new Promise((f) => setTimeout(f, ms)));
+    it('does not let a double press answer the next question, but takes the next real one', async () => {
+      const r = await mount(run(choice('s1')));
+      fireEvent.keyDown(document.body, { key: '1' });
+      expect(submit).toHaveBeenCalledTimes(1);
+      r.rerender(stage(run(choice('s2'))));
+      fireEvent.keyDown(document.body, { key: '1' });
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('.picked')).toBeNull();
+      await wait(300);
+      fireEvent.keyDown(document.body, { key: '2' });
+      expect(submit).toHaveBeenCalledTimes(2);
+    });
+    it('focuses the next box at once and keeps letters typed on the way to it', async () => {
+      const r = await mount(run(typed('s1')));
+      fireEvent.change(box(), { target: { value: 'Aland' } });
+      fireEvent.keyDown(box(), { key: 'Enter' });
+      fireEvent.keyDown(box(), { key: 'B' }); fireEvent.keyDown(box(), { key: 'l' });
+      r.rerender(stage(run(typed('s2'))));
+      expect(box().value).toBe('Bl');
+      expect(document.activeElement).toBe(box());
+      fireEvent.keyDown(box(), { key: 'Enter' }); // too soon to be meant for this one
+      expect(submit).toHaveBeenCalledOnce();
+    });
+    it('waits longer after a teammate moved everyone on', async () => {
+      const r = await mount(run(typed('s1')));
+      r.rerender(stage(run(typed('s2'))));
+      fireEvent.change(box(), { target: { value: 'and' } });
+      await wait(400);
+      fireEvent.keyDown(box(), { key: 'Enter' });
+      expect(submit).not.toHaveBeenCalled();
+      await wait(450);
+      fireEvent.keyDown(box(), { key: 'Enter' });
+      expect(submit).toHaveBeenCalledOnce();
+    });
+    it('sends the draft on energy alone', async () => {
+      await mount(run(typed('s1'), { energy: { ...energy, value: 1.6 } }));
+      fireEvent.change(box(), { target: { value: 'Bla' } });
+      await wait(400);
+      expect(submit).toHaveBeenCalledExactlyOnceWith({ type: 'text', text: 'Bla' });
+    });
+  });
+  it('opens any solved question straight in its reveal, in any order', async () => {
+    const at: LngLat = [3, 4], stat = { id: 'area', label: 'Area', unit: 'km²', decimals: 0, source: 'X' } as never;
+    const solved: [Question, SessionView['reveal'], string][] = [
+      [{ id: 'r1', regionId: 'world', game: 'streetview', at, pano: 'p' }, { solution: { type: 'point', at, label: 'Aland' }, results: {} }, 'It was here'],
+      [{ id: 'r2', regionId: 'world', game: 'stat-match', stats: [stat], rows: [{ rowId: 'a', values: [1] }], options: [{ id: 'AAA', label: 'Aland' }] }, { solution: { type: 'match', assign: { a: 'AAA' } }, results: {} }, 'Which is which?'],
+      [{ id: 'r3', regionId: 'world', game: 'outline-name', territoryId: 'BBB', answerMode: 'type' }, { solution: { type: 'territory', id: 'BBB', name: 'Bland' }, results: {} }, 'Bland'],
+      [{ id: 'r4', regionId: 'world', game: 'flag-name', flag: 'flags/AAA.svg', answerMode: 'map' }, { solution: { type: 'territory', id: 'AAA', name: 'Aland' }, results: {} }, 'Aland'],
+      [{ id: 'r5', regionId: 'world', game: 'country-path', from: 'AAA', to: 'CCC', optimal: 1 }, { solution: { type: 'path', ids: ['AAA', 'BBB', 'CCC'] }, results: {} }, 'Cland'],
+      [{ id: 'r6', regionId: 'world', game: 'line-city', originName: 'O', origin: at, bearing: 90, lengthKm: 5000, minKmFromOrigin: 300, bands: [{ km: 50, score: 1 }] }, { solution: { type: 'line' }, results: {} }, 'Which city is on this line?'],
+      [{ id: 'r7', regionId: 'world', game: 'stat-guess', territoryId: 'AAA', territoryName: 'Aland', stat }, { solution: { type: 'number', value: 5 }, results: {} }, 'Area of Aland'],
+      [{ id: 'r8', regionId: 'world', game: 'territory-click', name: 'Bland', borders: false }, { solution: { type: 'territory', id: 'BBB', name: 'Bland' }, results: {} }, 'Find Bland'],
+      [{ id: 'r9', regionId: 'world', game: 'capital-name', at, territoryName: 'Aland', answerMode: 'type' }, { solution: { type: 'city', id: 'c', name: 'Port', at }, results: {} }, 'Port'],
+      [{ id: 'r10', regionId: 'world', game: 'city-path', from: { name: 'P', at, country: 'AAA' }, to: { name: 'Q', at: [25, 5], country: 'CCC' } }, { solution: { type: 'path', ids: ['BBB'], lengthKm: 9 }, results: {} }, 'Shortest'],
+      [pin('r11'), { solution: { type: 'point', at }, results: {} }, 'Where is X?'],
+      [{ ...typed('r12') }, { solution: { type: 'territory', id: 'AAA', name: 'Aland' }, results: {} }, 'Aland'],
+    ];
+    const view = (i: number) => viewOf(solved[i]![0], { config: { ...DEFAULT_CONFIG, mode: 'survival', regions: ['world'] }, phase: 'reveal', msLeft: null, reveal: solved[i]![1] });
+    const r = await mount(view(0));
+    for (const i of [0, 5, 2, 1, 11, 9, 3, 2, 7, 4, 0, 8, 10, 6]) {
+      r.rerender(stage(view(i)));
+      await settle();
+      expect(document.querySelector('.gg-stage')!.getAttribute('data-layout')).toBe('full');
+      expect(document.querySelector('.gg-card')!.textContent + [...document.querySelectorAll('.gg-mark')].map((m) => m.textContent).join()).toContain(solved[i]![2]);
+      expect(document.querySelector('input, .gg-confirm')).toBeNull();
+    }
+    expect(submit).not.toHaveBeenCalled();
   });
   it('submits a country path by itself as soon as both ends are joined', async () => {
     await mount(viewOf({ id: 'q1', regionId: 'world', game: 'country-path', from: 'AAA', to: 'CCC', optimal: 1 }));

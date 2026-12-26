@@ -6,12 +6,12 @@ import { bboxPoints, closeUp } from '../map/view.ts';
 import { Card, claim, focusSoon, lookAt, Sign, usePlay, useRegionScene, useDraft, useScene, useTypeAnywhere, type Q } from './kit.tsx';
 import { parseNumber, withUnit } from './number.ts';
 
-const ASK: Record<string, string> = { people: 'How many people?', '%': 'Answer in percent.', US$: 'Answer in US dollars.', t: 'Answer in tonnes.' };
+const UNIT: Record<string, string> = { '%': 'percent', US$: 'US dollars', t: 'tonnes' };
 
 export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
-  const { reveal, locked, submit, assets: { byId, region } } = usePlay();
+  const { reveal, locked, submit, typed, assets: { byId, region } } = usePlay();
   const base = useRegionScene('q', q), t = byId.get(q.territoryId);
-  const [text, setText] = useState(''), [swapped, setSwapped] = useState(false);
+  const [text, setText] = useState(/^[\d.,]*$/.test(typed) ? typed : ''), [swapped, setSwapped] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   useTypeAnywhere(ref, locked);
   useEffect(() => focusSoon(ref.current), []);
@@ -31,7 +31,7 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
   const send = () => { if (value !== null && value !== undefined && !locked) submit({ type: 'number', value }); };
   const truth = reveal?.solution.type === 'number' ? reveal.solution.value : null;
   return (
-    <Card title={`${q.stat.label} of ${q.territoryName}`} note={<>{truth === null && `${ASK[q.stat.unit] ?? `Answer in ${q.stat.unit}.`} `}{q.stat.source}{q.year ? `, ${q.year}` : ''}</>}>
+    <Card title={`${q.stat.label} of ${q.territoryName}`} note={truth === null ? `In ${UNIT[q.stat.unit] ?? q.stat.unit}` : <>{q.stat.source}{q.year ? `, ${q.year}` : ''}</>}>
       {truth !== null ? <p className="gg-figure num">{show(truth)}</p> : <>
         <div className="gg-row">
           <input ref={ref} className="field num" inputMode={/people$|US\$|km²/.test(q.stat.unit) ? 'text' : 'decimal'} value={text} readOnly={locked} autoComplete="off" spellCheck={false} maxLength={40} enterKeyHint="send"
@@ -40,8 +40,8 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
           {!locked && <button type="button" className="btn primary" disabled={value === null} onClick={send}>Answer</button>}
         </div>
         <p id="gg-read" className="gg-read" role="status">
-          {!text.trim() ? ' ' : value === null ? <span className="bad">Not a number yet. Try 1.5 million, 3k or 250,000.</span> : <>Read as <b className="num">{exact(value)}</b></>}
-          {other !== null && !locked && <button type="button" className="gg-link" onClick={() => { setSwapped(!swapped); ref.current?.focus(); }}>I meant {exact(other)}</button>}
+          {!text.trim() ? ' ' : value === null ? <span className="bad">Try 1.5 million or 3k</span> : <>= <b className="num">{exact(value)}</b></>}
+          {other !== null && !locked && <button type="button" className="gg-link" onClick={() => { setSwapped(!swapped); ref.current?.focus(); }}>or {exact(other)}</button>}
         </p>
       </>}
     </Card>
@@ -49,7 +49,7 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
 }
 
 export function StatMatch({ q }: { q: Q<'stat-match'> }) {
-  const { reveal, locked, submit, meId, view, assets: { byId, region } } = usePlay();
+  const { reveal, locked, submit, meId, assets: { byId, region } } = usePlay();
   const base = useRegionScene('q', q);
   const [assign, setAssign] = useState<Record<string, string>>({});
   const [look, setLook] = useState<string | null>(null);
@@ -76,14 +76,14 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
   const unit = (s: StatDef) => (s.unit === '%' || s.unit === 'US$' ? '' : s.unit);
   const cell = (s: StatDef, v: number | null) => (v === null ? 'no data' : formatStat(v, { unit: unit(s) ? '' : s.unit, decimals: s.decimals }));
   return (
-    <Card wide title="Which row is which?" note={reveal ? null : `Pick a ${view.config.regions.length ? 'place' : 'name'} for each row.`}>
+    <Card wide title="Which is which?">
       <table className="gg-table">
         <thead><tr>{q.stats.map((s) => <th key={s.id} scope="col">{s.label}{unit(s) && <small>{unit(s)}</small>}</th>)}<th scope="col">Place</th></tr></thead>
         <tbody>
           {q.rows.map((r, i) => {
             const ok = right && right[r.rowId] === mine[r.rowId];
             return (
-              <tr key={r.rowId} className={right ? (ok ? 'right' : 'wrong') : ''}>
+              <tr key={r.rowId} style={{ '--i': i } as React.CSSProperties} className={right ? (ok ? 'right' : 'wrong') : ''}>
                 {q.stats.map((s, k) => <td key={s.id} className="num" data-label={unit(s) && unit(s) !== 'people' ? `${s.label}, ${unit(s)}` : s.label}>{cell(s, r.values[k] ?? null)}</td>)}
                 <td className="gg-assign">
                   {right ? <span><Sign ok={!!ok} /><button type="button" className="gg-link" title="Show on the globe" onClick={() => setLook(right[r.rowId]!)}>{name(right[r.rowId])}</button>{!ok && mine[r.rowId] && <s>{name(mine[r.rowId])}</s>}</span> : (
@@ -98,7 +98,7 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
           })}
         </tbody>
       </table>
-      {!locked && <button type="button" className="btn primary gg-confirm" disabled={!done} onClick={() => submit({ type: 'match', assign })}>Check my matches</button>}
+      {!locked && <button type="button" className="btn primary gg-confirm" disabled={!done} onClick={() => submit({ type: 'match', assign })}>Check</button>}
     </Card>
   );
 }

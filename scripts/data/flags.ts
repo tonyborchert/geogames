@@ -47,6 +47,7 @@ export async function buildFlags(countries: Territory[], subs: SubBuild[]): Prom
   for (const { t, file } of jobs) {
     const meta = info.get(file.replace(/_/g, ' '));
     if (!meta) { console.log(`  no such Commons file: ${t.id} ${file}`); continue; }
+    if (!meta.licence) { console.log(`  no licence stated: ${t.id} ${file}`); continue; }
     const ext = await saveSubFlag(t.id, file, meta, dir);
     if (!ext) continue;
     t.flag = `flags/${t.id}.${ext}`;

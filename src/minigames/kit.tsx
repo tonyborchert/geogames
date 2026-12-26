@@ -27,7 +27,11 @@ export interface Play {
   draft: { current: Answer | null };
   /** Several people take turns on this device, so nobody is "you". */
   shared: boolean;
-  submit(a: Answer): void;
+  /** false: not sent, because the question had only just appeared and this was meant for the one before. */
+  submit(a: Answer): boolean;
+  early(): boolean;
+  /** Typed while this question was on its way; text boxes start with it. */
+  typed: string;
   assets: Assets;
   globe: Globe | null;
   layout: 'full' | 'corner' | 'hidden';
@@ -37,14 +41,14 @@ export const PlayContext = createContext<Play | null>(null);
 export const usePlay = () => useContext(PlayContext)!;
 
 export function useScene(scene: Scene, onClick?: (c: ClickInfo) => void, onDrag?: (id: string, at: LngLat) => void): void {
-  const { globe } = usePlay();
+  const { globe, early } = usePlay();
   useEffect(() => {
     if (!globe) return;
-    globe.onClick = onClick ?? null;
+    globe.onClick = onClick ? (c) => { if (!early()) onClick(c); } : null;
     globe.onDrag = onDrag ?? null;
     globe.apply(scene);
   });
-  useEffect(() => () => { if (globe) globe.onClick = globe.onDrag = null; }, [globe]);
+  useEffect(() => () => { if (globe) { globe.cancelWait(); globe.onClick = globe.onDrag = null; } }, [globe]);
 }
 
 /** Registers the unsent answer; the stage submits it just before time is up. */
@@ -87,7 +91,7 @@ export function useKey(handler: ((e: KeyboardEvent) => boolean) | null): void {
 }
 
 export const names = (t: { name: string; aliases: string[] }) => [t.name, ...t.aliases];
-export const fmtKm = (km: number) => `${km < 10 ? km.toFixed(1) : Math.round(km).toLocaleString('en-US')} km`;
+export { fmtKm } from '../map/format.ts';
 export const assetUrl = (path: string) => `${import.meta.env.BASE_URL}data/${path}`;
 
 /** Base scene of a region; games add to it. */
@@ -103,13 +107,14 @@ export const lookAt = (q: Question, phase: string, points: LngLat[], minHalf?: n
 export function Card({ title, note, children, wide, answerText }: { title: ReactNode; note?: ReactNode; children?: ReactNode; wide?: boolean; answerText?: (a: Answer) => string | null }) {
   const { reveal, locked, view, meId } = usePlay();
   const others = view.players.filter((p) => p.connected && !p.answered && p.id !== meId);
+  const mine = reveal?.results[meId];
   return (
-    <section className={`panel gg-card${wide ? ' wide' : ''}`} aria-label="Question">
+    <section className={`panel gg-card${wide ? ' wide' : ''}`} data-verdict={!mine || view.config.mode === 'survival' ? undefined : mine.correct ? 'ok' : 'no'} aria-label="Question">
       <h2 className="gg-title">{title}</h2>
       {note && <p className="gg-note">{note}</p>}
       {children}
       <div role="status">
-        {!reveal && locked && <p className="gg-wait">Answer in.{others.length > 0 && ` Waiting for ${others.length > 3 ? `${others.length} players` : others.map((p) => p.name).join(', ')}.`}</p>}
+        {!reveal && locked && others.length > 0 && <p className="gg-wait">Waiting for {others.length > 3 ? `${others.length} players` : others.map((p) => p.name).join(', ')}</p>}
         {reveal && <Results reveal={reveal} answerText={answerText} />}
       </div>
     </section>
@@ -155,14 +160,14 @@ function Results({ reveal, answerText }: { reveal: Reveal; answerText?: (a: Answ
 export const focusSoon = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
 /** Typing after turning the globe still lands in the box. */
 export function useTypeAnywhere(ref: React.RefObject<HTMLInputElement | null>, off: boolean): void {
-  useKey(off ? null : (e) => { if (e.key.length === 1 && e.key !== ' ') focusSoon(ref.current); return false; });
+  useKey(off ? null : (e) => { if (e.key.length === 1 && !' +-='.includes(e.key)) focusSoon(ref.current); return false; });
 }
 /** Stops this Enter from also reaching the shell's shortcuts. */
 export const claim = (e: React.KeyboardEvent | React.FormEvent) => { e.preventDefault(); e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); };
 
 export function TextAnswer({ label, onSubmit }: { label: string; onSubmit(text: string): void }) {
-  const { locked } = usePlay();
-  const [text, setText] = useState('');
+  const { locked, typed } = usePlay();
+  const [text, setText] = useState(typed);
   useDraft(text.trim() ? { type: 'text', text: text.trim() } : null);
   const ref = useRef<HTMLInputElement>(null);
   useTypeAnywhere(ref, locked);
@@ -178,12 +183,12 @@ export function TextAnswer({ label, onSubmit }: { label: string; onSubmit(text: 
   );
 }
 
-export function Choices({ choices, rightId, onPick }: { choices: Choice[]; rightId?: string; onPick(id: string): void }) {
+export function Choices({ choices, rightId, onPick }: { choices: Choice[]; rightId?: string; onPick(id: string): boolean }) {
   const { locked, reveal, meId } = usePlay();
   const [picked, setPicked] = useState<string | null>(null);
   const mine = reveal?.results[meId]?.answer;
   const chosen = mine?.type === 'territory' ? mine.id : picked;
-  const pick = (id: string) => { if (!locked) { setPicked(id); onPick(id); } };
+  const pick = (id: string) => { if (!locked && onPick(id)) setPicked(id); };
   useKey(locked ? null : (e) => { const c = choices[Number(e.key) - 1]; if (c) pick(c.id); return !!c; });
   return (
     <div className="gg-choices">
@@ -204,7 +209,7 @@ export function Combo<T extends { id: string; name: string; aliases: string[] }>
   items: readonly T[]; label: string; hint?: (item: T, shown: T[]) => string | undefined;
   onPick(item: T): void; /** The suggestion Enter would take. */ onActive?(item: T | null): void; onEmptyEnter?(): void; onEmptyBackspace?(): void; disabled?: boolean;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(usePlay().typed);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
   const id = useId(), ref = useRef<HTMLInputElement>(null);

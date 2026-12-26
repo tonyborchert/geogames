@@ -10,13 +10,12 @@ const cfg = (o: Partial<GameConfig>): GameConfig => ({ ...structuredClone(DEFAUL
 const until = (g: LocalGameClient, ok: () => boolean) => vi.waitFor(() => { if (!ok()) throw new Error(`still ${g.getView()?.phase}`); }, { timeout: 20_000, interval: 20 });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-test('a pause stops time and energy, and nothing can be answered', async () => {
-  const g = createLocalGame(cfg({ mode: 'survival' }), ['Anna'], data);
+test('a pause stops the time, and nothing can be answered', async () => {
+  const g = createLocalGame(cfg({ mode: 'versus' }), ['Anna'], data);
   await until(g, () => g.getView()?.phase === 'question');
   const { id } = g.getView()!.question!;
   g.setPaused(true);
-  const energy = g.getView()!.energy!;
-  expect(g.getView()).toMatchObject({ msLeft: null, energy: { drainPerSec: 0 } });
+  expect(g.getView()!.msLeft).toBeNull();
   g.submit({ type: 'skip' });
   await wait(3400); // longer than the time limit
   expect(g.getView()!.phase).toBe('question');
@@ -24,9 +23,19 @@ test('a pause stops time and energy, and nothing can be answered', async () => {
   const v = g.getView()!;
   expect(v.question!.id).toBe(id);
   expect(v.msLeft).toBeGreaterThan(2000);
-  expect(v.energy!.value).toBeCloseTo(energy.value, 0);
-  expect(v.energy!.drainPerSec).toBeGreaterThan(0);
   await until(g, () => g.getView()?.phase === 'reveal'); // and then it runs again
+  g.dispose();
+});
+
+test('survival goes on to the next question at once and ends when the energy is gone, with its history', async () => {
+  const g = createLocalGame({ ...cfg({ mode: 'survival' }), options: { ...DEFAULT_CONFIG.options, answerMode: 'choice' } }, ['Anna'], data);
+  await until(g, () => g.getView()?.phase === 'question');
+  const first = g.getView()!.question!.id;
+  g.submit({ type: 'skip' });
+  await until(g, () => g.getView()?.phase !== 'loading');
+  expect(g.getView()).toMatchObject({ phase: 'question', msLeft: null, last: { questionId: first, correct: false } });
+  while (g.getView()!.phase !== 'finished') { g.submit({ type: 'skip' }); await wait(5); }
+  expect(g.getView()!.history!.length).toBeGreaterThan(1);
   g.dispose();
 });
 

@@ -1,0 +1,1 @@
+{"type":"Topology","transform":{"scale":[0.00005,0.00005],"translate":[-56.2363,-14.9863]},"arcs":[[[0,0],[0,225000],[225000,0],[0,-225000],[-225000,0]]],"objects":{"territories":{"type":"GeometryCollection","geometries":[{"type":"MultiPolygon","id":"BRA","arcs":[[[0]]]}]},"lines":{"type":"GeometryCollection","geometries":[]}}}

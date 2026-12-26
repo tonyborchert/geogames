@@ -2,28 +2,35 @@ import type { LngLat, Territory } from '@shared/types';
 
 /** Click → territory, done on the geometry itself so it behaves the same at every zoom and needs no rendered layer. */
 export interface HitItem { id: string; center: LngLat; sizeDeg: number; rings: LngLat[][]; boxes: [number, number, number, number][] }
-export interface HitOptions { degPerPx: number; touch: boolean; /** Territories drawn as a dot while tiny; empty when borders are hidden. */ dots: ReadonlySet<string>; target?: string }
-/** `zoomBy` > 0: two places are too close together here to tell which was meant. */
-export interface Hit { id: string; zoomBy: number }
+export interface HitOptions { degPerPx: number; touch: boolean; /** Whether outlines are drawn, so that a tight spot can be seen as one. */ borders: boolean; /** The place asked for. */ target?: string }
+/**
+ * `id` null: open water, but look closer. `zoomBy` > 0: too close to call. `far`: the asked place is too small to see at
+ * this zoom and something just as small is around here, so nobody could have aimed better.
+ */
+export interface Hit { id: string | null; zoomBy: number; far?: boolean }
 
-/** Below this on-screen size a territory counts as tiny: it gets a dot, or a ring when highlighted. */
+/** Below this on-screen size a highlighted territory gets a ring, or nobody would notice it. */
 export const TINY_PX = 14;
 export const sizeDeg = (t: Pick<Territory, 'areaKm2'>) => Math.sqrt(Math.max(t.areaKm2, 0.01)) / 111.2;
 
 export function hitItem(t: Territory, g: GeoJSON.Geometry): HitItem {
-  const rings = (g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : []) as LngLat[][];
+  return withRings({ id: t.id, center: t.center, sizeDeg: sizeDeg(t) }, (g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : []) as LngLat[][]);
+}
+const boxesOf = new WeakMap<LngLat[], [number, number, number, number]>();
+export function withRings({ id, center, sizeDeg }: Pick<HitItem, 'id' | 'center' | 'sizeDeg'>, rings: LngLat[][]): HitItem {
   const boxes = rings.map((r) => {
+    const known = boxesOf.get(r);
+    if (known) return known;
     const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const [x, y] of r) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+    boxesOf.set(r, b);
     return b;
   });
-  return { id: t.id, center: t.center, sizeDeg: sizeDeg(t), rings, boxes };
+  return { id, center, sizeDeg, rings, boxes };
 }
 
-/** Radius of a dot as drawn, a little generous. */
-const DOT_PX = 8;
-/** Smaller than this nobody can hit the shape itself, so its whole surroundings count. */
-const MICRO_PX = 5;
+/** Smaller than this on screen, a place cannot really be seen. */
+export const SEEN_PX = 4;
 
 const wrap = (d: number) => ((d + 540) % 360 + 360) % 360 - 180;
 const planar = (a: LngLat, b: LngLat) => Math.hypot(wrap(a[0] - b[0]) * Math.cos(a[1] * Math.PI / 180), a[1] - b[1]);
@@ -61,35 +68,28 @@ function edgeDistance(item: HitItem, p: LngLat, limit: number): number {
 }
 
 /**
- * The shape under the pointer counts. Exceptions: on a visible dot the dot counts, and around a real microstate the
- * microstate does (with hidden borders only if it was asked for). Both only when its centre is nearer than the centre
- * of the shape itself, so the middle of A never counts as B. On water, the nearest place within reach. null = open water.
+ * The shape under the pointer counts, the innermost if there are several. On water it is the nearest shape large enough to
+ * see, within a few pixels; the same few pixels help the asked place when it is small, unless the tap is nearer to the
+ * middle of the shape it landed in. null = open water.
  */
 export function hitTerritory(at: LngLat, items: readonly HitItem[], o: HitOptions): Hit | null {
-  const reach = o.touch ? 16 : 11, slop = o.touch ? 9 : 3, finger = o.touch ? 30 : 12;
+  const reach = o.touch ? 12 : 6, slop = o.touch ? 9 : 3, finger = o.touch ? 30 : 12, around = o.touch ? 34 : 24;
   const px = (i: HitItem) => i.sizeDeg / o.degPerPx, away = (i: HitItem) => planar(at, i.center) / o.degPerPx;
   const edge = (i: HitItem, limit: number) => edgeDistance(i, at, limit * o.degPerPx) / o.degPerPx;
-  const tiny = items.filter((i) => px(i) < TINY_PX).map((i) => ({ i, d: away(i) })).filter((x) => x.d <= reach).sort((a, b) => a.d - b.d);
-  const inside = items.find((i) => contains(i, at));
+  let chosen = items.filter((i) => contains(i, at)).sort((a, b) => a.sizeDeg - b.sizeDeg)[0];
+  const target = items.find((i) => i.id === o.target);
 
-  let hit = inside;
-  if (inside) {
-    const seen = tiny.find((x) => o.dots.has(x.i.id)), dot = seen ?? (tiny[0]?.i.id === o.target ? tiny[0] : undefined);
-    const onDot = !!seen && seen.d <= DOT_PX;
-    if (dot && dot.d < away(inside) && (onDot || (px(dot.i) < MICRO_PX && inside.id !== o.target))) hit = dot.i;
-  } else {
+  if (target && chosen !== target && px(target) < SEEN_PX && items.some((i) => px(i) < SEEN_PX && away(i) <= around)) return { id: chosen?.id ?? null, zoomBy: 2.5, far: true };
+  if (!chosen) {
     let best = reach;
-    for (const i of items) { const d = Math.min(edge(i, reach), px(i) < TINY_PX ? away(i) : Infinity); if (d <= best) { best = d; hit = i; } }
-  }
-  if (!hit) return null;
+    for (const i of items) { const d = px(i) < SEEN_PX ? Infinity : edge(i, reach); if (d <= best) { best = d; chosen = i; } }
+  } else if (target && chosen !== target && px(target) >= SEEN_PX && px(target) < TINY_PX && px(chosen) >= TINY_PX && away(target) < away(chosen) && edge(target, reach) <= reach) chosen = target;
+  if (!chosen) return null;
 
-  const isDot = (i: HitItem) => o.dots.has(i.id) && px(i) < TINY_PX;
-  const chosen = hit, onDot = isDot(chosen) && away(chosen) <= DOT_PX;
-  // With hidden borders a closer look is offered only for small places, never as a hint that a big one hides a microstate.
-  const rival = (o.dots.size > 0 || px(chosen) < finger) && items.some((i) => i !== chosen && (isDot(i)
-    ? away(i) - DOT_PX <= slop
-    : ((px(i) < finger && o.dots.size > 0) || (px(chosen) < finger && !onDot)) && (i === inside || edge(i, slop) <= slop)));
-  return { id: chosen.id, zoomBy: rival ? Math.min(3.5, Math.max(1.5, Math.log2(60 / px(chosen)))) : 0 };
+  // With hidden borders a closer look is offered only for small places, never as a hint that a big one hides a tiny one.
+  const it = chosen, small = px(it) < finger;
+  const rival = (o.borders || small) && items.some((i) => i !== it && px(i) >= SEEN_PX && ((px(i) < finger && o.borders) || small) && (contains(i, at) || edge(i, slop) <= slop));
+  return { id: it.id, zoomBy: rival ? Math.min(3.5, Math.max(1.5, Math.log2(60 / px(it)))) : 0 };
 }
 
 /** The stretches of an outline that run along 180° only because the shape was cut there. */

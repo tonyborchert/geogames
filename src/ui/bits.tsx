@@ -1,4 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { MINIGAMES } from '@shared/minigames.ts';
+import { MINIGAME_IDS } from '@shared/types.ts';
+import { MODES } from './catalog.ts';
 import { Icon, type IconName } from './icons.tsx';
 
 /** A radio group that looks like one control. Real radios, so arrow keys work. */
@@ -33,20 +36,21 @@ export function Switch({ label, hint, checked, onChange }: { label: string; hint
   );
 }
 
-export function Dialog({ title, onClose, children, wide }: { title: string; onClose(): void; children: ReactNode; wide?: boolean }) {
+export function Dialog({ title, onClose, children, wide, ask, className = '' }: { title: string; onClose(): void; children: ReactNode; wide?: boolean; /** A question whose buttons are its only ways out; the primary one has the focus. */ ask?: boolean; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
     const d = ref.current!;
     const before = document.activeElement as HTMLElement | null;
     if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); }
+    if (ask) d.querySelector<HTMLElement>('.dialog-go .primary')?.focus();
     return () => { d.close?.(); before?.focus?.(); };
   }, []);
   return (
-    <dialog ref={ref} className={`panel dialog${wide ? ' wide' : ''}`} aria-labelledby={id}
+    <dialog ref={ref} className={`panel dialog${wide ? ' wide' : ''}${ask ? ' ask' : ''} ${className}`} aria-labelledby={id}
       onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
       <div className="dialog-in">
-        <header><h2 id={id}>{title}</h2><button className="btn quiet square" onClick={onClose} aria-label="Close"><Icon name="close" /></button></header>
+        <header><h2 id={id}>{title}</h2>{!ask && <button className="btn quiet square" onClick={onClose} aria-label="Close"><Icon name="close" /></button>}</header>
         {children}
       </div>
     </dialog>
@@ -71,12 +75,12 @@ export function Page({ title, back = '#/', children, actions }: { title: string;
 }
 
 export function CopyField({ label, value }: { label: string; value: string }) {
-  const [state, setState] = useState<'' | 'Copied' | 'Select the text and copy it'>('');
+  const [state, setState] = useState<'' | 'Copied' | 'Copy the selected text'>('');
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const copy = async () => {
     try { await navigator.clipboard.writeText(value); setState('Copied'); }
-    catch { input.current?.select(); setState('Select the text and copy it'); }
+    catch { input.current?.select(); setState('Copy the selected text'); }
   };
   return (
     <div className="copy">
@@ -85,5 +89,24 @@ export function CopyField({ label, value }: { label: string; value: string }) {
         <button className="btn" onClick={copy}><Icon name="copy" size={18} />Copy</button></div>
       <p className="hint" role="status">{state}</p>
     </div>
+  );
+}
+
+/** The only place that explains the games. */
+export function Help({ mode }: { mode?: string }) {
+  const [open, setOpen] = useState(false);
+  const rule = MODES.find((m) => m.id === mode);
+  return (
+    <>
+      <button className="btn quiet square" aria-label="Help" onClick={() => setOpen(true)}><Icon name="help" /></button>
+      {open && (
+        <Dialog title="Help" onClose={() => setOpen(false)}>
+          <ul className="help">
+            {rule && <li><Icon name={rule.id} size={26} /><b>{rule.name}</b><span>{rule.blurb}</span></li>}
+            {MINIGAME_IDS.map((g) => <li key={g}><Icon name={g} size={26} /><b>{MINIGAMES[g].name}</b><span>{MINIGAMES[g].blurb}</span></li>)}
+          </ul>
+        </Dialog>
+      )}
+    </>
   );
 }

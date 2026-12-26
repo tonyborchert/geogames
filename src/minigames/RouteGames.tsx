@@ -22,7 +22,7 @@ export function LineCity({ q }: { q: Q<'line-city'> }) {
   useScene({
     ...base, members: undefined,
     zones: { origin: q.origin, bearing: q.bearing, lengthKm: q.lengthKm, bands: q.bands },
-    lines: [{ id: 'line', points: line, color: '--map-highlight' }, ...picks.flatMap(({ p, r }) => (r.line ? [{ id: p.id, points: r.line, color: p.color, dashed: true }] : []))],
+    lines: [{ id: 'line', points: line, color: '--map-highlight' }, ...picks.flatMap(({ p, r }) => (r.line ? [{ id: p.id, points: r.line, color: p.color, dashed: true, grow: true }] : []))],
     marks: [
       { id: 'origin', kind: 'city', at: q.origin, label: q.originName, color: '--map-label-bg' },
       ...(example ? [{ id: 'example', kind: 'target', at: example.at, label: `${example.name}, ${fmtKm(example.offLineKm)} off`, color: '--good' } satisfies Mark] : []),
@@ -36,12 +36,12 @@ export function LineCity({ q }: { q: Q<'line-city'> }) {
   const send = () => { if (pick && !tooNear && !locked) submit({ type: 'city', id: pick.id }); };
   useKey(locked || !pick ? null : (e) => e.key === 'Enter' && (send(), true));
   return (
-    <Card title={<>Name a city on the line from {q.originName}</>} note={`The closer to the line, the better. At least ${fmtKm(q.minKmFromOrigin)} from ${q.originName}.`}>
+    <Card title="Which city is on this line?" note={`From ${q.originName}`}>
       {!reveal && (cities.failed ? <p className="gg-note">City list did not load. <button type="button" className="btn" onClick={cities.retry}>Try again</button></p> : <>
         {!locked && <Combo items={cities.value ?? []} label={cities.value ? 'Type a city' : 'Loading cities…'} hint={cityHint(byId)} onPick={setPick} onActive={setTyping} onEmptyEnter={send} />}
         {pick && <div className="gg-picked"><span><b>{pick.name}</b>, {byId.get(pick.country)?.name ?? pick.country}</span>
           {!locked && <button type="button" className="btn primary" disabled={!!tooNear} onClick={send}>Confirm <kbd>Enter</kbd></button>}</div>}
-        {tooNear && <p className="gg-note bad">Too close to {q.originName}. Pick one farther away.</p>}
+        {tooNear && <p className="gg-note bad">At least {fmtKm(q.minKmFromOrigin)} away</p>}
       </>)}
       <ul className="gg-bands" aria-label="Points by distance from the line">
         {q.bands.map((b, i) => <li key={b.km}><i style={{ opacity: ZONE_OPACITY[i] }} /><span>{b.km.toLocaleString('en-US')} km</span><b>{Math.round(b.score * 100)}%</b></li>)}
@@ -61,7 +61,7 @@ function usePathEntry(from: string, to: string) {
   const [message, setMessage] = useState('');
   const link = useMemo(() => connection(ids, from, to, (id) => byId.get(id)?.neighbors ?? []), [ids, from, to, byId]);
   const add = (t: Territory) => {
-    if (t.id === from || t.id === to || ids.includes(t.id)) return setMessage(`${t.name} is already on the globe.`);
+    if (t.id === from || t.id === to || ids.includes(t.id)) return setMessage(`${t.name} is already there`);
     setMessage('');
     setIds([...ids, t.id]);
   };
@@ -120,12 +120,13 @@ export function CountryPath({ q }: { q: Q<'country-path'> }) {
   useScene({
     ...base, base: 'blank', members: undefined,
     fills: [...shown, q.from, q.to].map((id) => ({ id, color: tint(id) })),
+    glow: best ? [q.from, ...best, q.to] : ids.slice(-1),
     marks: nameMarks([q.from, q.to, ...shown], byId, tint),
     camera: ends.length ? lookAt(q, reveal ? 'r' : 'q', [...ends.flatMap((t) => [t.center, ...bboxPoints(t.bbox)]), ...centres(framed, byId)], closeUp(region, 14)) : base.camera,
   });
   return (
     <Card title={<Ends from={a?.name ?? q.from} to={b?.name ?? q.to} />}
-      note={best ? <>Best route: {list(best, byId)}</> : `Name ${region.unitPlural} that join them over land. It can be done with ${q.optimal}.`}
+      note={best ? list(best, byId) : `Link them with ${q.optimal} ${q.optimal === 1 ? region.unit : region.unitPlural}`}
       answerText={(x) => (x.type === 'path' ? list(x.ids, byId) : null)}>
       {!reveal && <PathControls entry={entry} />}
     </Card>
@@ -155,9 +156,10 @@ export function CityPath({ q }: { q: Q<'city-path'> }) {
   useScene({
     ...base, members: undefined,
     fills: [...shown, q.from.country, q.to.country].map((id) => ({ id, color: tint(id) })),
+    glow: best ? [] : ids.slice(-1),
     lines: best
-      ? [...(best.line ? [{ id: 'best', points: best.line, color: '--map-label-bg' }] : []), ...results.map(({ p, line }) => ({ id: p.id, points: line, color: p.color, dashed: true }))]
-      : route ? [{ id: 'mine', points: route.line, color: '--map-label-bg' }] : [],
+      ? [...(best.line ? [{ id: 'best', points: best.line, color: '--map-label-bg' }] : []), ...results.map(({ p, line }) => ({ id: p.id, points: line, color: p.color, dashed: true, grow: true }))]
+      : route ? [{ id: 'mine', points: route.line, color: '--map-label-bg', grow: true }] : [],
     marks: [
       { id: 'from', kind: 'city', at: q.from.at, label: q.from.name, color: SIDE.from }, { id: 'to', kind: 'city', at: q.to.at, label: q.to.name, color: SIDE.to },
       ...nameMarks(shown, byId, tint),
@@ -166,15 +168,15 @@ export function CityPath({ q }: { q: Q<'city-path'> }) {
   });
   return (
     <Card title={<Ends from={q.from.name} to={q.to.name} />}
-      note={best ? <>Shortest: {best.lengthKm !== undefined && `${fmtKm(best.lengthKm)} `}through {list(bestIds, byId)}</> : 'Name the countries of the shortest route. Naming more can shorten it.'}
+      note={best ? <>{best.lengthKm !== undefined && `${fmtKm(best.lengthKm)}: `}{list(bestIds, byId)}</> : 'Shortest way through which countries?'}
       answerText={(x) => (x.type === 'path' ? list(x.ids, byId) : null)}>
       {!reveal && (borders.failed ? <p className="gg-note">Borders did not load. <button type="button" className="btn" onClick={borders.retry}>Try again</button></p> :
         <PathControls entry={entry} onEnter={send}>
-          <div className="gg-picked"><span>{route ? <>Your route: <b className="num">{fmtKm(route.lengthKm)}</b></> : link.connected ? 'These touch, but only at a cut-off part of a country. Name another way round.' : 'Not connected yet'}</span>
-            {!locked && <button type="button" className="btn primary" disabled={!route} onClick={send}>Submit route <kbd>Enter</kbd></button>}</div>
+          <div className="gg-picked"><span>{route ? <b className="num">{fmtKm(route.lengthKm)}</b> : link.connected ? 'Only a cut-off part touches. Try another way.' : 'Not linked yet'}</span>
+            {!locked && <button type="button" className="btn primary" disabled={!route} onClick={send}>Done <kbd>Enter</kbd></button>}</div>
         </PathControls>)}
       {best && (
-        <ul className="gg-key"><li><i className="solid" />Shortest route</li>{results.map(({ p }) => <li key={p.id}><i style={{ '--mark': p.color } as React.CSSProperties} />{p.id === meId && view.players.length < 2 ? 'Your route' : p.name}</li>)}</ul>
+        <ul className="gg-key"><li><i className="solid" />Shortest</li>{results.map(({ p }) => <li key={p.id}><i style={{ '--mark': p.color } as React.CSSProperties} />{p.id === meId && view.players.length < 2 ? 'Yours' : p.name}</li>)}</ul>
       )}
     </Card>
   );
