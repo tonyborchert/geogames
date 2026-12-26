@@ -124,6 +124,8 @@
   .gg-stage[data-layout=corner]:has(.gg-photo-box[data-awake]):has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) .gg-frame { height: min(62%, 540px); }
 }
 .gg-corner-foot .btn:disabled { opacity: 1; background: var(--surface); color: var(--muted); }
+/* Text and background must change together: a fading background would leave white on white for a moment. */
+.gg-corner-foot .btn { transition-property: scale, box-shadow; }
 .gg-corner-open { position: absolute; z-index: 3; right: 10px; bottom: 92px; width: 116px; height: 116px; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
 
 /* ───────── Zoom ───────── */
