@@ -197,6 +197,8 @@ export interface AnswerResult {
   correct: boolean;
   /** How the answer is to be shown; always set by the engine. perfect: gold, good: green, fair: neutral (gained a little or nothing), miss: red, energy was lost. Games with one right answer only know good and miss. */
   verdict?: Verdict;
+  /** What this answer added to the player's score; always set by the engine. */
+  points?: number;
   /** Short human text, e.g. "412 km away", "2 countries, best is 2". */
   detail: string;
   /** Extra geometry worth drawing. */
@@ -212,7 +214,7 @@ export interface Reveal { solution: Solution; results: Record<string, AnswerResu
 export interface PlayerInfo { id: string; name: string; color: string; avatar?: string }
 export interface PlayerState extends PlayerInfo {
   connected: boolean;
-  /** Sum of round points (round(1000 * score)). */
+  /** Sum of the `points` of all answers; a minigame is worth more the longer it usually takes. */
   score: number;
   correct: number;
   answered: boolean;
@@ -237,7 +239,7 @@ export interface SessionView {
   last?: { questionId: string; score: number; correct: boolean; verdict?: Verdict; delta: number };
   /** survival only, once finished: every question asked with its solution and answers, in order. */
   history?: { question: Question; reveal: Reveal }[];
-  /** survival only. Drains at `drainPerSec` while phase === 'question'; stands still (0) during the reveal. Starts at 100, capped at `max`. */
+  /** survival only. Drains at `drainPerSec` while phase === 'question'; stands still (0) during the reveal. Starts at 60, capped at `max`. */
   energy?: {
     value: number; max: number; drainPerSec: number; lastDelta: number;
     /** From right answers in a row: how much the next right answer is multiplied by (1 = no boost), and progress 0..1 to the next level (1 at the top level). */
@@ -257,7 +259,7 @@ export interface GameClient {
   getView(): SessionView | null;
   subscribe(cb: () => void): () => void;
   submit(answer: Answer): void;
-  /** Ready for the next question. Local play advances at once; online waits for everyone connected, or a timeout. */
+  /** Move on before the reveal ends by itself; ignored in its first 300 ms. Online it takes everyone connected. */
   next(): void;
   /** Ends an endless game and shows results. Online: host only. */
   finish(): void;
