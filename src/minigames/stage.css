@@ -4,6 +4,7 @@
 .gg-frame { overflow: hidden; background: radial-gradient(circle at 50% 45%, color-mix(in oklab, var(--map-atmosphere) 28%, var(--map-space)), var(--map-space) 75%); }
 .gg-canvas { background: none; font-family: var(--font); }
 .gg-canvas .maplibregl-canvas:focus-visible { outline-offset: -4px; }
+.gg-globe:has(.gg-cross:not([hidden])) .maplibregl-canvas { outline: none; }
 .gg-halo, .gg-shade { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none; }
 .gg-halo { width: calc(var(--d, 0px) * 1.2); height: calc(var(--d, 0px) * 1.2); background: radial-gradient(circle closest-side, var(--map-atmosphere) 83%, color-mix(in oklab, var(--map-atmosphere) 30%, transparent) 90%, transparent); }
 .gg-shade { width: calc(var(--d, 0px) + 1px); height: calc(var(--d, 0px) + 1px); background: radial-gradient(circle closest-side, transparent 78%, color-mix(in oklab, var(--map-atmosphere) 18%, transparent) 92%, color-mix(in oklab, var(--map-atmosphere) 60%, transparent)); }
@@ -17,7 +18,6 @@
 .gg-card .bad { color: var(--bad); }
 .gg-row { display: flex; gap: 8px; }
 .gg-row > .btn { flex: none; }
-.gg-row.end { justify-content: space-between; margin: 0 -8px -6px; }
 .gg-confirm { width: 100%; }
 .gg-stage kbd { font-family: var(--mono); font-size: 13px; line-height: 1; padding: 4px 6px; border-radius: calc(var(--r-sm) / 2); border: 1px solid currentColor; opacity: .8; }
 .gg-link { border: 0; background: none; padding: 4px 0; margin-left: 10px; min-height: 32px; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -32,8 +32,8 @@
 .gg-choice { justify-content: flex-start; text-align: left; width: 100%; }
 .gg-choice span { flex: 1; overflow-wrap: anywhere; }
 .gg-choice.picked { background: var(--accent); color: var(--accent-text); }
-.gg-choice.right, .gg-choice.right:hover { background: var(--good); color: var(--good-text); }
-.gg-choice.wrong, .gg-choice.wrong:hover { background: var(--bad); color: var(--bad-text); }
+.gg-choice.right { background: var(--good); color: var(--good-text); }
+.gg-choice.wrong { background: var(--bad); color: var(--bad-text); }
 .gg-choice:disabled { cursor: default; }
 
 .gg-sign { flex: none; border-radius: 50%; padding: 2px; }
@@ -62,8 +62,7 @@
 .gg-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 148px; overflow: auto; }
 .gg-chips li { display: flex; align-items: center; gap: 8px; padding-left: 10px; border-radius: var(--r-sm); background: var(--surface-2); font-size: 15px; }
 .gg-chips li.none { background: none; box-shadow: inset 0 0 0 1px var(--line); }
-.gg-chips button { width: 34px; height: 36px; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; }
-.gg-chips button:hover { color: var(--text); }
+.gg-chips button { width: 44px; height: 44px; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; }
 .gg-chips li:not(:has(button)) { padding: 6px 10px; }
 .gg-chips .gg-swatch, .gg-title .gg-swatch { width: 12px; height: 12px; }
 .gg-end { display: inline-flex; align-items: baseline; gap: 7px; }
@@ -77,19 +76,32 @@
 .gg-bands span { color: var(--muted); }
 .gg-key { display: grid; gap: 4px; font-size: 14px; }
 .gg-key li { display: flex; align-items: center; gap: 10px; }
-.gg-key i { width: 28px; border-top: 4px dashed var(--mark); filter: drop-shadow(0 0 1px var(--text)); }
-.gg-key i.solid { border-top: 4px solid var(--map-label-bg); outline: 1px solid var(--map-label); }
+.gg-key i { width: 28px; height: 4px; border-radius: 4px; background: var(--mark); box-shadow: 0 0 0 1px var(--text); }
+.gg-key i.wide { height: 10px; background: var(--map-label-bg); box-shadow: 0 0 0 1px var(--map-label); }
 
 /* ───────── Stat table ───────── */
+/* The result comes before the long table, or it would end up below the fold on phones. */
+.gg-card.wide > .gg-title { order: -2; } .gg-card.wide > [role=status] { order: -1; }
 .gg-table { width: 100%; border-collapse: collapse; font-size: 15px; }
 .gg-table th { text-align: left; vertical-align: bottom; font-size: 13px; line-height: 1.25; font-weight: 600; color: var(--muted); padding: 0 10px 8px 0; }
 .gg-table small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
 .gg-table td { padding: 8px 10px 8px 0; border-top: 1px solid var(--rule, var(--line)); }
 .gg-table tr > :last-child { padding-right: 0; }
 .gg-assign { width: 190px; }
-.gg-assign > span { display: grid; grid-template-columns: 22px 1fr; gap: 0 8px; align-items: center; }
+.gg-assign > .judged { display: grid; grid-template-columns: 22px 1fr; gap: 0 8px; align-items: center; }
 .gg-assign .gg-link { margin: 0; text-align: left; font-weight: 700; }
 .gg-assign s { grid-column: 2; color: var(--muted); font-size: 14px; }
+
+.gg-table tr.active td { background: var(--surface-2); }
+.gg-table tr:not(.right, .wrong) > :first-child { padding-left: 8px; }
+.gg-table tr:has(.gg-slot) { cursor: pointer; }
+.gg-slot { width: 100%; min-height: 46px; padding: 4px 12px; border: 2px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--muted); font: inherit; font-weight: 700; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.gg-slot.filled { color: var(--text); }
+.gg-slot[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.gg-slot span { display: inline-block; animation: gg-pop .28s var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)) both; }
+.gg-pick { position: sticky; bottom: 0; display: grid; gap: 10px; padding-top: 10px; background: inherit; }
+.gg-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 8px; }
+.gg-choice.used { opacity: .55; }
 
 /* ───────── Marks on the globe ───────── */
 .gg-mark { width: 0; height: 0; }
@@ -127,6 +139,11 @@
 /* Text and background must change together: a fading background would leave white on white for a moment. */
 .gg-corner-foot .btn { transition-property: scale, box-shadow; }
 .gg-corner-open { position: absolute; z-index: 3; right: 10px; bottom: 92px; width: 116px; height: 116px; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
+
+/* Aim of the keyboard: a small cross with an open middle. */
+.gg-cross { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; filter: drop-shadow(0 0 1.5px var(--map-label-bg)) drop-shadow(0 0 1.5px var(--map-label-bg)); }
+.gg-cross::before, .gg-cross::after { content: ''; position: absolute; background: linear-gradient(90deg, var(--map-label) 36%, transparent 36% 64%, var(--map-label) 64%); width: 34px; height: 3px; left: -17px; top: -1.5px; }
+.gg-cross::after { rotate: 90deg; }
 
 /* ───────── Zoom ───────── */
 .gg-zoom { position: absolute; z-index: 2; right: 12px; top: 50%; translate: 0 -50%; display: grid; }
@@ -187,8 +204,10 @@
   .gg-stage[data-phase=reveal] .gg-flag img { height: 60px; }
   .gg-stage[data-phase=reveal] .gg-card.wide { max-height: 50%; }
   .gg-stage .maplibregl-ctrl-attrib { max-width: calc(100vw - 84px); font-size: 10px; }
-  .gg-zoom { right: 8px; top: auto; bottom: 76px; translate: none; }
-  .gg-zoom .btn { width: 48px; height: 48px; }
+  .gg-zoom { right: auto; left: 8px; top: auto; bottom: 22px; translate: none; grid-auto-flow: column; }
+  .gg-zoom .btn { width: 52px; height: 48px; }
+  .gg-zoom .btn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+  .gg-zoom .btn:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
   .gg-stage[data-layout=corner] .gg-frame { inset: auto 10px 92px auto; width: 116px; height: 116px; }
   .gg-corner-foot.big { left: 10px; right: 10px; width: auto; bottom: 92px; }
   .gg-stage[data-layout=corner]:has(.gg-corner-foot.big) .gg-frame { left: 10px; width: auto; height: 52%; bottom: 150px; }
@@ -198,7 +217,11 @@
   .gg-table tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(94px, 1fr)); gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--rule, var(--line)); }
   .gg-table td { min-width: 0; padding: 0; border: 0; font-family: var(--font); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
   .gg-table td::before { content: attr(data-label); display: block; font: 400 12px/1.25 var(--font); color: var(--muted); }
+  .gg-table tr.active { background: var(--surface-2); box-shadow: -8px 0 0 var(--surface-2), 8px 0 0 var(--surface-2); }
+  .gg-table tr.active td { background: none; }
+  .gg-table tr:not(.right, .wrong) > :first-child { padding-left: 0; }
   .gg-table td.gg-assign { grid-column: 1 / -1; width: auto; }
   .gg-table td.gg-assign::before { content: none; }
 }
+@media (hover: hover) { .gg-chips button:hover { color: var(--text); } }
 @media (hover: none) { .gg-stage kbd { display: none; } }

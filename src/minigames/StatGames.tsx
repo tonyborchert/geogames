@@ -3,7 +3,7 @@ import { formatStat } from '@shared/games/stats';
 import type { StatDef } from '@shared/types';
 import { sizeDeg } from '../map/hit.ts';
 import { bboxPoints, closeUp } from '../map/view.ts';
-import { Card, claim, focusSoon, lookAt, Sign, usePlay, useRegionScene, useDraft, useScene, useTypeAnywhere, type Q } from './kit.tsx';
+import { Card, claim, focusSoon, lookAt, Sign, usePlay, useRegionScene, useDraft, useScene, useKey, useTypeAnywhere, type Q } from './kit.tsx';
 import { parseNumber, withUnit } from './number.ts';
 
 const UNIT: Record<string, string> = { '%': 'percent', US$: 'US dollars', t: 'tonnes' };
@@ -49,48 +49,53 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
 }
 
 export function StatMatch({ q }: { q: Q<'stat-match'> }) {
-  const { reveal, locked, submit, meId, assets: { byId, region } } = usePlay();
+  const { reveal, locked, submit, meId, view, assets: { byId, region } } = usePlay();
   const base = useRegionScene('q', q);
   const [assign, setAssign] = useState<Record<string, string>>({});
+  const [active, setActive] = useState<string | null>(q.rows[0]?.rowId ?? null);
   const [look, setLook] = useState<string | null>(null);
   const right = reveal?.solution.type === 'match' ? reveal.solution.assign : null;
-  const answer = reveal?.results[meId]?.answer;
-  const mine = reveal ? (answer?.type === 'match' ? answer.assign : {}) : assign;
+  const alone = view.players.length < 2; // with several players nobody's mistakes belong in the common table
+  const answer = reveal?.results[meId]?.answer, mine = answer?.type === 'match' ? answer.assign : {};
   const spots = q.options.flatMap((o) => byId.get(o.id) ?? []);
   useScene({
     ...base,
     fills: spots.map((t) => ({ id: t.id, color: '--map-highlight' })),
     marks: spots.map((t) => ({ id: t.id, kind: 'label', at: t.center, label: t.name, size: sizeDeg(t) })),
-    camera: look && byId.has(look) ? lookAt(q, look, bboxPoints(byId.get(look)!.bbox), closeUp(region, 14)) : reveal && spots.length ? { ...lookAt(q, 'r', spots.map((t) => t.center), closeUp(region, 9)), even: true } : base.camera,
+    camera: look && byId.has(look) ? lookAt(q, look, bboxPoints(byId.get(look)!.bbox), closeUp(region, 14)) : spots.length ? { ...lookAt(q, 'q', spots.map((t) => t.center), closeUp(region, 9)), even: true } : base.camera,
   });
   const name = (id?: string) => q.options.find((o) => o.id === id)?.label ?? '';
-  // Each place belongs to one row, so choosing one that is already used swaps the two rows.
-  const set = (row: string, id: string) => setAssign((old) => {
-    const next = { ...old }, before = Object.keys(old).find((r) => r !== row && old[r] === id);
-    if (before) { if (old[row]) next[before] = old[row]; else delete next[before]; }
-    if (id) next[row] = id; else delete next[row];
-    return next;
-  });
+  // Each place belongs to one row, so choosing one that is already used swaps the two rows. The next empty row takes over by itself.
+  const choose = (id: string) => {
+    if (locked || !active) return;
+    const next = { ...assign }, before = Object.keys(assign).find((r) => assign[r] === id);
+    if (before && before !== active) { if (assign[active]) next[before] = assign[active]; else delete next[before]; }
+    next[active] = id;
+    const from = q.rows.findIndex((r) => r.rowId === active), order = [...q.rows.slice(from + 1), ...q.rows.slice(0, from)];
+    setAssign(next);
+    setActive(order.find((r) => !next[r.rowId])?.rowId ?? active);
+  };
   useDraft(Object.keys(assign).length ? { type: 'match', assign } : null); // half a table still earns its share
   const done = q.rows.every((r) => assign[r.rowId]);
+  const send = () => { if (done && !locked) submit({ type: 'match', assign }); };
+  useKey(locked ? null : (e) => { const o = q.options[Number(e.key) - 1]; if (o) choose(o.id); else if (e.key === 'Enter' && done) send(); else return false; return true; });
+  const rows = useRef<HTMLTableSectionElement>(null);
+  useEffect(() => { rows.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }); }, [active]);
   const unit = (s: StatDef) => (s.unit === '%' || s.unit === 'US$' ? '' : s.unit);
   const cell = (s: StatDef, v: number | null) => (v === null ? 'no data' : formatStat(v, { unit: unit(s) ? '' : s.unit, decimals: s.decimals }));
   return (
     <Card wide title="Which is which?">
       <table className="gg-table">
         <thead><tr>{q.stats.map((s) => <th key={s.id} scope="col">{s.label}{unit(s) && <small>{unit(s)}</small>}</th>)}<th scope="col">Place</th></tr></thead>
-        <tbody>
+        <tbody ref={rows}>
           {q.rows.map((r, i) => {
-            const ok = right && right[r.rowId] === mine[r.rowId];
+            const ok = right && right[r.rowId] === mine[r.rowId], chosen = assign[r.rowId], on = !right && !locked && active === r.rowId;
             return (
-              <tr key={r.rowId} style={{ '--i': i } as React.CSSProperties} className={right ? (ok ? 'right' : 'wrong') : ''}>
+              <tr key={r.rowId} style={{ '--i': i } as React.CSSProperties} className={right && alone ? (ok ? 'right' : 'wrong') : on ? 'active' : ''} onClick={right || locked ? undefined : () => setActive(r.rowId)}>
                 {q.stats.map((s, k) => <td key={s.id} className="num" data-label={unit(s) && unit(s) !== 'people' ? `${s.label}, ${unit(s)}` : s.label}>{cell(s, r.values[k] ?? null)}</td>)}
                 <td className="gg-assign">
-                  {right ? <span><Sign ok={!!ok} /><button type="button" className="gg-link" title="Show on the globe" onClick={() => setLook(right[r.rowId]!)}>{name(right[r.rowId])}</button>{!ok && mine[r.rowId] && <s>{name(mine[r.rowId])}</s>}</span> : (
-                    <select className="field" value={assign[r.rowId] ?? ''} disabled={locked} aria-label={`Place for row ${i + 1}`} onChange={(e) => set(r.rowId, e.target.value)}>
-                      <option value="">Choose…</option>
-                      {q.options.map((o) => { const used = Object.entries(assign).some(([row, id]) => id === o.id && row !== r.rowId); return <option key={o.id} value={o.id}>{o.label}{used ? ' (used)' : ''}</option>; })}
-                    </select>
+                  {right ? <span className={alone ? 'judged' : ''}>{alone && <Sign ok={!!ok} />}<button type="button" className="gg-link" title="Show on the globe" onClick={() => setLook(right[r.rowId]!)}>{name(right[r.rowId])}</button>{alone && !ok && mine[r.rowId] && <s>{name(mine[r.rowId])}</s>}</span> : (
+                    <button type="button" className={`gg-slot${chosen ? ' filled' : ''}`} disabled={locked} aria-pressed={on} aria-label={`Row ${i + 1}: ${chosen ? name(chosen) : 'empty'}`}>{chosen ? <span key={chosen}>{name(chosen)}</span> : '?'}</button>
                   )}
                 </td>
               </tr>
@@ -98,7 +103,10 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
           })}
         </tbody>
       </table>
-      {!locked && <button type="button" className="btn primary gg-confirm" disabled={!done} onClick={() => submit({ type: 'match', assign })}>Check</button>}
+      {!locked && <div className="gg-pick">
+        <div className="gg-options">{q.options.map((o, i) => <button key={o.id} type="button" className={`btn gg-choice${Object.values(assign).includes(o.id) ? ' used' : ''}`} onClick={() => choose(o.id)}><kbd>{i + 1}</kbd><span>{o.label}</span></button>)}</div>
+        <button type="button" className="btn primary gg-confirm" disabled={!done} onClick={send}>Check <kbd>Enter</kbd></button>
+      </div>}
     </Card>
   );
 }

@@ -8,7 +8,7 @@ import { assetUrl, Card, Choices, lookAt, Tap, TextAnswer, useDraft, useKey, use
 
 /** Pin placing shared by city-locate and streetview. */
 export function usePin(q: Q<'city-locate'> | Q<'streetview'>, extra: Partial<Scene> = {}) {
-  const { reveal, locked, submit, view, meId, assets } = usePlay();
+  const { reveal, locked, submit, view, meId, assets, globe } = usePlay();
   const [pin, setPin] = useState<LngLat | null>(null);
   const me = view.players.find((p) => p.id === meId);
   const base = useRegionScene(reveal ? 'r' : 'q', q);
@@ -26,7 +26,7 @@ export function usePin(q: Q<'city-locate'> | Q<'streetview'>, extra: Partial<Sce
   }, locked ? undefined : (c) => setPin(c.at), (_, at) => { if (!locked) setPin(at); });
   useDraft(pin && { type: 'point', at: pin });
   const confirm = () => { if (pin && !locked) submit({ type: 'point', at: pin }); };
-  useKey(locked || !pin ? null : (e) => e.key === 'Enter' && (confirm(), true));
+  useKey(locked ? null : (e) => e.key === 'Enter' && (!!globe?.enter(!pin) || (!!pin && (confirm(), true))));
   return { pin, confirm, truth };
 }
 export const Confirm = ({ ready, onClick }: { ready: boolean; onClick(): void }) => (
@@ -51,7 +51,7 @@ const PLAIN_PX = 40;
 
 /** Clicking a place: territory-click, and flag-name when answered on the map. */
 function useTerritoryClick(q: Q<'territory-click'> | Q<'flag-name'>, active: boolean, borders: boolean, target?: string) {
-  const { reveal, locked, submit, view, assets: { byId, region } } = usePlay();
+  const { reveal, locked, submit, view, globe, assets: { byId, region } } = usePlay();
   const [hint, setHint] = useState('');
   const zooms = useRef(0);
   const [clicked, setClicked] = useState<string | null>(null);
@@ -84,6 +84,7 @@ function useTerritoryClick(q: Q<'territory-click'> | Q<'flag-name'>, active: boo
     setClicked(id);
     c.single(() => { if (!submit({ type: 'territory', id })) setClicked(null); }, () => setClicked(null));
   });
+  useKey(!active || locked ? null : (e) => e.key === 'Enter' && !!globe?.enter());
   return locked ? '' : hint;
 }
 

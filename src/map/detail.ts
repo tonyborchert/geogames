@@ -123,7 +123,7 @@ export class Detail {
   private add(c: Cell, data: GeoJSON.FeatureCollection): void {
     const m = this.map, source = c.file, minzoom = this.index!.levels[0]!.minZoom, still = { duration: 0, delay: 0 };
     c.state = 'tiling';
-    m.addSource(source, { type: 'geojson', data, maxzoom: 14, tolerance: 0.2, promoteId: 'id' });
+    m.addSource(source, { type: 'geojson', data, maxzoom: 14, tolerance: 0, promoteId: 'id' });
     // Invisible but not hidden: hidden layers would not load their tiles.
     const fill = (p: string): LayerSpecification => ({ id: `${source}:${p}`, type: 'fill', source, minzoom, filter: kind(p), paint: { 'fill-antialias': false, 'fill-opacity': 0, 'fill-opacity-transition': still } });
     const line = (p: string, width: number): LayerSpecification => ({ id: `${source}:${p}`, type: 'line', source, minzoom, filter: ['all', kind('line'), ['==', ['get', 'b'], '']], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-width': width, 'line-opacity': 0, 'line-opacity-transition': still } });

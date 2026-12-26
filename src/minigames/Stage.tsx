@@ -16,6 +16,8 @@ export interface StageProps {
   viewTime?: number;
   /** The clock is standing still (menu open in local play). */
   paused?: boolean;
+  /** Once per mount: the first question's map is on the screen, or never will be. */
+  onDrawn?(): void;
 }
 
 /** Sent this long before time is up: covers the network and the engine's 200 ms steps. */
@@ -41,16 +43,16 @@ function Game({ q }: { q: Question }) {
 
 const Bars = ({ plus }: { plus?: boolean }) => <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={plus ? 'M12 5v14M5 12h14' : 'M5 12h14'} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>;
 
-/** Card beside the globe on wide screens, above it on narrow ones; the shell's HUD is on top. */
-function measure(stage: HTMLElement): Insets {
+/** Card beside the globe on wide screens, above it on narrow ones; the shell's HUD is on top. `subject`: what is asked must also stay clear of the buttons at the bottom. */
+function measure(stage: HTMLElement, subject: boolean): Insets {
   if (stage.dataset.layout === 'corner') return { top: 0, right: 0, bottom: 0, left: 0 };
   const hud = parseFloat(getComputedStyle(stage).getPropertyValue('--hud-h')) || 64;
   const box = stage.getBoundingClientRect(), card = stage.querySelector('.gg-card')?.getBoundingClientRect();
   const narrow = box.width <= 760;
   if (!card) return { top: hud, right: 0, bottom: 0, left: 0 };
-  if (!narrow) return { top: hud, right: 24, bottom: 24, left: Math.min(card.right - box.left, box.width * 0.6) };
+  if (!narrow) return { top: hud, right: 68, bottom: subject ? 84 : 24, left: Math.min(card.right - box.left, box.width * 0.6) };
   // A tall card leaves little room: then let the globe run under it instead of shrinking to a dot.
-  return { top: Math.min(card.bottom - box.top, box.height * 0.66), right: 0, bottom: 72, left: 0 };
+  return { top: Math.min(card.bottom - box.top, box.height * 0.66), right: 0, bottom: 80, left: 0 };
 }
 
 interface Base { world: WorldData; geo: GeoJSON.FeatureCollection; region: Region; own: [SubdivisionData, GeoJSON.FeatureCollection] | null }
@@ -98,7 +100,7 @@ const EARLY_MS = { own: 250, other: 800 };
 /** Letters typed this long before a question appeared are its first ones. */
 const AHEAD_MS = 600;
 
-export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused }: StageProps) {
+export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, onDrawn }: StageProps) {
   const stage = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null);
   const [globe, setGlobe] = useState<Globe | null>(null);
   const [noGl, setNoGl] = useState(false);
@@ -109,8 +111,8 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused }: 
     let loan: ReturnType<typeof borrowGlobe>;
     try { loan = borrowGlobe(box.current!); } catch (e) { console.error(e); setNoGl(true); return; }
     const own = stage.current!;
-    loan.globe.insets = () => measure(own);
-    loan.globe.obstacles = () => [...own.querySelectorAll('.gg-card')].map((el) => el.getBoundingClientRect());
+    loan.globe.insets = (subject) => measure(own, subject);
+    loan.globe.obstacles = () => [...own.querySelectorAll('.gg-card, .gg-zoom'), ...document.querySelectorAll('.hud-go')].map((el) => el.getBoundingClientRect());
     setGlobe(loan.globe);
     return () => { setGlobe(null); loan.release(); };
   }, []);
@@ -131,6 +133,14 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused }: 
     globe.setGeo('world', base.geo, base.world.countries);
     if (base.own) globe.setGeo('sub', base.own[1], base.own[0].territories);
   }, [globe, base]);
+
+  const drawn = useRef(onDrawn);
+  if (onDrawn && drawn.current !== null) drawn.current = onDrawn;
+  const asked = !!q && !!assets;
+  useEffect(() => {
+    const tell = () => { const f = drawn.current; (drawn as { current: unknown }).current = null; f?.(); };
+    if (noGl || failed) tell(); else if (globe && asked && drawn.current) globe.whenDrawn(tell);
+  }, [globe, asked, noGl, failed]);
 
   // The card grows with chips and results; keep the subject clear of it.
   useEffect(() => {
@@ -197,7 +207,7 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused }: 
   useKey(globe ? (e) => {
     const by = e.key === '+' || e.key === '=' ? 1 : e.key === '-' ? -1 : 0;
     if (by) globe.zoomBy(by);
-    return !!by;
+    return !!by || globe.arrow(e.key);
   } : null);
 
   // The likely next flags, easy ones first, one after the other so they never compete with the question on screen.

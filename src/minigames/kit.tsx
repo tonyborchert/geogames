@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import type { GameData } from '@shared/data';
 import { search } from '@shared/text';
 import type { Answer, AnswerResult, Choice, City, LngLat, PlayerState, Question, Region, Reveal, SessionView, Territory } from '@shared/types';
+import { VIEWS } from '@shared/views';
 import type { Camera, ClickInfo, Globe, Scene } from '../map/globe.ts';
 
 export type Q<G extends Question['game']> = Extract<Question, { game: G }>;
@@ -44,7 +45,7 @@ export function useScene(scene: Scene, onClick?: (c: ClickInfo) => void, onDrag?
   const { globe, early } = usePlay();
   useEffect(() => {
     if (!globe) return;
-    globe.onClick = onClick ? (c) => { if (!early()) onClick(c); } : null;
+    globe.onClick = onClick ? (c) => { if (early()) return false; onClick(c); return true; } : null;
     globe.onDrag = onDrag ?? null;
     globe.apply(scene);
   });
@@ -98,7 +99,15 @@ export const assetUrl = (path: string) => `${import.meta.env.BASE_URL}data/${pat
 export function useRegionScene(phase: string, q: Question): Pick<Scene, 'base' | 'country' | 'members' | 'camera'> {
   const { assets: { region, pool } } = usePlay();
   const members = useMemo(() => (region.kind === 'area' ? pool.map((t) => t.id) : undefined), [region, pool]);
-  return { base: 'borders', country: region.country, members, camera: { key: `${q.id}:${phase}`, region } };
+  const key = `${q.id}:${phase}`, { view } = q as { view?: 0 | 1 | 2 };
+  return { base: 'borders', country: region.country, members, camera: view === undefined ? { key, region } : { key, ...startView(q.id, VIEWS[view]!) } };
+}
+/** One of the three sides of the world, a little different each time. The variation comes from the question's id alone, so it says nothing about the answer. */
+function startView(id: string, [lng, lat]: LngLat): { globe: LngLat; zoom: number } {
+  let h = 2166136261;
+  const next = () => { h = Math.imul(h ^ (h >>> 15), 2246822519) ^ Math.imul(h ^ (h >>> 13), 3266489917); return ((h ^= h >>> 16) >>> 0) / 2 ** 32 - 0.5; };
+  for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return { globe: [((lng + next() * 24 + 540) % 360) - 180, lat + next() * 16], zoom: next() * 0.24 };
 }
 export const lookAt = (q: Question, phase: string, points: LngLat[], minHalf?: number): Camera => ({ key: `${q.id}:${phase}`, points, minHalf });
 
@@ -132,12 +141,14 @@ function Results({ reveal, answerText }: { reveal: Reveal; answerText?: (a: Answ
   const { view, meId, shared } = usePlay();
   const rows = view.players.flatMap((p) => { const r = reveal.results[p.id]; return r ? [{ p, r }] : []; });
   const versus = view.config.mode === 'versus', choices = view.question && 'choices' in view.question ? view.question.choices : undefined;
+  const solved = 'label' in reveal.solution ? reveal.solution.label : 'name' in reveal.solution ? reveal.solution.name : undefined;
   const line = (p: PlayerState, r: AnswerResult) => {
+    if (r.correct && r.detail === solved) return null; // the title says it already
     const a = r.answer, own = a.type === 'skip' ? null : answerText?.(a);
     // A wrong name is the player's word, not a fact.
     const word = r.correct ? null : a.type === 'text' ? a.text : a.type === 'territory' ? choices?.find((c) => c.id === a.id)?.label : null;
     if (word) return `${p.id === meId && !shared ? 'You said' : 'Said'} ${word}`;
-    return [own, r.detail || (a.type === 'skip' ? 'No answer' : null)].filter(Boolean).join(' · ');
+    return [own, r.detail.replace(/, best is [\d.,]+( k?m)?/, '') || (a.type === 'skip' ? 'No answer' : null)].filter(Boolean).join(' · ');
   };
   const points = (r: AnswerResult) => `+${Math.round(r.score * 1000).toLocaleString('en')}`;
   if (rows.length < 2) {
@@ -148,7 +159,7 @@ function Results({ reveal, answerText }: { reveal: Reveal; answerText?: (a: Answ
     <ul className="gg-results">
       {rows.map(({ p, r }) => (
         <li key={p.id} className={p.id === meId && !shared ? 'me' : ''}><Swatch color={p.color} /><b>{p.name}</b><span>{line(p, r)}</span>
-          {versus && <span className="gg-points num"><b>{points(r)}</b><small>{p.score.toLocaleString('en-US')} total</small></span>}<Sign ok={r.correct} /></li>
+          {versus && <span className="gg-points num"><b>{points(r)}</b></span>}<Sign ok={r.correct} /></li>
       ))}
     </ul>
   );

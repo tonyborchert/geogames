@@ -25,7 +25,11 @@ vi.mock('../src/map/engine.ts', () => {
     getSource() { return { setData() {} }; }
     getCanvas() { return this.canvas; }
     getZoom() { return 2; }
-    getCenter() { return { lng: 0, lat: 0 }; }
+    center = { lng: 0, lat: 0 }; sourcesReady = true;
+    getCenter() { const c = { ...this.center }; return { ...c, wrap: () => c }; }
+    unproject() { return this.getCenter(); }
+    panBy([x, y]: [number, number]) { this.center = { lng: this.center.lng + x / 10, lat: this.center.lat - y / 20 }; }
+    isSourceLoaded() { return this.sourcesReady; } triggerRepaint() {}
     project() { return { x: 0, y: 0 }; }
     queryRenderedFeatures() { return []; }
   }
@@ -67,6 +71,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   HTMLCanvasElement.prototype.getContext = (() => null) as never;
+  Element.prototype.scrollIntoView = () => {};
 });
 afterEach(cleanup); // the idle map carries over to the next test, as it does between questions
 
@@ -117,6 +122,65 @@ describe('MinigameStage state', () => {
     expect(screen.getByText('Water')).toBeTruthy();
     clickMap(16, 5);
     expect(submit).toHaveBeenCalledWith({ type: 'territory', id: 'BBB' });
+  });
+  it('picks with arrow keys and Enter, and moves a pin before confirming it', async () => {
+    const key = (k: string) => fireEvent.keyDown(document.body, { key: k });
+    const cross = () => !document.querySelector<HTMLElement>('.gg-cross')!.hidden;
+    const r = await mount(viewOf({ id: 'q1', regionId: 'world', game: 'territory-click', name: 'Bland', borders: true }));
+    const map = live()[0] as unknown as { center: { lng: number; lat: number }; canvas: HTMLElement };
+    map.center = { lng: 6, lat: 0 };
+    expect(cross()).toBe(false);
+    key('ArrowRight'); map.canvas.blur();
+    expect(cross()).toBe(true);
+    key('ArrowUp'); map.canvas.blur();
+    key('Enter');
+    expect(submit).toHaveBeenLastCalledWith({ type: 'territory', id: 'BBB' });
+    r.rerender(stage(viewOf(pin('q2'))));
+    await settle();
+    key('Enter'); // too soon in survival: must neither count nor use the press up
+    await act(() => new Promise((f) => setTimeout(f, 300)));
+    key('Enter');
+    expect(document.querySelectorAll('.gg-mark')).toHaveLength(1);
+    key('ArrowRight'); map.canvas.blur();
+    key('Enter');
+    expect(submit).toHaveBeenCalledOnce();
+    key('Enter');
+    expect(submit).toHaveBeenLastCalledWith({ type: 'point', at: [26, 5] });
+    act(() => { document.querySelector('.gg-globe')!.dispatchEvent(new Event('pointerdown')); });
+    expect(cross()).toBe(false);
+    map.center = { lng: 0, lat: 0 };
+  });
+  it('tells once when the first map is on the screen', async () => {
+    const drawn = vi.fn(), el = (v: SessionView) => <MinigameStage view={v} meId="me" data={data} onSubmit={submit} onDrawn={drawn} />;
+    const r = render(el(viewOf(typed('q1'))));
+    await settle();
+    const map = live()[0]! as unknown as { sourcesReady: boolean; fire(t: string): void };
+    map.sourcesReady = false;
+    act(() => { map.fire('load'); map.fire('render'); });
+    expect(drawn).not.toHaveBeenCalled();
+    map.sourcesReady = true;
+    act(() => { map.fire('render'); map.fire('render'); });
+    r.rerender(el(viewOf(typed('q2'))));
+    await settle();
+    act(() => map.fire('render'));
+    expect(drawn).toHaveBeenCalledOnce();
+  });
+  it('fills Match up row by row, swaps used places, and judges rows only for a single player', async () => {
+    const q: Question = { id: 'q1', regionId: 'world', game: 'stat-match', stats: [{ id: 'area', label: 'Area', unit: 'km²', decimals: 0 } as never], rows: ['r1', 'r2', 'r3'].map((rowId, i) => ({ rowId, values: [i + 1] })), options: countries.map((c) => ({ id: c.id, label: c.name })) };
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const r = await mount(viewOf(q));
+    for (const n of ['1Aland', '2Bland', '3Cland']) press(n);
+    press('Row 1: Aland'); press('2Bland');
+    press('Check Enter');
+    const assign = { r1: 'BBB', r2: 'AAA', r3: 'CCC' };
+    expect(submit).toHaveBeenCalledWith({ type: 'match', assign });
+    const right = { r1: 'AAA', r2: 'BBB', r3: 'CCC' }, bad = { answer: { type: 'match' as const, assign }, score: 1 / 3, correct: false, detail: '1 of 3 right' }, good = { ...bad, answer: { type: 'match' as const, assign: right }, score: 1, correct: true, detail: '3 of 3 right' };
+    const over = (players: string[]): Partial<SessionView> => ({ phase: 'reveal', players: players.map((p) => player(p, true)), reveal: { solution: { type: 'match', assign: right }, results: { me: bad, ...(players[1] && { other: good }) } } });
+    r.rerender(stage(viewOf(q, over(['me', 'other']))));
+    expect(document.querySelectorAll('.gg-table :is(s, .gg-sign)')).toHaveLength(0);
+    expect([...document.querySelectorAll('.gg-results li > span:not(.gg-points)')].map((e) => e.textContent)).toEqual(['1 of 3 right', '3 of 3 right']);
+    r.rerender(stage(viewOf(q, over(['me']))));
+    expect(document.querySelectorAll('.gg-table s')).toHaveLength(2);
   });
   it('sends what is entered just before time runs out, once', async () => {
     const r = await mount(viewOf(typed('d1'), { msLeft: 900 }));

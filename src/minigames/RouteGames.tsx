@@ -22,7 +22,7 @@ export function LineCity({ q }: { q: Q<'line-city'> }) {
   useScene({
     ...base, members: undefined,
     zones: { origin: q.origin, bearing: q.bearing, lengthKm: q.lengthKm, bands: q.bands },
-    lines: [{ id: 'line', points: line, color: '--map-highlight' }, ...picks.flatMap(({ p, r }) => (r.line ? [{ id: p.id, points: r.line, color: p.color, dashed: true, grow: true }] : []))],
+    lines: [{ id: 'line', points: line, color: '--map-highlight' }, ...picks.flatMap(({ p, r }) => (r.line ? [{ id: p.id, points: r.line, color: p.color, grow: true }] : []))],
     marks: [
       { id: 'origin', kind: 'city', at: q.origin, label: q.originName, color: '--map-label-bg' },
       ...(example ? [{ id: 'example', kind: 'target', at: example.at, label: `${example.name}, ${fmtKm(example.offLineKm)} off`, color: '--good' } satisfies Mark] : []),
@@ -76,7 +76,7 @@ function useLinked(ids: string[], from: string, to: string): (id: string) => boo
 type Entry = ReturnType<typeof usePathEntry>;
 
 function PathControls({ entry, onEnter, children }: { entry: Entry; onEnter?(): void; children?: React.ReactNode }) {
-  const { assets: { all, byId, region }, locked, submit } = usePlay();
+  const { assets: { all, byId, region }, locked } = usePlay();
   const { ids, link, message, add, remove, undo } = entry;
   return <>
     {!locked && <Combo items={all} label={`Type a ${region.unit}`} onPick={add} onEmptyEnter={onEnter} onEmptyBackspace={undo} />}
@@ -90,10 +90,6 @@ function PathControls({ entry, onEnter, children }: { entry: Entry; onEnter?(): 
       </ul>
     )}
     {children}
-    {!locked && <div className="gg-row end">
-      <button type="button" className="btn quiet" disabled={!ids.length} onClick={undo}>Undo</button>
-      <button type="button" className="btn quiet" onClick={() => submit({ type: 'skip' })}>Give up</button>
-    </div>}
   </>;
 }
 const Ends = ({ from, to }: { from: string; to: string }) => <><span className="gg-end"><Swatch color={SIDE.from} /><span>{from}</span></span> <span className="gg-to">to</span> <span className="gg-end"><Swatch color={SIDE.to} /><span>{to}</span></span></>;
@@ -127,7 +123,7 @@ export function CountryPath({ q }: { q: Q<'country-path'> }) {
   return (
     <Card title={<Ends from={a?.name ?? q.from} to={b?.name ?? q.to} />}
       note={best ? list(best, byId) : `Link them with ${q.optimal} ${q.optimal === 1 ? region.unit : region.unitPlural}`}
-      answerText={(x) => (x.type === 'path' ? list(x.ids, byId) : null)}>
+      answerText={(x) => (x.type === 'path' && x.ids.some((id) => !best?.includes(id)) ? list(x.ids, byId) : null)}>
       {!reveal && <PathControls entry={entry} />}
     </Card>
   );
@@ -145,6 +141,8 @@ export function CityPath({ q }: { q: Q<'city-path'> }) {
   useDraft(route ? { type: 'path', ids } : null);
   const send = () => { if (route && !locked) submit({ type: 'path', ids }); };
   const results = reveal ? view.players.flatMap((p) => { const r = reveal.results[p.id]; return r?.line ? [{ p, line: r.line }] : []; }) : [];
+  // Everyone's way runs side by side on top of the broad best one.
+  const step = results.length > 4 ? 3 : 5;
   const bestIds = best?.ids.filter((id) => id !== q.from.country && id !== q.to.country) ?? [];
   const answer = reveal?.results[meId]?.answer, mine = answer?.type === 'path' ? answer.ids : ids;
   const shown = best ? [...new Set([...mine, ...bestIds])] : ids;
@@ -158,7 +156,7 @@ export function CityPath({ q }: { q: Q<'city-path'> }) {
     fills: [...shown, q.from.country, q.to.country].map((id) => ({ id, color: tint(id) })),
     glow: best ? [] : ids.slice(-1),
     lines: best
-      ? [...(best.line ? [{ id: 'best', points: best.line, color: '--map-label-bg' }] : []), ...results.map(({ p, line }) => ({ id: p.id, points: line, color: p.color, dashed: true, grow: true }))]
+      ? [...(best.line ? [{ id: 'best', points: best.line, color: '--map-label-bg', under: 5 + step * results.length }] : []), ...results.map(({ p, line }, i) => ({ id: p.id, points: line, color: p.color, grow: true, offset: (i - (results.length - 1) / 2) * step }))]
       : route ? [{ id: 'mine', points: route.line, color: '--map-label-bg', grow: true }] : [],
     marks: [
       { id: 'from', kind: 'city', at: q.from.at, label: q.from.name, color: SIDE.from }, { id: 'to', kind: 'city', at: q.to.at, label: q.to.name, color: SIDE.to },
@@ -169,14 +167,14 @@ export function CityPath({ q }: { q: Q<'city-path'> }) {
   return (
     <Card title={<Ends from={q.from.name} to={q.to.name} />}
       note={best ? <>{best.lengthKm !== undefined && `${fmtKm(best.lengthKm)}: `}{list(bestIds, byId)}</> : 'Shortest way through which countries?'}
-      answerText={(x) => (x.type === 'path' ? list(x.ids, byId) : null)}>
+>
       {!reveal && (borders.failed ? <p className="gg-note">Borders did not load. <button type="button" className="btn" onClick={borders.retry}>Try again</button></p> :
         <PathControls entry={entry} onEnter={send}>
           <div className="gg-picked"><span>{route ? <b className="num">{fmtKm(route.lengthKm)}</b> : link.connected ? 'Only a cut-off part touches. Try another way.' : 'Not linked yet'}</span>
             {!locked && <button type="button" className="btn primary" disabled={!route} onClick={send}>Done <kbd>Enter</kbd></button>}</div>
         </PathControls>)}
       {best && (
-        <ul className="gg-key"><li><i className="solid" />Shortest</li>{results.map(({ p }) => <li key={p.id}><i style={{ '--mark': p.color } as React.CSSProperties} />{p.id === meId && view.players.length < 2 ? 'Yours' : p.name}</li>)}</ul>
+        <ul className="gg-key"><li><i className="wide" />Shortest</li>{view.players.length < 2 && results.map(({ p }) => <li key={p.id}><i style={{ '--mark': p.color } as React.CSSProperties} />Yours</li>)}</ul>
       )}
     </Card>
   );
