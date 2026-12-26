@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { GameData } from '@shared/data';
 import type { AnswerResult, City, LngLat, MinigameId, Question, Reveal, SessionView, Territory } from '@shared/types';
 import { DEFAULT_CONFIG } from '@shared/config';
@@ -443,6 +443,9 @@ describe('MinigameStage state', () => {
     const visible = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('.sr-only, kbd').forEach((x) => x.remove()); return c.textContent!.trim(); };
 
     it.each(Object.entries(cases))('%s: one short task, then the input, with nothing explained', async (_, { q }) => {
+      const { setSessionMapsKey } = await import('../src/map/google.ts');
+      setSessionMapsKey('test'); // as the game server does; without one Street View says that it is not available
+      onTestFinished(() => setSessionMapsKey(null));
       await mount(viewOf(q));
       inOrder(['headline', 'thing', 'input']);
       expect(slots()[0]).toBe('headline');
