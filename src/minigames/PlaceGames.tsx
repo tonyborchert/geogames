@@ -5,7 +5,7 @@ import type { LngLat, Territory } from '@shared/types';
 import { around, bboxPoints, closeUp } from '../map/view.ts';
 import { VERDICT_PAINT, type Mark, type Scene } from '../map/globe.ts';
 import { verdictOf } from '../ui/Verdict.tsx';
-import { assetUrl, bestOf, Card, Choices, lookAt, nameOf, names, placed, showPlace, Tap, useAsync, useDraft, useKey, usePlay, useRegionScene, useScene, useText, type CardProps, type Q } from './kit.tsx';
+import { assetUrl, bestOf, Card, Choices, lookAt, nameOf, names, placed, showPlace, Tap, the, useAsync, useDraft, useKey, usePlay, useRegionScene, useScene, useText, type CardProps, type Q } from './kit.tsx';
 
 /** Pin placing shared by city-locate and streetview. */
 export function usePin(q: Q<'city-locate'> | Q<'streetview'>): { pin: LngLat | null; answer: NonNullable<CardProps['answer']>; solution?: string } {
@@ -91,7 +91,7 @@ function useTerritoryClick(q: Q<'territory-click'> | Q<'flag-name'>, active: boo
 export function TerritoryClick({ q }: { q: Q<'territory-click'> }) {
   const { assets } = usePlay();
   const { hint } = useTerritoryClick(q, true, q.borders, assets.pool.find((t) => t.name === q.name)?.id);
-  return <Card ask={`Find ${q.name}`} solution={q.name} note={hint} />;
+  return <Card ask={`Find ${the(q.name)}`} solution={q.name} note={hint} />;
 }
 
 export function FlagName({ q }: { q: Q<'flag-name'> }) {
@@ -143,5 +143,5 @@ export function CapitalName({ q }: { q: Q<'capital-name'> }) {
     marks: [{ id: 'capital', kind: right ? 'target' : 'city', at: q.at, label: right?.name, color: right ? RIGHT : '--map-label-bg' }],
     camera: t ? showPlace(q, 'q', t, 0.45, undefined, { at: q.at }) : lookAt(q, 'q', [q.at], closeUp(region, 8)),
   });
-  return <Named ask={`Capital of ${q.territoryName}?`} solution={right && placed(right.name, q.territoryName)} label="Type the city" known={(text) => !cities || isName(cities, text)} choices={q.answerMode === 'choice' ? q.choices : undefined} onPick={(id) => submit({ type: 'territory', id })} />;
+  return <Named ask={`Capital of ${the(q.territoryName)}?`} solution={right && placed(right.name, q.territoryName)} label="Type the city" known={(text) => !cities || isName(cities, text)} choices={q.answerMode === 'choice' ? q.choices : undefined} onPick={(id) => submit({ type: 'territory', id })} />;
 }

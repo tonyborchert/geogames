@@ -6,7 +6,7 @@ import { VerdictBadge, verdictOf } from '../ui/Verdict.tsx';
 import { cssPaint, VERDICT_PAINT } from '../map/globe.ts';
 import { mainShape } from '../map/outline.ts';
 import { closeUp } from '../map/view.ts';
-import { assetUrl, Card, lookAt, nameOf, refuse, showPlace, TextField, useAsync, useDraft, useKey, usePlay, useRegionScene, useScene, type Q } from './kit.tsx';
+import { assetUrl, Card, lookAt, nameOf, refuse, showPlace, TextField, the, useAsync, useDraft, useKey, usePlay, useRegionScene, useScene, type Q } from './kit.tsx';
 import { readScaled } from './scaled.ts';
 import './stats.css';
 
@@ -14,7 +14,6 @@ import './stats.css';
 
 const ASK: Partial<Record<StatId, string>> = { population: 'Population of', area: 'Area of', gdpPerCapita: 'Income per person in', lifeExpectancy: 'Life expectancy in', urban: 'City dwellers in', internet: 'Internet users in', forest: 'Forest in', gdp: 'GDP of', density: 'Population density of', birthRate: 'Births in', co2PerCapita: 'CO₂ per person in' };
 
-const THE = /^(United |Netherlands|Philippines|Maldives|Bahamas|Gambia|Comoros|Seychelles|Democratic Republic|Dominican Republic|Central African Republic|Czech Republic|Republic of)|Islands$/;
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const at = (p: number, more: Record<string, string> = {}) => ({ '--p': p, ...more }) as CSSProperties;
 /** Where a guess stands on the solution's line: the right figure in the middle, the ends a factor of ten, half of all or 25 years away. */
@@ -39,7 +38,7 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
   const send = () => { if (locked || !text.trim()) return; if (value === null) refuse(); else submit({ type: 'number', value }); };
   const truth = reveal?.solution.type === 'number' ? reveal.solution.value : null, alone = view.players.length < 2;
   const guesses = reveal ? view.players.flatMap((p) => { const r = reveal.results[p.id]; return r?.answer.type === 'number' ? [{ p, r, v: r.answer.value }] : []; }) : [];
-  return <Card ask={`${ASK[stat.id] ?? `${stat.label} of`} ${THE.test(q.territoryName) ? 'the ' : ''}${q.territoryName}?`} solution={truth !== null && <span className="num">{show(truth)}</span>} answer={{ ready: value !== null, send, typed: true }} told={(a) => (alone ? null : a.type === 'number' ? show(a.value) : null)}
+  return <Card ask={`${ASK[stat.id] ?? `${stat.label} of`} ${the(q.territoryName)}?`} solution={truth !== null && <span className="num">{show(truth)}</span>} answer={{ ready: value !== null, send, typed: true }} told={(a) => (alone ? null : a.type === 'number' ? show(a.value) : null)}
     thing={truth !== null && guesses.length > 0 && (
       <div className="st-line">
         {guesses.map(({ p, r, v }) => (

@@ -1,6 +1,7 @@
 /// <reference types="google.maps" />
 import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
 import type { LngLat } from '@shared/types';
+import { STREET_M, streetSpots } from '@shared/streets';
 import { isDiscord } from '../net/frame.ts';
 
 const STORE = 'geogames.mapsKey';
@@ -47,18 +48,21 @@ export type PanoResolver = (near: LngLat) => Promise<{ pano: string; at: LngLat 
 /** For local play: finds a panorama near a point, or undefined when there is no usable key. */
 export function googlePanoResolver(): PanoResolver | undefined {
   if (!streetViewReady()) return undefined;
-  return async ([lng, lat]) => {
+  return async (near) => {
     if (bad) return null;
     const { StreetViewService } = await loadStreetView();
     const service = new StreetViewService();
     // Google's own street pictures only; what users upload is often indoors and cannot be walked.
-    for (const radius of [5_000, 50_000]) {
+    const look = async ([lng, lat]: LngLat, radius: number) => {
       try {
         const { data } = await service.getPanorama({ location: { lat, lng }, radius, sources: ['google', 'outdoor'] as unknown as google.maps.StreetViewSource[], preference: 'best' as google.maps.StreetViewPreference });
         const at = data.location?.latLng, pano = data.location?.pano;
-        if (pano && at) return { pano, at: [at.lng(), at.lat()] };
-      } catch { /* nothing within this radius */ }
-    }
+        return pano && at ? { pano, at: [at.lng(), at.lat()] as LngLat } : null;
+      } catch { return null; /* nothing within this radius */ }
+    };
+    const found = (await Promise.all(streetSpots(near).map((p) => look(p, STREET_M)))).find(Boolean);
+    if (found) return found;
+    for (const radius of [5_000, 50_000]) { const one = await look(near, radius); if (one) return one; }
     return null;
   };
 }

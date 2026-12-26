@@ -486,3 +486,9 @@ describe('MinigameStage state', () => {
     expect(live()).toHaveLength(0);
   });
 });
+
+it('says "the" where English does', async () => {
+  const { the } = await import('../src/minigames/kit.tsx');
+  expect(['United States', 'Netherlands', 'Dominican Republic', 'DR Congo', 'Cook Islands'].map(the)).toEqual(['the United States', 'the Netherlands', 'the Dominican Republic', 'the DR Congo', 'the Cook Islands']);
+  expect(['Germany', 'Dominica', 'Ireland', 'Iceland', 'Niger'].map(the)).toEqual(['Germany', 'Dominica', 'Ireland', 'Iceland', 'Niger']);
+});

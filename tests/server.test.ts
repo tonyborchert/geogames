@@ -469,11 +469,21 @@ describe('street view lookup', () => {
     const f = (async (u: string) => { urls.push(u); return Response.json(replies[Math.min(urls.length, replies.length) - 1]); }) as unknown as typeof fetch;
     return { f, urls };
   };
-  it('searches around the point until it finds one of Google\'s own pictures', async () => {
-    const { f, urls } = fake({ status: 'ZERO_RESULTS' }, user, user, user, car);
+  const spots = (urls: string[]) => urls.map((u) => { const q = new URL(u).searchParams, [lat, lng] = q.get('location')!.split(',').map(Number); return { km: Math.hypot(lat! - 1, lng! - 2) * 111, radius: Number(q.get('radius')) }; });
+  it('takes a street round about the centre, never the centre itself, where the museums are', async () => {
+    const { f, urls } = fake({ status: 'ZERO_RESULTS' }, user, car);
     expect(await googlePanos('K', f).resolve([2, 1])).toEqual({ pano: 'car', at: [2, 1] });
-    expect(urls[0]).toContain('location=1%2C2');
-    expect(new Set(urls.map((u) => new URL(u).searchParams.get('location'))).size).toBe(9);
+    expect(urls).toHaveLength(6);
+    expect(spots(urls).every((s) => s.km > 0.5 && s.km < 4 && s.radius < 200)).toBe(true);
+    const again = fake(car);
+    await googlePanos('K', again.f).resolve([2, 1]);
+    expect(again.urls[0]).not.toBe(urls[0]); // another street next time
+  });
+  it('searches wider where the streets have no pictures of Google\'s own', async () => {
+    const { f, urls } = fake(...Array(9).fill(user), car);
+    expect(await googlePanos('K', f).resolve([2, 1])).toEqual({ pano: 'car', at: [2, 1] });
+    expect(urls[6]).toContain('location=1%2C2');
+    expect(urls).toHaveLength(15);
     expect(urls.every((u) => u.includes('source=outdoor') && Number(new URL(u).searchParams.get('radius')) <= 1000)).toBe(true);
   });
   it('never offers what somebody uploaded, and stays on the globe near its edges', async () => {
@@ -487,6 +497,6 @@ describe('street view lookup', () => {
     expect(await p.resolve([2, 1])).toBeNull();
     expect(p.ok).toBe(false);
     await p.resolve([2, 1]);
-    expect(urls).toHaveLength(2); // the first pair of searches, and nothing afterwards
+    expect(urls).toHaveLength(6); // the first searches, and nothing afterwards
   });
 });

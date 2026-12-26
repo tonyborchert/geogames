@@ -115,6 +115,9 @@ export const showPlace = (q: Question, phase: string, t: Territory, share = 0.5,
 /** The one kind of label for a place. */
 export const nameOf = (t: Territory, color: string, id = `n-${t.id}`, label = t.name): Mark => ({ id, kind: 'label', at: t.center, label, color, box: t.bbox, of: t.id });
 
+/** "the United States", as it stands in a sentence. */
+const THE = /^(United |Netherlands|Philippines|Maldives|Bahamas|Gambia|Comoros|Seychelles|DR Congo|Democratic Republic|Dominican Republic|Central African Republic|Czech Republic|Republic of)|Islands$/;
+export const the = (name: string): string => (THE.test(name) ? `the ${name}` : name);
 /** A city with its country, for the solution only. City states are named once. */
 export const placed = (city: string, home?: string) => (home && home !== city ? `${city}, ${home}` : city);
 

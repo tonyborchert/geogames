@@ -3,6 +3,7 @@
  * The server only looks up ids; the player's browser shows them, with the key from GET /api/maps.
  */
 import type { LngLat } from '../shared/types';
+import { away, STREET_M, streetSpots } from '../shared/streets';
 
 export interface PanoResolver {
   resolve(near: LngLat): Promise<{ pano: string; at: LngLat } | null>;
@@ -14,16 +15,10 @@ interface Metadata { status: string; pano_id?: string; copyright?: string; locat
 
 /**
  * The endpoint returns one picture per search, and the wider the search, the more often it is a player's upload: indoors, a
- * whiteboard, a hotel room. So: small circles, first around the point itself, then around points up to 10 km away.
+ * whiteboard, a hotel room. So: small circles on the streets of the city, then wider ones at its centre and up to 10 km around.
  */
-const RADIUS_M = [100, 1_000] as const, AROUND = 8;
+const WIDE_M = 1_000, AROUND = 8;
 const isGoogles = (copyright = '') => /^\s*©?\s*(\d{4}\s*)?google\s*$/i.test(copyright);
-
-function around([lng, lat]: LngLat, i: number): LngLat {
-  const km = 2 + i, angle = i * 2.4, north = lat + (km / 111) * Math.cos(angle);
-  const east = lng + ((km / 111) * Math.sin(angle)) / Math.max(0.05, Math.cos((lat * Math.PI) / 180));
-  return [((east + 540) % 360) - 180, Math.max(-89, Math.min(89, north))];
-}
 
 export function googlePanos(key: string, doFetch: typeof fetch = fetch): PanoResolver {
   let ok = true;
@@ -47,8 +42,8 @@ export function googlePanos(key: string, doFetch: typeof fetch = fetch): PanoRes
     get ok() { return ok; },
     async resolve(near) {
       if (!ok) return null;
-      return (await first(RADIUS_M.map((r) => look(near, r))))
-        ?? (ok ? first(Array.from({ length: AROUND }, (_, i) => look(around(near, i), 1_000))) : null);
+      return (await first(streetSpots(near).map((p) => look(p, STREET_M))))
+        ?? (ok ? first([near, ...Array.from({ length: AROUND }, (_, i) => away(near, 2 + i, i * 2.4))].map((p) => look(p, WIDE_M))) : null);
     },
   };
 }

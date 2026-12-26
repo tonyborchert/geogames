@@ -8,7 +8,8 @@ Twelve geography minigames on one 3D globe. Pick regions, pick games, play alone
 Street View, flags, name the shape, name the outline, capitals, pin the city, on the line, find it on the map, border hop, shortest trip, guess the figure, match the stats.
 
 - **Where:** the world (well-known countries, all 197, or territories too), 19 areas from Europe to the Pacific islands, and the subdivisions of 26 countries (German Bundesländer, US states and so on).
-- **How:** Survival (right answers win energy, wrong ones cost it, and it gets faster and harder), Versus (most points after a set number of rounds) and Learn (one place and one game at a time, until you know it all).
+- **How:** Survival (your energy runs down, only right answers keep you going), Versus (most points after a set number of rounds) and Learn (one place and one game at a time, until you know it all). Everything starts with the well known and gets harder.
+- **Fast:** Enter answers, the solution shows briefly, and the next question comes by itself. Closer is better, and slower games win more.
 - **Your mix:** the same games everywhere or different ones per region. Save setups as profiles and share them as links.
 - **Eight designs:** Meridian, Orbit, Signpost, Autobahn, Trailhead, Expedition, Survey and Nautical, each light and dark.
 
