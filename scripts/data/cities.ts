@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import type { City, LngLat, Territory } from '../../shared/types';
-import { CAPITAL_OVERRIDES, CITY_ALIASES, CITY_NAMES, KEEP_SUBURBS, NOT_CITIES, SUB_COUNTRIES } from './config';
+import { CAPITAL_OVERRIDES, CITY_ALIASES, CITY_NAMES, CITY_POP, KEEP_SUBURBS, NOT_CITIES, SUB_COUNTRIES } from './config';
 import { distanceKm, inShape, outlineKm, type Shape } from './geo';
 import { aliasList, CACHE, download, key, readJson, round, unzip } from './util';
 
@@ -55,10 +55,23 @@ export function assignSubs(places: Place[], subs: Map<string, Shape[]>): void {
 }
 
 const SKIP = new Set(['PPLX', 'PPLH', 'PPLQ', 'PPLW', 'PPLR', 'STLMT']);
+/** Spelling without umlauts: "Bingoel" and "Bingol" are both Bingöl. */
+const plain = (s: string) => key(s).replace(/([aou])e/g, '$1');
+/** Entries that are notes or groups of neighbourhoods rather than towns. */
+const JUNK = /DUPLICATE|https?:/;
 const latin = (s: string) => /^[\p{Script=Latin}\p{M}\p{N}\p{P}\s’ʻʼ]+$/u.test(s);
 
 export function buildCities(places: Place[], alt: Map<string, AltName[]>, countries: Territory[], subCapitals: Map<string, string>, minPop: number): City[] {
   const ids = new Set(countries.map((c) => c.id));
+  const corrected = new Set<string>();
+  for (const p of places) {
+    const k = `${p.country}:${p.name}`;
+    if (!CITY_POP[k]) continue;
+    p.pop = CITY_POP[k];
+    corrected.add(k);
+  }
+  const unused = Object.keys(CITY_POP).filter((k) => !corrected.has(k));
+  if (unused.length) console.log(`  population corrections without a city: ${unused.join(', ')}`);
   const capitalOf = new Map<string, string[]>();
   const add = (city: string, t: string) => capitalOf.set(city, [...(capitalOf.get(city) ?? []), t]);
   for (const c of countries) {
@@ -79,25 +92,38 @@ export function buildCities(places: Place[], alt: Map<string, AltName[]>, countr
   for (const p of places) {
     const caps = capitalOf.get(p.id) ?? [];
     if (!caps.length && swallowed(p)) continue;
-    if (!ids.has(p.country) || (!caps.length && (SKIP.has(p.code) || p.pop < minPop))) continue;
+    if (!ids.has(p.country) || (!caps.length && (SKIP.has(p.code) || p.pop < minPop || JUNK.test(p.name) || (p.country === 'USA' && p.name.includes(' / ')) || /^(Marseille|Lyon|Paris) \d\d$/.test(p.name)))) continue;
     const names = alt.get(p.id) ?? [];
     const by = (lang: string) => names.filter((n) => n.lang === lang).sort((a, b) => +b.preferred - +a.preferred || +a.short - +b.short);
     const en = by('en');
     let name = p.name;
-    if (en.length && !en.some((n) => key(n.name) === key(p.name)) && latin(en[0]!.name)) name = en[0]!.name;
+    if (en.length && !en.some((n) => plain(n.name) === plain(p.name)) && latin(en[0]!.name)) name = en[0]!.name;
+    const umlaut = /[aou]e/.test(name) ? names.find((n) => n.lang !== 'en' && latin(n.name) && /[äöüÄÖÜ]/.test(n.name) && plain(n.name) === plain(name)) : undefined;
+    if (umlaut) name = umlaut.name;
     const own = CITY_NAMES[`${p.country}:${p.name}`] ?? CITY_NAMES[`${p.country}:${name}`];
     const extra = CITY_ALIASES[`${p.country}:${p.name}`] ?? CITY_ALIASES[`${p.country}:${name}`] ?? [];
     const full = name;
     if (!caps.length && NOT_CITIES.has(`${p.country}:${name}`)) continue;
     if (own) name = own;
     else if (p.country === 'KOR' || p.country === 'JPN') name = name.replace(/-(si|shi)$/, '');
-    else if (['PHL', 'MEX', 'BGD', 'IDN'].includes(p.country) && name !== 'Quezon City' && name !== 'Mexico City') name = name.replace(/ City$/, '');
+    else if (['PHL', 'MEX', 'BGD', 'IDN', 'CHN'].includes(p.country) && name !== 'Quezon City' && name !== 'Mexico City') name = name.replace(/ City$/, '');
     else if (p.country === 'RUS' || p.country === 'UKR' || p.country === 'BLR') name = name.replace(/['’ʼ]/g, '');
+    // Units named after their main town; in North America these are the names of towns.
+    if (!['USA', 'CAN', 'PRK'].includes(p.country)) name = name.replace(/ (Province|District|County|Municipality|Department|Region|Upazila)$/, '');
+    if (!own) name = name.replace(/, .*$/, '');
     const small = p.pop < 100_000 && !caps.length;
     const local = names.filter((n) => n.lang !== 'en' && n.lang !== 'de' && latin(n.name)).sort((a, b) => +b.preferred - +a.preferred);
     const aliases = aliasList(name, [...extra, p.name, full, ...by('de').slice(0, 2).map((n) => n.name), ...en.slice(0, small ? 1 : 3).map((n) => n.name), ...local.slice(0, small ? 1 : 2).map((n) => n.name)])
       .filter((a) => latin(a)).slice(0, small ? 2 + extra.length : 7);
     out.push({ id: p.id, name, aliases, at: [round(p.at[0], 3), round(p.at[1], 3)], pop: p.pop, country: p.country, ...(p.sub && SUB_COUNTRIES.includes(p.country) ? { sub: p.sub } : {}), capitalOf: caps });
   }
-  return out.sort((a, b) => b.pop - a.pop);
+  out.sort((a, b) => b.pop - a.pop);
+  // The same town entered twice, once as a place and once as the seat of its unit.
+  const seen = new Map<string, City[]>();
+  return out.filter((c) => {
+    const k = `${c.country}:${c.sub ?? ''}:${key(c.name)}`;
+    const twins = seen.get(k) ?? [];
+    seen.set(k, [...twins, c]);
+    return c.capitalOf.length > 0 || !twins.some((t) => distanceKm(t.at, c.at) < (t.pop === c.pop ? 60 : 20));
+  });
 }

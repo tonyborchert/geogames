@@ -237,6 +237,19 @@ describe('cities.json', () => {
   });
 });
 
+describe('city quality', () => {
+  it('has no administrative units, notes or umlaut debris among the names', () => {
+    const bad = cities.filter((c) => /https?:|DUPLICATE|\/ .*\/ /.test(c.name) || (!['USA', 'CAN', 'PRK'].includes(c.country) && / (Province|District|County|Municipality|Department|Region)$/.test(c.name)));
+    expect(bad.map((c) => c.name)).toEqual([]);
+    const names = new Set(cities.map((c) => `${c.country}:${c.name}`));
+    for (const n of ['TUR:Bingöl', 'TUR:Tokat', 'DEU:Lörrach', 'DEU:Itzehoe', 'DEU:Moers']) expect(names, n).toContain(n);
+  });
+  it('leaves out districts and places with a district\'s population', () => {
+    const names = new Set(cities.map((c) => `${c.country}:${c.name}`));
+    for (const n of ['USA:Meads', 'AGO:Hoji ya Henda', 'RUS:Port-Vladimir', 'FRA:Marseille 13', 'IND:Bilimora']) expect(names, n).not.toContain(n);
+  });
+});
+
 describe('flags', () => {
   const all = files.flatMap((f) => f.list);
   it('exist, are images, and hold nothing active or external', () => {

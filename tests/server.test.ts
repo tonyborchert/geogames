@@ -22,7 +22,8 @@ beforeAll(async () => { for (const c of (await data.world()).countries) names.se
 afterEach(async () => { for (const x of open.splice(0).reverse()) await x.close(); });
 
 async function serve(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
-  const s = await startServer({ root, data, host: '127.0.0.1', ...opts });
+  // A short round grace keeps the tests about dropped players quick; one test below covers the wait itself.
+  const s = await startServer({ root, data, host: '127.0.0.1', ...opts, limits: { roundGraceMs: 100, ...opts.limits } });
   open.push(s);
   return s;
 }
@@ -209,6 +210,22 @@ describe('rooms', () => {
     a.answer({ type: 'skip' });
     await b.until(() => b.view!.players[0]!.answered);
     b.ws.terminate();
+    await a.phase('reveal', 1);
+  });
+
+  it('keeps the round open while the last player reloads the page', async () => {
+    const { port } = await serve({ limits: { roundGraceMs: 1200 } });
+    const [a, b] = await duo(port, cfg());
+    a.send({ t: 'start' });
+    await b.phase('question', 1);
+    a.answer({ type: 'skip' });
+    await b.until(() => b.view!.players[0]!.answered);
+    b.ws.terminate();
+    await sleep(500);
+    const b2 = await Client.join(port, 'Ben', { room: a.room.code, token: b.token });
+    await sleep(1200);
+    expect(a.view!.phase).toBe('question');
+    b2.ws.terminate();
     await a.phase('reveal', 1);
   });
 

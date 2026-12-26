@@ -56,7 +56,7 @@ SVG flags are refused if they hold scripts, event handlers, embedded images, `fo
 
 **Subdivisions.** France 18 regions, Spain 17 communities and 2 cities, Italy 20 regions, UK 3 nations and 9 English regions (`GB-UKC` ... are ITL codes, ISO has none), Norway its 15 counties of 2024, Indonesia its 38 provinces of 2022, South Korea 16 units since Gwangju and South Jeolla merged on 1 July 2026 (ISO has no code yet; `KR-46` is kept). China is the 31 mainland units.
 
-**Cities** have at least 18,000 people or are a capital. Districts, and suburbs within 18 km of a metropolis more than six times their size, are left out. Populations are GeoNames' and mix city and metropolitan figures.
+**Cities** have at least 18,000 people or are a capital. Districts, and suburbs within 18 km of a metropolis more than six times their size, are left out. Populations are GeoNames' and mix city and metropolitan figures; about 35 that held a whole district or province are corrected (`CITY_POP`), and districts entered as towns are dropped (`NOT_CITIES`). Both lists come from comparing every city over 200,000 with Wikidata, which has no figure for many of them, so smaller outliers can remain.
 
 ## Known compromises
 

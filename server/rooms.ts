@@ -15,6 +15,8 @@ export interface Limits {
   maxRooms: number;
   /** A host who drops keeps the role this long. */
   hostGraceMs: number;
+  /** The round waits this long for a player who drops, so that a page reload does not end it. */
+  roundGraceMs: number;
   /** A player who drops keeps the seat this long while others are still here. */
   playerGraceMs: number;
   /** A room without any connection is deleted after this. */
@@ -25,7 +27,7 @@ export interface Limits {
   autoNextMs: number;
 }
 export const DEFAULT_LIMITS: Limits = {
-  maxPlayers: 16, maxRooms: 200, hostGraceMs: 10_000, playerGraceMs: 120_000,
+  maxPlayers: 16, maxRooms: 200, hostGraceMs: 10_000, roundGraceMs: 8_000, playerGraceMs: 120_000,
   emptyRoomMs: 5 * 60_000, idleRoomMs: 2 * 3600_000, autoNextMs: 12_000,
 };
 
@@ -116,8 +118,8 @@ class Room {
     member.conn = null;
     member.goneAt = Date.now();
     if (!this.anyone()) { this.clock = at; this.emptySince = Date.now(); }
-    // With nobody left the round must stay open, or it would count as answered by all.
-    else this.session?.setConnected(member.info.id, false);
+    // The session hears of it in tick(), after a grace period and only while somebody else is here:
+    // with nobody left the round must stay open, or it would count as answered by all.
   }
 
   remove(member: Member): void {
@@ -235,7 +237,11 @@ class Room {
       for (const m of this.members) if (m.conn) this.session?.next(m.info.id);
     }
     const now = Date.now();
-    for (const m of [...this.members]) if (!m.conn && now - m.goneAt >= this.limits.playerGraceMs) this.remove(m);
+    for (const m of [...this.members]) {
+      if (m.conn) continue;
+      if (now - m.goneAt >= this.limits.playerGraceMs) this.remove(m);
+      else if (now - m.goneAt >= this.limits.roundGraceMs) this.session?.setConnected(m.info.id, false);
+    }
     if (this.hostGone()) { this.passHost(); this.broadcast({ t: 'room', room: this.roomView() }); }
   }
 
