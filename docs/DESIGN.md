@@ -87,3 +87,13 @@ A soft green fan opens from the city: strongest along the direction, fading smoo
 
 ## Match up and Figures (user: "the table is really ugly, way too much text for each column")
 No table. Each unknown place is a card with its figures large and an obvious empty spot for the country; the country cards lie in a row below. At most one short word per figure ("people", "income"), none where the unit says it ("360,000 km²", "81 years"). No headings, grid lines, years or sources. Figures: the country, one word for what is asked, the input.
+
+## Text budget (user, repeatedly: "generally less text")
+A game, not a manual. Every visible word has to earn its place: if the player would do the same without it, it goes. What the globe, a picture, a colour or a position already says is never written as well.
+- **Question card:** the task in at most five words, nothing else. No hints, no counts ("Link them with 2 countries"), no placeholder that repeats the task ("Type the country" under "Which country?").
+- **Reveal:** the answer, and at most one figure ("412 km", "4°", "2 of 3"). No sentences.
+- **Menu pages:** title, tiles with their names, one main button. Headings only where two groups would otherwise be confused. No descriptions, no notes, no "x of y finished" beside a bar that shows it.
+- **Buttons:** one word, two at most.
+- **Errors:** three or four words and one button.
+- Longer texts live only in Settings behind a line one has to open (sources, key for Street View).
+Limits, checked by a test that counts the visible words (without place names, player names and numbers): question 6, reveal 6, Home 8, Learn 20, Customize 25 beside the names of regions, results 8. Screen readers keep their full descriptions.
