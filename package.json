@@ -16,6 +16,12 @@
   },
   "dependencies": {
     "@discord/embedded-app-sdk": "^2.5.0",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.0",
+    "@fontsource-variable/geist": "^6.0.0",
+    "@fontsource-variable/geist-mono": "^6.0.0",
+    "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource-variable/newsreader": "^6.0.0",
+    "@fontsource-variable/onest": "^6.0.0",
     "@fontsource-variable/overpass": "^6.0.0",
     "@fontsource-variable/overpass-mono": "^6.0.0",
     "@googlemaps/js-api-loader": "^2.1.3",

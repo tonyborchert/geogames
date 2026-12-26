@@ -1,0 +1,156 @@
+/* Colours, corners, shadows and type all come from the theme tokens (docs/DESIGN.md). */
+.gg-stage { position: absolute; inset: 0; overflow: hidden; color: var(--text); font-family: var(--font); background: var(--map-space); }
+.gg-frame, .gg-host, .gg-globe, .gg-canvas { position: absolute; inset: 0; }
+.gg-frame { overflow: hidden; background: radial-gradient(circle at 50% 45%, color-mix(in oklab, var(--map-atmosphere) 28%, var(--map-space)), var(--map-space) 75%); }
+.gg-canvas { background: none; font-family: var(--font); }
+.gg-canvas .maplibregl-canvas:focus-visible { outline-offset: -4px; }
+.gg-halo, .gg-shade { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none; }
+.gg-halo { width: calc(var(--d, 0px) * 1.2); height: calc(var(--d, 0px) * 1.2); background: radial-gradient(circle closest-side, var(--map-atmosphere) 83%, color-mix(in oklab, var(--map-atmosphere) 30%, transparent) 90%, transparent); }
+.gg-shade { width: calc(var(--d, 0px) + 1px); height: calc(var(--d, 0px) + 1px); background: radial-gradient(circle closest-side, transparent 78%, color-mix(in oklab, var(--map-atmosphere) 18%, transparent) 92%, color-mix(in oklab, var(--map-atmosphere) 60%, transparent)); }
+
+/* ───────── Card ───────── */
+.gg-card { position: absolute; z-index: 3; left: 20px; top: 76px; width: 360px; display: grid; gap: var(--gap); }
+.gg-card > div:empty { display: none; }
+.gg-card.wide { width: min(620px, 55%); max-height: calc(100% - 100px); overflow: auto; }
+.gg-title { margin: 0; font-family: var(--font-display); font-weight: var(--x-display-weight, 700); letter-spacing: var(--x-display-track, 0); font-size: 26px; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
+.gg-note, .gg-wait, .gg-read { margin: 0; color: var(--muted); font-size: 15px; }
+.gg-card .bad { color: var(--bad); }
+.gg-row { display: flex; gap: 8px; }
+.gg-row > .btn { flex: none; }
+.gg-row.end { justify-content: space-between; margin: 0 -8px -6px; }
+.gg-confirm { width: 100%; }
+.gg-stage kbd { font-family: var(--mono); font-size: 13px; line-height: 1; padding: 4px 6px; border-radius: calc(var(--r-sm) / 2); border: 1px solid currentColor; opacity: .8; }
+.gg-link { border: 0; background: none; padding: 4px 0; margin-left: 10px; min-height: 32px; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.gg-read { min-height: 32px; line-height: 32px; }
+.gg-read b { color: var(--text); }
+.gg-read .bad { line-height: 1.4; }
+.gg-figure { margin: 0; font-family: var(--font-display); font-size: 30px; line-height: 1.15; font-weight: 650; }
+.gg-flag { display: grid; place-items: center; padding: 14px; border-radius: var(--r-sm); background: var(--surface-2); }
+.gg-flag img { display: block; max-width: 100%; height: 170px; object-fit: contain; outline: 1px solid var(--line); user-select: none; }
+
+.gg-choices { display: grid; gap: 8px; }
+.gg-choice { justify-content: flex-start; text-align: left; width: 100%; }
+.gg-choice span { flex: 1; overflow-wrap: anywhere; }
+.gg-choice.picked { background: var(--accent); color: var(--accent-text); }
+.gg-choice.right, .gg-choice.right:hover { background: var(--good); color: var(--good-text); }
+.gg-choice.wrong, .gg-choice.wrong:hover { background: var(--bad); color: var(--bad-text); }
+.gg-choice:disabled { cursor: default; }
+
+.gg-sign { flex: none; border-radius: 50%; padding: 2px; }
+.gg-sign.ok { background: var(--good); color: var(--good-text); }
+.gg-sign.no { background: var(--bad); color: var(--bad-text); border-radius: 5px; }
+.gg-swatch { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--mark); box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 2.5px var(--text); }
+.gg-verdict { margin: 0; display: flex; gap: 10px; align-items: flex-start; font-weight: 650; }
+.gg-results, .gg-chips, .gg-bands, .gg-list, .gg-key { list-style: none; margin: 0; padding: 0; }
+.gg-results { max-height: 34vh; overflow: auto; }
+.gg-results li { display: grid; grid-template-columns: 18px 1fr 22px; gap: 0 10px; align-items: center; padding: 8px 2px; border-top: 1px solid var(--rule, var(--line)); }
+.gg-results li > span { grid-column: 2; grid-row: 2; font-size: 14px; color: var(--muted); }
+.gg-results li > .gg-sign { grid-column: 3; grid-row: 1 / span 2; }
+.gg-results li.me b::after { content: ' (you)'; font-weight: 400; color: var(--muted); }
+
+/* ───────── Suggestions and chips ───────── */
+.gg-combo { position: relative; }
+.gg-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); max-height: min(320px, 42vh); overflow: auto; padding: 6px; background: var(--surface); border: var(--border-w) solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow); }
+.gg-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 42px; padding: 6px 10px; border-radius: calc(var(--r-sm) * .7); cursor: pointer; }
+.gg-list li[aria-selected=true] { background: var(--accent); color: var(--accent-text); }
+.gg-list small { color: var(--muted); text-align: right; }
+.gg-list li[aria-selected=true] small { color: inherit; }
+.gg-list li.none { color: var(--muted); cursor: default; }
+.gg-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 148px; overflow: auto; }
+.gg-chips li { display: flex; align-items: center; gap: 8px; padding-left: 10px; border-radius: var(--r-sm); background: var(--surface-2); font-size: 15px; }
+.gg-chips li.none { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.gg-chips button { width: 34px; height: 36px; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; }
+.gg-chips button:hover { color: var(--text); }
+.gg-chips li:not(:has(button)) { padding: 6px 10px; }
+.gg-chips .gg-swatch, .gg-title .gg-swatch { width: 12px; height: 12px; }
+.gg-title .gg-swatch { margin-right: 6px; }
+.gg-to { color: var(--muted); font-weight: 400; font-size: .75em; margin: 0 .2em; }
+.gg-picked { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gg-bands { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font-size: 13px; }
+.gg-bands li { display: grid; gap: 2px; }
+.gg-bands i { height: 10px; border-radius: 3px; background: var(--map-highlight); outline: 1px solid var(--line); outline-offset: 0; }
+.gg-bands span { color: var(--muted); }
+.gg-key { display: grid; gap: 4px; font-size: 14px; }
+.gg-key li { display: flex; align-items: center; gap: 10px; }
+.gg-key i { width: 28px; border-top: 4px dashed var(--mark); filter: drop-shadow(0 0 1px var(--text)); }
+.gg-key i.solid { border-top: 4px solid var(--map-label-bg); outline: 1px solid var(--map-label); }
+
+/* ───────── Stat table ───────── */
+.gg-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.gg-table th { text-align: left; vertical-align: bottom; font-size: 13px; line-height: 1.25; font-weight: 600; color: var(--muted); padding: 0 10px 8px 0; }
+.gg-table small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+.gg-table td { padding: 8px 10px 8px 0; border-top: 1px solid var(--rule, var(--line)); }
+.gg-table td small { display: none; }
+.gg-table tr > :last-child { padding-right: 0; }
+.gg-assign { width: 190px; }
+.gg-assign > span { display: grid; grid-template-columns: 22px 1fr; gap: 0 8px; align-items: center; }
+.gg-assign s { grid-column: 2; color: var(--muted); font-size: 14px; }
+
+/* ───────── Marks on the globe ───────── */
+.gg-mark { width: 0; height: 0; }
+.gg-mark i { position: absolute; box-sizing: border-box; background: var(--mark); border: 2px solid var(--map-label-bg); box-shadow: 0 0 0 1.5px var(--map-label); }
+.gg-mark span { position: absolute; width: max-content; max-width: 200px; padding: 2px 8px; border-radius: min(var(--r-sm), 8px); background: var(--map-label-bg); color: var(--map-label); box-shadow: 0 0 0 1px color-mix(in oklab, var(--map-label) 35%, transparent); font-size: 14px; font-weight: 600; line-height: 1.3; }
+.gg-mark span:empty { display: none; }
+.gg-mark[data-kind=pin] i { width: 24px; height: 24px; left: -12px; top: -29px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.gg-mark[data-kind=pin] i::after { content: ''; position: absolute; inset: 6px; border-radius: 50%; background: var(--map-label-bg); box-shadow: 0 0 0 1.5px var(--map-label); }
+.gg-mark[data-kind=pin].maplibregl-marker { cursor: grab; }
+.gg-mark[data-kind=city] i { width: 16px; height: 16px; left: -8px; top: -8px; border-radius: 50%; }
+.gg-mark[data-kind=target] i { width: 22px; height: 22px; left: -11px; top: -11px; border-radius: 50%; border-width: 4px; }
+.gg-mark[data-kind=label] i { width: 0; height: 0; border: 0; box-shadow: none; }
+.gg-mark[data-kind=label] span { box-shadow: 0 0 0 1px color-mix(in oklab, var(--map-label) 35%, transparent), inset 0 -3px 0 var(--mark); padding-bottom: 4px; }
+.gg-mark[data-side=below] span, .gg-mark:not([data-side]) span { top: calc(15px + var(--off, 0px)); transform: translateX(-50%); }
+.gg-mark[data-side=above] span { bottom: calc(15px + var(--off, 0px)); transform: translateX(-50%); }
+.gg-mark[data-kind=pin][data-side=above] span { bottom: 36px; }
+.gg-mark[data-kind=pin][data-side=below] span { top: 6px; }
+.gg-mark[data-side=right] span { left: calc(17px + var(--off, 0px)); transform: translateY(-50%); }
+.gg-mark[data-side=left] span { right: calc(17px + var(--off, 0px)); transform: translateY(-50%); }
+.gg-mark[data-side=center] span { transform: translate(-50%, -50%); }
+.gg-mark[data-side=hidden] span { visibility: hidden; }
+
+/* ───────── Picture rounds ───────── */
+.gg-photo-box, .gg-photo { position: absolute; inset: 0; background: var(--map-space); }
+.gg-photo-error, .gg-error { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; width: min(420px, calc(100% - 32px)); }
+.gg-stage[data-layout=hidden] .gg-frame { visibility: hidden; }
+.gg-stage[data-layout=corner] .gg-frame { z-index: 2; inset: auto 20px 136px auto; width: 340px; height: 250px; border-radius: var(--r); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+.gg-corner-foot { position: absolute; z-index: 2; right: 20px; bottom: 80px; width: 340px; background: var(--surface); border-radius: var(--r-sm); }
+.gg-stage[data-layout=corner]:has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) :is(.gg-frame, .gg-corner-foot) { width: min(50%, 640px); }
+.gg-stage[data-layout=corner]:has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) .gg-frame { height: min(62%, 540px); }
+.gg-stage[data-layout=corner] .gg-frame .maplibregl-ctrl-bottom-left { display: none; }
+
+/* MapLibre's own controls, in theme colours */
+.gg-stage .maplibregl-ctrl-attrib { background: color-mix(in oklab, var(--surface) 80%, transparent); color: var(--text); font: 11px/1.5 var(--font); border-radius: 0 var(--r-sm) 0 0; }
+.gg-stage .maplibregl-ctrl-attrib a { color: inherit; }
+.gg-stage .maplibregl-ctrl-group { background: var(--surface); box-shadow: 0 0 0 1px var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.gg-stage .maplibregl-ctrl-group button { width: 40px; height: 40px; }
+.gg-stage .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line); }
+.gg-stage .maplibregl-ctrl-group .maplibregl-ctrl-icon { background-image: none !important; display: grid; place-items: center; font-size: 22px; line-height: 1; color: var(--text); }
+.gg-stage .maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon::before { content: '+'; }
+.gg-stage .maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon::before { content: '−'; }
+
+@media (max-width: 760px) {
+  .gg-card, .gg-card.wide { left: 10px; right: 10px; top: 70px; width: auto; padding: 14px; gap: 10px; }
+  .gg-card.wide { max-height: calc(100% - 154px); }
+  .gg-title { font-size: 21px; }
+  .gg-flag { padding: 8px; }
+  .gg-flag img { height: 110px; }
+  .gg-stage kbd { display: none; }
+  .gg-choices { grid-template-columns: 1fr 1fr; }
+  .gg-choice { padding-inline: 12px; }
+  .gg-chips { max-height: 82px; }
+  .gg-results { max-height: 22vh; }
+  .gg-row > .btn { flex: 1 1 auto; }
+  .gg-row > .field { flex: 1 1 60%; min-width: 0; }
+  .gg-stage .maplibregl-ctrl-group { display: none; }
+  .gg-stage .maplibregl-ctrl-attrib { max-width: 170px; }
+  .gg-stage[data-game=streetview]:not([data-phase=reveal]) .gg-photo .maplibregl-ctrl-attrib { max-width: calc(100vw - 230px); }
+}
+@media (max-width: 560px) {
+  .gg-table thead { display: none; }
+  .gg-table tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--rule, var(--line)); }
+  .gg-table td { padding: 0; border: 0; }
+  .gg-table td small { display: inline; margin-left: 4px; }
+  .gg-table td::before { content: attr(data-label); display: block; font: 600 12px/1.3 var(--font); color: var(--muted); }
+  .gg-table td.gg-assign { grid-column: 1 / -1; width: auto; }
+  .gg-table td.gg-assign::before { content: none; }
+}
+@media (hover: none) { .gg-stage kbd { display: none; } }

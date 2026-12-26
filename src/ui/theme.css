@@ -1,28 +1,151 @@
-/* Road-sign atlas: deep sea ink, paper land, sign green / marker yellow. Overpass descends from the US highway sign alphabet. */
-:root {
-  --sea: #0d2a33; --sea-2: #123641; --sea-3: #1a4654; --line: #2c5c6b;
-  --paper: #ece5d3; --paper-2: #d9d0b8; --ink: #0a1d24;
-  --text: #f3efe4; --muted: #a3bcc2;
-  --sign: #12804f; --sign-hi: #17a064;
-  --yellow: #ffc629; --red: #e8583a; --blue: #4fa8d8; --grey: #7d8f94;
-  --font: 'Overpass Variable', 'Overpass', system-ui, sans-serif;
-  --mono: 'Overpass Mono Variable', 'Overpass Mono', ui-monospace, monospace;
-  --r: 10px; --r-sm: 6px; --gap: 12px;
-  --shadow: 0 6px 24px rgb(0 0 0 / .35);
+/*
+ * The four designs, each in light and dark. Every colour in the app comes from here (docs/DESIGN.md).
+ * Selectors are plain attributes, not :root, so a design preview can carry its own data-design/data-mode anywhere in the page.
+ * --line reaches 3:1 because it outlines controls; use --rule for dividers. --x-* are private to src/ui and hold shape, not colour choices.
+ */
+
+/* ───────────── Meridian: modern, calm, precise ───────────── */
+[data-design='meridian'] {
+  --r: 12px; --r-sm: 8px; --border-w: 1px; --gap: 14px;
+  --font: 'Geist Variable', system-ui, sans-serif; --font-display: 'Geist Variable', system-ui, sans-serif; --mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --x-display-weight: 600; --x-display-track: -0.035em; --x-label-weight: 500;
+  --x-panel: inset 0 0 0 1px var(--rule), var(--shadow);
+  --x-btn: inset 0 0 0 1px var(--rule), 0 1px 2px rgb(10 14 25 / .08); --x-btn-primary: 0 1px 2px rgb(10 14 25 / .25), inset 0 1px 0 rgb(255 255 255 / .18);
 }
+[data-design='meridian'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #f6f7f9; --surface: #ffffff; --surface-2: #ebeef3; --line: #828a9a; --rule: #dfe3ea; --text: #11141b; --muted: #555d6e;
+  --accent: #1f47f0; --accent-hover: #1737c4; --accent-text: #ffffff; --focus: #1f47f0;
+  --good: #0c7547; --good-text: #ffffff; --bad: #c22947; --bad-text: #ffffff; --warn: #8a5700; --warn-text: #ffffff;
+  --path-start: #1f47f0; --path-end: #b8420a; --path-none: #737c8d;
+  --map-space: #e9edf4; --map-atmosphere: #b5c5ea; --map-sea: #cbd6e6; --map-land: #fafbfc; --map-land-alt: #e8ecf2; --map-border: #7c889e;
+  --map-highlight: #1f47f0; --map-label: #11141b; --map-label-bg: #ffffff;
+  --shadow: 0 1px 2px rgb(16 22 40 / .05), 0 8px 28px rgb(16 22 40 / .08);
+}
+[data-design='meridian'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #0b0d11; --surface: #14171d; --surface-2: #1f232c; --line: #6b7488; --rule: #2a2f3a; --text: #eff1f5; --muted: #9ea6b6;
+  --accent: #3e63ff; --accent-hover: #2f51e4; --accent-text: #ffffff; --focus: #9db0ff;
+  --good: #3fcf8e; --good-text: #06170f; --bad: #ff7086; --bad-text: #22050b; --warn: #f0b84c; --warn-text: #1c1202;
+  --path-start: #7d97ff; --path-end: #ff9f45; --path-none: #7c8596;
+  --map-space: #07090c; --map-atmosphere: #33457d; --map-sea: #171b23; --map-land: #3a4252; --map-land-alt: #2f3644; --map-border: #7d889d;
+  --map-highlight: #92a8ff; --map-label: #eff1f5; --map-label-bg: #14171d;
+  --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 12px 36px rgb(0 0 0 / .45);
+}
+
+/* ───────────── Signpost: road signs ───────────── */
+[data-design='signpost'] {
+  --r: 6px; --r-sm: 5px; --border-w: 3px; --gap: 12px;
+  --font: 'Overpass Variable', system-ui, sans-serif; --font-display: 'Overpass Variable', system-ui, sans-serif; --mono: 'Overpass Mono Variable', ui-monospace, monospace;
+  --x-display-weight: 800; --x-display-track: -0.015em; --x-label-weight: 700;
+  --x-panel: inset 0 0 0 3px var(--surface), inset 0 0 0 5px var(--line), var(--shadow);
+  --x-btn: inset 0 0 0 2px var(--line); --x-btn-primary: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--accent-text);
+}
+[data-design='signpost'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #d3e7f0; --surface: #fcf8ea; --surface-2: #ece4cb; --line: #66735f; --rule: #cfc6a8; --text: #14221b; --muted: #46544a;
+  --accent: #0a6b41; --accent-hover: #075232; --accent-text: #ffffff; --focus: #0b4a94;
+  --good: #0a6b41; --good-text: #ffffff; --bad: #b32d14; --bad-text: #ffffff; --warn: #ffc629; --warn-text: #14221b;
+  --path-start: #8a4d00; --path-end: #14468c; --path-none: #5f6d69;
+  --map-space: #d3e7f0; --map-atmosphere: #ffffff; --map-sea: #9acbe1; --map-land: #f7efd8; --map-land-alt: #e9deba; --map-border: #7a7153;
+  --map-highlight: #0a6b41; --map-label: #14221b; --map-label-bg: #fcf8ea;
+  --shadow: 0 3px 0 rgb(20 34 27 / .16);
+}
+[data-design='signpost'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #08202a; --surface: #0c2a35; --surface-2: #163e4c; --line: #6d9aa8; --rule: #265060; --text: #f3efe4; --muted: #a9c3ca;
+  --accent: #12804f; --accent-hover: #0e6b41; --accent-text: #ffffff; --focus: #ffc629;
+  --good: #3cc98a; --good-text: #04170e; --bad: #ff8266; --bad-text: #230801; --warn: #ffc629; --warn-text: #14221b;
+  --path-start: #ffc629; --path-end: #62bcec; --path-none: #8b9da2;
+  --map-space: #051820; --map-atmosphere: #2f6474; --map-sea: #124252; --map-land: #ece5d3; --map-land-alt: #d9d0b8; --map-border: #7a745e;
+  --map-highlight: #0f7a4b; --map-label: #0a1d24; --map-label-bg: #f3efe4;
+  --shadow: 0 3px 0 rgb(0 0 0 / .35);
+}
+
+/* ───────────── Expedition: printed atlas ───────────── */
+[data-design='expedition'] {
+  --r: 2px; --r-sm: 2px; --border-w: 1px; --gap: 14px;
+  --font: 'Instrument Sans Variable', system-ui, sans-serif; --font-display: 'Newsreader Variable', Georgia, serif; --mono: 'Instrument Sans Variable', system-ui, sans-serif;
+  --x-display-weight: 480; --x-display-track: -0.02em; --x-label-weight: 600;
+  --x-panel: inset 0 0 0 1px var(--line), inset 0 0 0 4px var(--surface), inset 0 0 0 5px var(--line);
+  --x-btn: inset 0 0 0 1px var(--line); --x-btn-primary: inset 0 0 0 3px var(--accent), inset 0 0 0 4px var(--accent-text);
+  --shadow: none;
+}
+[data-design='expedition'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #f1f5f6; --surface: #fcfdfd; --surface-2: #e3eaec; --line: #75838a; --rule: #c3cdd1; --text: #18222a; --muted: #505d65;
+  --accent: #a3381c; --accent-hover: #832a12; --accent-text: #ffffff; --focus: #15557a;
+  --good: #22664a; --good-text: #ffffff; --bad: #8e1744; --bad-text: #ffffff; --warn: #7d5700; --warn-text: #ffffff;
+  --path-start: #a3381c; --path-end: #174a78; --path-none: #66747b;
+  --map-space: #f1f5f6; --map-atmosphere: #bdd2da; --map-sea: #b0cfdb; --map-land: #fbfbf6; --map-land-alt: #edf0e4; --map-border: #66787f;
+  --map-highlight: #a3381c; --map-label: #18222a; --map-label-bg: #fcfdfd;
+}
+[data-design='expedition'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #0a152c; --surface: #0f1d3a; --surface-2: #1a2c50; --line: #948760; --rule: #3a4056; --text: #ede9db; --muted: #aab3c5;
+  --accent: #dcbd70; --accent-hover: #ecd28f; --accent-text: #0a152c; --focus: #f3dfa6;
+  --good: #7fcd9f; --good-text: #06190f; --bad: #f28d80; --bad-text: #2a0905; --warn: #f0bd52; --warn-text: #211602;
+  --path-start: #ecd28f; --path-end: #86bdec; --path-none: #7e8aa5;
+  --map-space: #060d1e; --map-atmosphere: #42527f; --map-sea: #10224a; --map-land: #31456f; --map-land-alt: #293b61; --map-border: #b8a56c;
+  --map-highlight: #ecd28f; --map-label: #ede9db; --map-label-bg: #0a152c;
+}
+
+/* ───────────── Orbit: playful, lively ───────────── */
+[data-design='orbit'] {
+  --r: 20px; --r-sm: 14px; --border-w: 2px; --gap: 14px;
+  --font: 'Onest Variable', system-ui, sans-serif; --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif; --mono: 'Onest Variable', system-ui, sans-serif;
+  --x-display-weight: 800; --x-display-track: -0.03em; --x-label-weight: 650;
+  --x-panel: var(--shadow);
+  --x-btn: inset 0 0 0 2px var(--line), inset 0 -5px 0 var(--line); --x-btn-primary: inset 0 -5px 0 var(--edge);
+}
+[data-design='orbit'][data-mode='light'] {
+  color-scheme: light;
+  --bg: #d9f4e8; --surface: #ffffff; --surface-2: #e4f6ee; --line: #3d8571; --rule: #bfe3d5; --text: #25132f; --muted: #5a4865;
+  --accent: #ea5b0c; --accent-hover: #f56c20; --accent-text: #1d0c26; --edge: #a33a00; --focus: #5a1fb5;
+  --good: #00766b; --good-text: #ffffff; --bad: #c0184f; --bad-text: #ffffff; --warn: #ffc838; --warn-text: #25132f;
+  --path-start: #b83800; --path-end: #4a1fb0; --path-none: #4f716c;
+  --map-space: #d9f4e8; --map-atmosphere: #ffffff; --map-sea: #7ed8c9; --map-land: #fff6e3; --map-land-alt: #ffe6b8; --map-border: #6b4a5c;
+  --map-highlight: #d44a00; --map-label: #25132f; --map-label-bg: #ffffff;
+  --shadow: 0 5px 0 #a9dccb;
+}
+[data-design='orbit'][data-mode='dark'] {
+  color-scheme: dark;
+  --bg: #231029; --surface: #341a3c; --surface-2: #472650; --line: #a97bb5; --rule: #573462; --text: #fff4e8; --muted: #d3b8d7;
+  --accent: #ff8a3d; --accent-hover: #ffa05f; --accent-text: #231029; --edge: #b9500f; --focus: #55e3d1;
+  --good: #41dbc3; --good-text: #04201c; --bad: #ff86a3; --bad-text: #2c0411; --warn: #ffd24a; --warn-text: #231029;
+  --path-start: #ffc24a; --path-end: #cdb4ff; --path-none: #7fa3a4;
+  --map-space: #17091b; --map-atmosphere: #8a4796; --map-sea: #0b5c60; --map-land: #ffe0b0; --map-land-alt: #f6c98c; --map-border: #7a4a3c;
+  --map-highlight: #a02d92; --map-label: #231029; --map-label-bg: #fff4e8;
+  --shadow: 0 5px 0 #180a1d;
+}
+
+/* ───────────── Base ───────────── */
 * { box-sizing: border-box; }
+html:not([data-mode]) { color-scheme: light dark; }
 html, body, #root { height: 100%; margin: 0; }
-body { background: var(--sea); color: var(--text); font-family: var(--font); font-size: 16px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+body, .themed { background: var(--bg); color: var(--text); font-family: var(--font); }
+body { font-size: 16px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
-:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
-.btn { min-height: 44px; padding: 8px 18px; border: 0; border-radius: var(--r-sm); background: var(--sea-3); color: var(--text); font-weight: 700; cursor: pointer; }
-.btn:hover { background: var(--line); }
-.btn:disabled { opacity: .45; cursor: not-allowed; }
-.btn.primary { background: var(--sign); box-shadow: inset 0 0 0 2px rgb(255 255 255 / .85); }
-.btn.primary:hover { background: var(--sign-hi); }
-.btn.quiet { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line); }
-.field { min-height: 44px; width: 100%; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: var(--r-sm); background: var(--sea); color: var(--text); }
-.panel { background: var(--sea-2); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; box-shadow: var(--shadow); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 18px;
+  border: 0; border-radius: var(--r-sm); background: var(--surface); color: var(--text); box-shadow: var(--x-btn);
+  font-weight: 650; text-decoration: none; cursor: pointer; transition: background-color .12s, transform .08s;
+}
+.btn:hover { background: var(--surface-2); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: var(--accent); color: var(--accent-text); box-shadow: var(--x-btn-primary); }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn.quiet { background: transparent; box-shadow: none; }
+.btn.quiet:hover { background: var(--surface-2); }
+[data-design='orbit'] .btn:not(.quiet) { padding-bottom: 12px; }
+[data-design='orbit'] .btn.square:not(.quiet) { padding-bottom: 5px; }
+.field { min-height: 44px; width: 100%; padding: 8px 12px; border: var(--border-w) solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--text); }
+[data-design='signpost'] .field { border-width: 2px; }
+.field::placeholder { color: var(--muted); opacity: 1; }
+.panel { background: var(--surface); border-radius: var(--r); padding: 18px; box-shadow: var(--x-panel); }
 .muted { color: var(--muted); }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }

@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import { destination, distanceKm, offLineKm, QUARTER_KM } from '@shared/geo';
+import type { LngLat, Territory } from '@shared/types';
+import { lineParts, unwrap, zoneQuads } from '../src/map/bands.ts';
+import { hitItem, hitTerritory } from '../src/map/hit.ts';
+import { degPerPx, fitView, globeView, ortho, radiusPx, silhouette } from '../src/map/view.ts';
+import { parseNumber } from '../src/minigames/number.ts';
+
+describe('parseNumber', () => {
+  const v = (s: string, o = {}) => parseNumber(s, o)?.value ?? null;
+  it.each([
+    ['1500000', 1.5e6], ['1,500,000', 1.5e6], ['1.500.000', 1.5e6], ['1 500 000', 1.5e6], ["1'500'000", 1.5e6], ['1\u202f500\u202f000', 1.5e6],
+    ['1.5 million', 1.5e6], ['1,5 Mio.', 1.5e6], ['1.5m', 1.5e6], ['3k', 3000], ['3 K', 3000], ['2 thousand', 2000], ['4.2 bn', 4.2e9], ['4,2 Mrd', 4.2e9],
+    ['1.2 trillion', 1.2e12], ['$45,000', 45000], ['US$ 1.3 billion', 1.3e9], ['12.5 %', 12.5], ['12,5%', 12.5], ['83 million people', 83e6],
+    ['1.234,56', 1234.56], ['1,234.56', 1234.56], ['1,23,456', 123456], ['0,123', 0.123], ['1.5e6', 1.5e6], ['.5', 0.5], ['-3', -3], ['72.4 years', 72.4], ['1,234 km²', 1234],
+  ])('%s → %d', (text, want) => expect(v(text, { decimals: 1 })).toBeCloseTo(want, 6));
+  it.each(['', 'abc', 'million', '1.5.3', '1,2,3', '1 23', '5 bananas', '1.2.3,4', '--5', '1,5,000.2.1'])('rejects %j', (t) => expect(parseNumber(t)).toBeNull());
+  it('reports both readings of one separator and three digits', () => {
+    expect(parseNumber('45.123', { decimals: 1 })).toEqual({ value: 45.123, alternative: 45123 });
+    expect(parseNumber('45,123', { decimals: 1 })).toEqual({ value: 45123, alternative: 45.123 });
+    expect(parseNumber('45.123', { decimals: 0 })).toEqual({ value: 45123 });
+    expect(parseNumber('1,234 million', { decimals: 0 })).toEqual({ value: 1234e6, alternative: 1.234e6 });
+    expect(parseNumber('1.234 million', { decimals: 0 })).toEqual({ value: 1.234e6, alternative: 1234e6 });
+  });
+  it('takes a bare m as metres when the figure is in metres', () => {
+    expect(v('8848 m', { unit: 'm' })).toBe(8848);
+    expect(v('8 m')).toBe(8e6);
+  });
+});
+
+describe('hit testing', () => {
+  const box = (id: string, w: number, s: number, e: number, n: number, areaKm2: number, center: LngLat = [(w + e) / 2, (s + n) / 2]) =>
+    hitItem({ id, center, areaKm2 } as Territory, { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] });
+  const big = box('BIG', 0, 0, 10, 10, 1.2e6), next = box('NEXT', 10, 0, 20, 10, 1.2e6), tiny = box('TINY', 5, 5, 5.01, 5.01, 1), isle = box('ISLE', 30, 0, 30.1, 0.1, 100);
+  const all = [big, next, tiny, isle], far = 0.1, near = 0.0002; // degrees per pixel: zoomed out and zoomed in
+  const hit = (at: LngLat, scale: number, dots: string[] = [], target?: string) => hitTerritory(at, all, { degPerPx: scale, tolerancePx: 11, dots: new Set(dots), target });
+  it('finds the shape under the pointer', () => { expect(hit([2, 2], far)).toBe('BIG'); expect(hit([12, 2], far)).toBe('NEXT'); });
+  it('gives a visible dot priority over the shape around it, only while it is tiny', () => {
+    expect(hit([5.5, 5.5], far, ['TINY'])).toBe('TINY');
+    expect(hit([5.5, 5.5], far)).toBe('BIG');
+    expect(hit([5.02, 5.02], near, ['TINY'])).toBe('BIG');
+    expect(hit([5.005, 5.005], near, ['TINY'])).not.toBeNull();
+  });
+  it('accepts near misses at any zoom and rejects open water', () => {
+    expect(hit([31, 0.5], far)).toBe('ISLE');
+    expect(hit([33, 0.5], far)).toBeNull();
+    expect(hit([30.101, 0.05], near)).toBe('ISLE');
+    expect(hit([31, 0.5], near)).toBeNull();
+  });
+  it('gives the asked place the benefit of the doubt', () => {
+    expect(hit([5.5, 5.5], far, [], 'TINY')).toBe('TINY');
+    expect(hit([5.5, 5.5], far, ['TINY'], 'BIG')).toBe('BIG');
+    expect(hit([5, 2], far, [], 'NEXT')).toBe('BIG');
+  });
+  it('respects holes and the antimeridian', () => {
+    const ring = hitItem({ id: 'R', center: [1, 1], areaKm2: 1e6 } as Territory, { type: 'Polygon', coordinates: [[[0, 0], [9, 0], [9, 9], [0, 9], [0, 0]], [[3, 3], [6, 3], [6, 6], [3, 6], [3, 3]]] });
+    const o = { degPerPx: 0.01, tolerancePx: 10, dots: new Set<string>() };
+    expect(hitTerritory([4.5, 4.5], [ring], o)).toBeNull();
+    const fiji = box('F', 178, -18, 182, -16, 1e5);
+    expect(hitTerritory([-179, -17], [fiji], o)).toBe('F');
+    expect(hitTerritory([-177.95, -17], [fiji], o)).toBe('F');
+  });
+});
+
+describe('camera', () => {
+  it('fits points inside the window', () => {
+    const pts: LngLat[] = [[-10, 35], [30, 60], [5, 40]], w = 800, h = 600, v = fitView(pts, w, h);
+    for (const p of pts) {
+      const [x, y, z] = ortho(p, v.center), r = radiusPx(v.zoom, v.center[1]);
+      expect(Math.abs(x * r)).toBeLessThan(w / 2); expect(Math.abs(y * r)).toBeLessThan(h / 2); expect(z).toBeGreaterThan(0);
+    }
+  });
+  it('works across the antimeridian', () => expect(Math.abs(fitView([[170, -10], [-170, -10]], 800, 600).center[0])).toBeGreaterThan(179));
+  it('keeps the first point visible when the others are behind the horizon', () => {
+    const truth: LngLat = [116, 40], v = fitView([truth, [-60, -10], [20, 30]], 800, 600);
+    expect(ortho(truth, v.center)[2]).toBeGreaterThan(0.5);
+  });
+  it('sizes the whole globe to the window at any latitude', () => {
+    for (const lat of [0, 40, 70]) { const v = globeView([0, lat], 390, 500, 844); expect(silhouette(radiusPx(v.zoom, lat), 1.5 * 844)).toBeCloseTo(195 * 0.94, 3); }
+    expect(degPerPx(0, 0)).toBeCloseTo(360 / 512, 9);
+  });
+});
+
+describe('line geometry', () => {
+  const bands = [{ km: 50 }, { km: 150 }, { km: 400 }, { km: 1000 }];
+  it.each([[[10, 50], 80], [[175, -20], 60], [[25, 60], 5]] as [LngLat, number][])('zones around %j at %d° match the scoring distance', (origin, bearing) => {
+    const quads = zoneQuads({ origin, bearing, lengthKm: QUARTER_KM, bands });
+    for (const q of quads) {
+      const ring = q.geometry.coordinates[0] as LngLat[], outer = bands[q.properties.band]!.km, inner = bands[q.properties.band - 1]?.km ?? 0;
+      for (const p of ring) { const d = offLineKm(origin, bearing, QUARTER_KM, p); expect(d).toBeLessThan(outer + 15); expect(d).toBeGreaterThan(inner - 15); }
+      for (let i = 1; i < ring.length; i++) expect(Math.abs(ring[i]![0] - ring[i - 1]![0])).toBeLessThanOrEqual(180);
+    }
+    expect(new Set(quads.map((q) => q.properties.band)).size).toBe(4);
+  });
+  it('keeps lines continuous and cuts them at the poles', () => {
+    expect(unwrap([[179, 0], [-179, 0], [-177, 0]])).toEqual([[179, 0], [181, 0], [183, 0]]);
+    const over = Array.from({ length: 41 }, (_, i) => destination([20, 70], 0, i * 100));
+    const parts = lineParts(over);
+    expect(parts).toHaveLength(2);
+    expect(parts.flat().every((p) => Math.abs(p[1]) < 85)).toBe(true);
+    expect(distanceKm(over[0]!, over[40]!)).toBeGreaterThan(3900);
+  });
+});

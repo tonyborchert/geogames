@@ -15,7 +15,7 @@ Runs on GitHub Pages alone; online play appears only when a game server answers.
 
 Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rounds, one minigame.
 
-**Survival.** Energy 100, max 100. Drain starts at 1.0/s and grows 6 % per round, up to 5/s. After a round: `+30*score` when correct (score >= 0.5), `-15` when not. Energy <= 0 ends the game. Difficulty ramps: every 6 rounds the effective difficulty goes up by one (max 3); the tier stays at the configured one. Energy drains only during 'question'.
+**Survival.** Energy 100, max 100. Drain starts at 1.0/s and grows 6 % per round, up to 5/s. Games longer than 25 s drain proportionally slower (times 25 / default seconds). After a round: `+30*score` when correct (score >= 0.5), `-15` when not. Energy <= 0 ends the game. Difficulty ramps: every 6 rounds the effective difficulty goes up by one (max 3); the tier stays at the configured one. Energy drains only during 'question'.
 
 **Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95. Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances; online a 12 s auto-advance backs that up.
 
@@ -109,6 +109,7 @@ export interface StageProps {
 - Discord's CSP blocks third-party hosts. Fonts, flags, data and the MapLibre worker are same-origin files. The only external hosts are Google Maps (never in Discord) and Esri World Imagery (through the `/esri` URL mapping in Discord).
 - Never put the answer in a `Question`. Never render remote strings as HTML.
 - Usable from 360 px wide up; keyboard first for typing games; visible focus; reduced motion respected.
+- Colours, type and shape come from the tokens in `docs/DESIGN.md`: four designs, each light and dark.
 - Attribution for each data and imagery source is visible in the app.
 
 ## Delivery
