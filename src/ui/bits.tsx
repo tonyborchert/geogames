@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { MINIGAMES } from '@shared/minigames.ts';
 import { MINIGAME_IDS } from '@shared/types.ts';
 import { MODES } from './catalog.ts';
@@ -56,6 +56,10 @@ export function Dialog({ title, onClose, children, wide, ask, className = '' }: 
     </dialog>
   );
 }
+
+const wide = typeof matchMedia === 'function' ? matchMedia('(min-width: 900px)') : null;
+/** Room for two columns. */
+export const useWide = () => useSyncExternalStore((f) => { wide?.addEventListener('change', f); return () => wide?.removeEventListener('change', f); }, () => wide?.matches ?? true);
 
 export function Page({ title, back = '#/', children, actions }: { title: string; back?: string | (() => void); children: ReactNode; actions?: ReactNode }) {
   const h = useRef<HTMLHeadingElement>(null);

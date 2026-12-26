@@ -52,7 +52,7 @@ Run it after every `npm run data`: it also puts the true centre and box of small
 
 1. Country areas from geoBoundaries, with the border decisions below and microstates from OpenStreetMap, are simplified as one topology and cut with OpenStreetMap's land. Land that the border lines miss goes to the nearest country. Lagoons and estuaries that the coarse map shows as water stay water.
 2. A country's subdivisions divide exactly that land, so both maps have the same coast.
-3. Each map is written at two levels: from zoom 5.5 with 300 m, from zoom 8 with 60 m tolerance, down to 1.5 m for the smallest states. Islands below about 0.08 km² are left out (0.004 km² in small island states).
+3. Each map is written at two levels: from zoom 5.5 with 300 m, from zoom 8 with 60 m tolerance (90 m for subdivisions above 10,000 km²), down to 1.5 m for the smallest states. Islands below about 0.08 km² are left out (0.004 km² in small island states).
 4. The levels are cut into cells of at most 12,000 points. `index.json` is `{ levels: [{ minZoom, maxError, cells: [{ file, bbox }] }] }`. A cell is TopoJSON with `territories` (id) and `lines` (`a`, `b`; without `b` it is a coast), the latter without the cut edges. What no territory covers is sea. Cells with sea only are not written, and none cross 180° or lie south of 60° S.
 
 SVG flags are refused if they hold scripts, event handlers, embedded images, `foreignObject`, entities, or references to anything outside the file. Refused or large (over 60 kB) ones are replaced by Commons' own PNG rendering.

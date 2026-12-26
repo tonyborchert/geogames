@@ -152,7 +152,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
       <div ref={stage} className="stage" inert={waitingTurn || paused || undefined}>
         <StageBoundary>
           <Suspense fallback={null}>
-            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} paused={waitingTurn || paused} />
+            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} paused={!survival && (waitingTurn || paused)} />
           </Suspense>
         </StageBoundary>
       </div>

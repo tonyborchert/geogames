@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { CONFIG_LIMITS, gamesFor } from '@shared/config.ts';
 import { MINIGAMES } from '@shared/minigames.ts';
 import { MINIGAME_IDS, type GameConfig, type MinigameId } from '@shared/types.ts';
-import { Segmented, Switch } from './bits.tsx';
+import { Dialog, Segmented, Switch, useWide } from './bits.tsx';
 import { MODES, modeName, regionInfo } from './catalog.ts';
 import { Icon } from './icons.tsx';
 import { PlacePicker } from './PlacePicker.tsx';
@@ -66,6 +66,30 @@ function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChan
   );
 }
 
+/** On a narrow screen only the chosen places; the full list opens on request. */
+function Places({ c, onPick, onClear }: { c: GameConfig; onPick(id: string): void; onClear(): void }) {
+  const wide = useWide();
+  const [adding, setAdding] = useState(false);
+  return (
+    <section className="step places" aria-labelledby="st-where">
+      <div className="step-head">
+        <h2 id="st-where">Places</h2>
+        {c.regions.length > 0 && <button className="btn quiet small" onClick={onClear}>Clear</button>}
+      </div>
+      {wide ? <PlacePicker chosen={c.regions} onPick={onPick} /> : (
+        <div className="chips">
+          {c.regions.map((r) => <button key={r} type="button" className="chip chosen" aria-label={`Remove ${regionInfo(r).name}`} onClick={() => onPick(r)}><span>{regionInfo(r).name}<Icon name="close" size={16} /></span></button>)}
+          <button type="button" className="chip chip-save" aria-haspopup="dialog" onClick={() => setAdding(true)}><span><Icon name="plus" size={16} />Add</span></button>
+        </div>
+      )}
+      {adding && <Dialog title="Places" wide onClose={() => setAdding(false)}>
+        <PlacePicker chosen={c.regions} onPick={onPick} />
+        <div className="dialog-go done-bar"><button className="btn primary" onClick={() => setAdding(false)}>Done</button></div>
+      </Dialog>}
+    </section>
+  );
+}
+
 function People({ names, min, onNames }: { names: string[]; min: number; onNames(n: string[]): void }) {
   return (
     <fieldset>
@@ -119,30 +143,26 @@ export function SetupForm({ config: c, onChange, names, onNames, modes, shared }
     <div className="setup-form">
       {modes && <div className="mode-pick"><Segmented label="Mode" hideLabel value={c.mode} options={MODES.map((m) => ({ value: m.id, label: m.name, icon: m.id }))} onChange={(mode) => onChange({ ...c, mode })} /></div>}
       <ProfileChips config={c} onChange={onChange} shared={shared} />
-      <section className="step" aria-labelledby="st-where">
-        <div className="step-head">
-          <h2 id="st-where">Places</h2>
-          {c.regions.length > 0 && <button className="btn quiet small" onClick={() => games({ ...c, regions: [], perRegion: {} }, matrix)}>Clear</button>}
-        </div>
-        <PlacePicker chosen={c.regions} onPick={(id) => onChange(toggleRegion(c, id, matrix))} />
-      </section>
-      <Games c={c} matrix={matrix} onChange={onChange} />
-      <section className="more-options">
-        <button type="button" className="btn fold" aria-expanded={more} onClick={() => setMore(!more)}><Icon name="sliders" size={18} />More options<Icon name="down" size={18} /></button>
-        {more && <div className="options">
-          {r.tier && <Segmented label="Countries" value={c.tier} options={[...TIERS]} onChange={(tier) => onChange({ ...c, tier })} />}
-          <Segmented label="Difficulty" value={c.difficulty} options={[...DIFFICULTIES]} onChange={(difficulty) => onChange({ ...c, difficulty })} />
-          {r.answer && <Segmented label="Answers" value={c.options.answerMode === 'map' && !r.mapAnswer ? 'type' : c.options.answerMode}
-            options={[{ value: 'type', label: 'Type' }, { value: 'choice', label: '4 choices' }, ...(r.mapAnswer ? [{ value: 'map' as const, label: 'Globe (flags)' }] : [])]} onChange={(answerMode) => opt({ answerMode })} />}
-          {r.borders && <Segmented label="Borders" value={c.options.borders ? 'on' : 'off'} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} onChange={(v) => opt({ borders: v === 'on' })} />}
-          {r.cities && <Segmented label="Cities" value={c.options.cities} options={[{ value: 'capitals', label: 'Capitals' }, { value: 'big', label: '+ Big cities' }]} onChange={(cities) => opt({ cities })} />}
-          {r.rounds && <Rounds value={c.rounds} onChange={(rounds) => onChange({ ...c, rounds })} />}
-          {r.timed && <Segmented<string> label="Time" value={String(c.timeLimit)} options={[{ value: 'auto', label: 'Auto' }, ...times.map((s) => ({ value: String(s), label: `${s} s` })), { value: 'null', label: 'No limit' }]}
-            onChange={(v) => onChange({ ...c, timeLimit: v === 'auto' ? 'auto' : v === 'null' ? null : Number(v) })} />}
-          {names && onNames && <People min={minPeople(playMode(c.mode))} names={names} onNames={onNames} />}
-          <Switch label="Different games per place" checked={matrix} onChange={(on) => games(setPerRegion(c, on), on)} />
-        </div>}
-      </section>
+      <div className={`columns${matrix ? ' matrix-on' : ''}`}>
+        <Games c={c} matrix={matrix} onChange={onChange} />
+        <Places c={c} onPick={(id) => onChange(toggleRegion(c, id, matrix))} onClear={() => games({ ...c, regions: [], perRegion: {} }, matrix)} />
+        <section className="more-options">
+          <button type="button" className="btn fold" aria-expanded={more} onClick={() => setMore(!more)}><Icon name="sliders" size={18} />More options<Icon name="down" size={18} /></button>
+          {more && <div className="options">
+            {r.tier && <Segmented label="Countries" value={c.tier} options={[...TIERS]} onChange={(tier) => onChange({ ...c, tier })} />}
+            <Segmented label="Difficulty" value={c.difficulty} options={[...DIFFICULTIES]} onChange={(difficulty) => onChange({ ...c, difficulty })} />
+            {r.answer && <Segmented label="Answers" value={c.options.answerMode === 'map' && !r.mapAnswer ? 'type' : c.options.answerMode}
+              options={[{ value: 'type', label: 'Type' }, { value: 'choice', label: '4 choices' }, ...(r.mapAnswer ? [{ value: 'map' as const, label: 'Globe (flags)' }] : [])]} onChange={(answerMode) => opt({ answerMode })} />}
+            {r.borders && <Segmented label="Borders" value={c.options.borders ? 'on' : 'off'} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} onChange={(v) => opt({ borders: v === 'on' })} />}
+            {r.cities && <Segmented label="Cities" value={c.options.cities} options={[{ value: 'capitals', label: 'Capitals' }, { value: 'big', label: '+ Big cities' }]} onChange={(cities) => opt({ cities })} />}
+            {r.rounds && <Rounds value={c.rounds} onChange={(rounds) => onChange({ ...c, rounds })} />}
+            {r.timed && <Segmented<string> label="Time" value={String(c.timeLimit)} options={[{ value: 'auto', label: 'Auto' }, ...times.map((s) => ({ value: String(s), label: `${s} s` })), { value: 'null', label: 'No limit' }]}
+              onChange={(v) => onChange({ ...c, timeLimit: v === 'auto' ? 'auto' : v === 'null' ? null : Number(v) })} />}
+            {names && onNames && <People min={minPeople(playMode(c.mode))} names={names} onNames={onNames} />}
+            <Switch label="Different games per place" checked={matrix} onChange={(on) => games(setPerRegion(c, on), on)} />
+          </div>}
+        </section>
+      </div>
     </div>
   );
 }

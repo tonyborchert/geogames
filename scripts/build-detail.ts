@@ -30,6 +30,10 @@ async function topology(features: Feature[], commands: string): Promise<Topo> {
 /** Coarser copy: islands stay when they are not tiny for the map scale or for their territory. */
 const MID = `-each "whole=this.area" -explode -filter "this.area > 1.5e6 || this.area > whole / 200" -simplify dp variable interval="Math.max(15, Math.min(${MID_ERROR}, Math.sqrt(whole) / 200))" keep-shapes -clean -dissolve2 id`;
 
+/** 26 country maps repeat much of the world's coasts, so the large parts are kept a little coarser there to save space. */
+const SUB_ERROR = 90;
+const SUB_DEEP = `-clean -simplify dp variable interval="this.area > 1e10 ? ${SUB_ERROR} : 0" keep-shapes -clean`;
+
 interface Level { minZoom: number; maxError: number; net: Net; unit: (b: Box) => number; size: number }
 /** `only`: cells without any of these territories are left out. */
 function writeCells(dir: string, levels: Level[], only?: Set<string>): number {
@@ -51,10 +55,10 @@ function writeCells(dir: string, levels: Level[], only?: Set<string>): number {
   console.log(`  ${dir}: ${index.map((l) => l.cells.length).join(' + ')} cells, ${(total / 1e6).toFixed(1)} MB gzipped, largest ${(worst / 1024).toFixed(0)} kB`);
   return total;
 }
-const levels = (mid: Topo, deep: Topo, spots: Box[]): Level[] => [
+const levels = (mid: Topo, deep: Topo, spots: Box[], deepError: number): Level[] => [
   { minZoom: 5.5, maxError: MID_ERROR, net: net(mid), unit: () => 1e-4, size: MID_SIZE },
   // Metre precision only where a small territory needs it.
-  { minZoom: 8, maxError: DEEP_ERROR, net: net(deep), unit: (b) => (spots.some((s) => s[0] <= b[2] && s[2] >= b[0] && s[1] <= b[3] && s[3] >= b[1]) ? 1e-5 : 5e-5), size: MID_SIZE / 2 },
+  { minZoom: 8, maxError: deepError, net: net(deep), unit: (b) => (spots.some((s) => s[0] <= b[2] && s[2] >= b[0] && s[1] <= b[3] && s[3] >= b[1]) ? 1e-5 : 5e-5), size: MID_SIZE / 2 },
 ];
 const wide = (t: Territory): Box => (t.bbox[0] <= t.bbox[2] ? t.bbox : [-180, t.bbox[1], 180, t.bbox[3]]);
 async function writeSmall(file: string, features: Feature[], ids: Set<string>): Promise<void> {
@@ -70,7 +74,7 @@ const smallSpots = world.filter((t) => t.areaKm2 < SMALL_KM2);
 if (!args.length || args.includes('world')) {
   const deep = await cached('deep-topo', () => topology(fine, '-clean'));
   const mid = await cached('mid-topo', () => topology(fine, MID));
-  writeCells('geo/detail', levels(mid, deep, smallSpots.map(wide)));
+  writeCells('geo/detail', levels(mid, deep, smallSpots.map(wide), DEEP_ERROR));
   await writeSmall('geo/small.topo.json', fine, new Set(smallSpots.map((t) => t.id)));
 }
 if (!args.length || args.includes('world')) {
@@ -93,9 +97,9 @@ for (const country of SUB_COUNTRIES) {
   const { territories } = readJson<SubdivisionData>(path.join(OUT, `sub/${country}.json`));
   const { own, others } = await cached(`sub-${country}`, () => fineSubs(country, fine, territories, MID_SIZE));
   const all = [...own, ...others];
-  const deep = await cached(`sub-${country}-deep`, () => topology(all, '-clean'));
+  const deep = await cached(`sub-${country}-deep`, () => topology(all, SUB_DEEP));
   const mid = await cached(`sub-${country}-mid`, () => topology(all, MID));
   const small = territories.filter((t) => t.areaKm2 < SMALL_KM2);
-  subTotal += writeCells(`geo/detail-${country}`, levels(mid, deep, [...small, ...smallSpots].map(wide)), new Set(territories.map((t) => t.id)));
+  subTotal += writeCells(`geo/detail-${country}`, levels(mid, deep, [...small, ...smallSpots].map(wide), SUB_ERROR), new Set(territories.map((t) => t.id)));
 }
 if (subTotal) console.log(`subdivisions: ${(subTotal / 1e6).toFixed(1)} MB gzipped`);

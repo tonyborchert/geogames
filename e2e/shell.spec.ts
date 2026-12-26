@@ -272,3 +272,18 @@ test('sound can be turned off and stays off; sound, profiles and design are in S
   await expect(page.getByRole('switch', { name: 'Sounds' })).not.toBeChecked();
   await expect(page.getByRole('heading', { name: 'Profiles' })).toBeVisible();
 });
+
+test('Customize: minigames, places and Start fit one screen; on a phone places are added in a list of their own', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('./#/customize/survival');
+  await expect(page.getByRole('heading', { name: 'Places' })).toBeVisible();
+  for (const what of [page.getByRole('checkbox', { name: 'Match up' }), page.getByRole('button', { name: 'Inside a country' }), page.getByRole('button', { name: 'More options' }), page.getByRole('button', { name: 'Start', exact: true })]) await expect(what).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByLabel('Search places')).toHaveCount(0);
+  await press(page, 'Add');
+  await page.getByRole('dialog').getByRole('checkbox', { name: 'Europe' }).check({ force: true });
+  await press(page, 'Done');
+  await press(page, 'Remove World');
+  await expect(page.getByRole('button', { name: 'Remove Europe' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove World' })).toHaveCount(0);
+});

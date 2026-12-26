@@ -103,6 +103,12 @@ small { font-size: .84rem; }
 
 /* setup */
 .setup-form, .lobby { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+.columns .step-head { margin-bottom: 10px; }
+.chip.chosen > span { background: var(--accent); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent); }
+.chip.chosen > span .icon { display: block; }
+.done-bar { position: sticky; bottom: 0; padding-block: 10px; background: var(--surface); }
+.done-bar .btn { flex: 1; min-height: 52px; }
 .mode-pick .seg { display: grid; grid-template-columns: 1fr 1fr; max-width: 520px; }
 .mode-pick .seg span { min-height: 52px; font-size: 1.1rem; }
 .fold { gap: 8px; }
@@ -422,6 +428,17 @@ body:has(.room-bar) .go-bar { bottom: 74px; }
   .go-bar .primary { flex: 0 1 320px; }
   .go-bar > .muted, .marks { flex: 1; }
   .marks { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+}
+/* Minigames and places next to each other, and Start in sight. */
+@media (min-width: 900px) {
+  .page:has(.setup-form) { max-width: 1240px; padding-top: 20px; }
+  .setup-form { gap: 20px; }
+  .columns:not(.matrix-on) { grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 1fr); column-gap: 44px; row-gap: 18px; }
+  .columns:not(.matrix-on) .places { grid-area: 1 / 2 / 3; }
+  .columns:not(.matrix-on) .more-options { grid-area: 2 / 1; }
+  .columns .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .columns .places .chip > span { min-height: 38px; }
+  .groups { gap: 6px; }
 }
 @media (min-width: 920px) {
   .page > .narrow { margin-inline: 0 auto; }
