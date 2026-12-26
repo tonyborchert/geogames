@@ -1,11 +1,11 @@
 # GeoGames
 
-Eleven geography minigames on one 3D globe. Pick regions, pick games, play alone, together or against each other.
+Twelve geography minigames on one 3D globe. Pick regions, pick games, play alone, together or against each other.
 
 **Play: <https://tonyborchert.github.io/geogames/>**
 
 ## What you can play
-Street view drop, flags, name the shape, capitals, pin the city, on the line, find it on the map, border hop, shortest trip, guess the figure, match the stats.
+Street view drop, flags, name the shape, name the outline, capitals, pin the city, on the line, find it on the map, border hop, shortest trip, guess the figure, match the stats.
 
 - **Where:** the world (well-known countries, all 197, or territories too), 19 areas from Europe to the Pacific islands, and the subdivisions of 26 countries (German Bundesländer, US states and so on).
 - **How:** Survival (keep your energy up, it gets harder), Just for fun (no clock), Versus (most points after a set number of rounds) and Learn (every item until you know it).

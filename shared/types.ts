@@ -85,7 +85,7 @@ export type BorderPoints = Record<string, LngLat[]>;
 // ───────────────────────── Minigames ─────────────────────────
 
 export const MINIGAME_IDS = [
-  'streetview', 'flag-name', 'territory-name', 'capital-name', 'city-locate', 'line-city',
+  'streetview', 'flag-name', 'territory-name', 'outline-name', 'capital-name', 'city-locate', 'line-city',
   'territory-click', 'country-path', 'city-path', 'stat-guess', 'stat-match',
 ] as const;
 export type MinigameId = (typeof MINIGAME_IDS)[number];
@@ -120,7 +120,7 @@ export interface GameConfig {
   /** 1 easy (big cities, choices nearby are obvious) … 3 hard. Survival ramps up from here. */
   difficulty: 1 | 2 | 3;
   options: {
-    /** How flag-name, territory-name and capital-name are answered ('map' only applies to flag-name; the others fall back to 'type'). */
+    /** How flag-name, territory-name, outline-name and capital-name are answered ('map' only applies to flag-name; the others fall back to 'type'). */
     answerMode: AnswerMode;
     /** Draw borders in territory-click. */
     borders: boolean;
@@ -146,6 +146,8 @@ export type Question = QBase & (
   | { game: 'flag-name'; flag: string; answerMode: AnswerMode; choices?: Choice[] }
   /** Highlight this territory on the globe. Clients must not label it. */
   | { game: 'territory-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
+  /** Only this shape, alone and filling the view: no neighbours, no coastlines, no position hint. The reveal shows it in place. */
+  | { game: 'outline-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
   /** Marked point; the player names the city. */
   | { game: 'capital-name'; at: LngLat; territoryName: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
   | { game: 'city-locate'; cityName: string; territoryName: string; isCapital: boolean }

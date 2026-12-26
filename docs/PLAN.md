@@ -1,6 +1,6 @@
 # GeoGames: design and build plan
 
-Eleven geography minigames on one 3D globe, sampled from whatever regions and games the player allows.
+Twelve geography minigames on one 3D globe, sampled from whatever regions and games the player allows.
 Runs on GitHub Pages alone; online play appears only when a game server answers. Also runs as a Discord Activity.
 
 `shared/types.ts` is the contract. This file explains behaviour. If they disagree, the types win.
@@ -35,6 +35,7 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 | streetview | Google Street View if a key is configured, otherwise a satellite drop; click the globe | `exp(-km/s)`, s = 1500 world, scaled by region size |
 | flag-name | flag → name (type, 4 choices, or click on the map) | 1 / 0 |
 | territory-name | highlighted shape → name | 1 / 0 |
+| outline-name | the bare outline of a place, nothing around it → name | 1 / 0 |
 | capital-name | marked capital → city name | 1 / 0 |
 | city-locate | city name → click; difficulty lowers the population floor | `exp(-km/s)`, s = 700 world, scaled by region size |
 | line-city | city + quarter great circle; type any city near the line, at least 500 km from the origin; closest to the line is best | band score |
@@ -121,3 +122,16 @@ CI typechecks, runs unit tests, builds and deploys `dist` to GitHub Pages. E2E r
 - Local games: `client.setPaused(on)` stops the clock (menu, tab hidden).
 - When time is about to run out, the stage submits its current draft: a placed pin, a number, typed text, a connected route, a filled table.
 - Survival's headline result is correct answers, not rounds survived.
+
+## Third pass: simpler start (user feedback; replaces what earlier sections say about Home, Setup, Quick duel and Just for fun)
+Principle: far less text everywhere. Controls carry a short label and an icon; no blurbs, no explanatory sentences, no summaries in prose. Something that truly needs explaining goes behind a small "?".
+
+**Home.** Two very large buttons, *Survival* and *Versus*. Each starts at once with its own last setup. Under each a smaller *Customize* button. Below them one *Learn* button. Header: logo, design button, settings. Nothing else: no "Your game" headline, no descriptions, no Quick duel, no Just for fun, no Profiles entry.
+- Versus: with a server it first asks *This device* or *Online* (two big buttons); without one it goes straight to pass and play.
+- A short line appears only when there is something to act on: an open room, an invite, a learn session to continue.
+
+**Customize** (`#/customize/survival`, `#/customize/versus`). The two modes keep separate setups. Order: profiles as a row of chips (built-in and own, plus Save), places, minigames, then *More options* folded away (which countries, difficulty, answers, borders, cities, rounds, time, players, different games per place). Start always reachable. A profile applies to the mode being customized. One minigame and ten rounds, the former quick duel, is simply a versus setup.
+
+**Settings** also lists the profiles, to rename, duplicate, share, import and delete.
+
+**Learn** (`#/learn`). Never a random mix. Choose a place, then see one tile per minigame with its progress ("12 / 44"); a tap starts exactly that one. One place and one minigame per session, no clock, stop at any time, progress kept per place, minigame and country set, with a way to start that one over. This replaces Just for fun: `casual` stays in the engine and for old links, but the app no longer offers it.
