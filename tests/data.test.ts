@@ -1,6 +1,7 @@
 /** Checks the files that ship in public/data. */
 // @ts-expect-error jsdom ships no type declarations
 import { JSDOM } from 'jsdom';
+import { NAME_ON_FLAG } from '../scripts/data/flagconfig';
 import fs from 'node:fs';
 import path from 'node:path';
 import { feature } from 'topojson-client';
@@ -252,9 +253,9 @@ describe('city quality', () => {
   });
 });
 
-/** Countries whose subdivisions all have a flag of their own. The pending ones are still being fetched from Wikimedia Commons. */
-const COMPLETE_FLAGS = ['ARG', 'AUS', 'POL', 'DEU', 'USA', 'CAN'];
-const PENDING_FLAGS = ['AUT', 'CHE', 'ESP', 'ITA', 'NLD', 'BRA', 'JPN'];
+/** Countries whose subdivisions all have a usable flag (or one that shows their name, NAME_ON_FLAG). The pending ones are still being fetched from Wikimedia Commons. */
+const COMPLETE_FLAGS = ['ARG', 'AUS', 'AUT', 'BRA', 'CAN', 'CHE', 'COL', 'DEU', 'ESP', 'ITA', 'JPN', 'MEX', 'NLD', 'POL', 'USA'];
+const PENDING_FLAGS = ['IDN', 'KOR', 'NOR', 'RUS', 'SWE'];
 
 describe('flags', () => {
   const all = files.flatMap((f) => f.list);
@@ -274,10 +275,13 @@ describe('flags', () => {
   });
   it('cover every sovereign country and the countries listed as complete', () => {
     for (const c of world.countries) if (c.tier < 3) expect(c.flag, c.id).toBeTruthy();
-    const share = (c: string) => subs.get(c)!.territories.filter((t) => t.flag).length / subs.get(c)!.territories.length;
-    for (const c of COMPLETE_FLAGS) expect(share(c), c).toBe(1);
+    const missing = (c: string) => subs.get(c)!.territories.filter((t) => !t.flag && !NAME_ON_FLAG.has(t.id)).map((t) => t.id);
+    for (const c of COMPLETE_FLAGS) expect(missing(c), c).toEqual([]);
     // Once a pending country is complete it belongs in the other list.
-    expect(PENDING_FLAGS.filter((c) => share(c) === 1)).toEqual([]);
+    for (const c of PENDING_FLAGS) expect(missing(c), c).not.toEqual([]);
+  });
+  it('never show the name they ask for', () => {
+    expect(all.filter((t) => t.flag && NAME_ON_FLAG.has(t.id)).map((t) => t.id)).toEqual([]);
   });
   it('are well-formed SVG', () => {
     const { window } = new JSDOM('');

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Territory } from '../../shared/types';
-import { FLAG_ICON, NO_OWN_FLAG, NO_SUB_FLAGS, SUB_FLAG_FILES } from './flagconfig';
+import { FLAG_ICON, NAME_ON_FLAG, NO_OWN_FLAG, NO_SUB_FLAGS, SUB_FLAG_FILES } from './flagconfig';
 import type { SubBuild } from './subs';
 import { loadMledoze } from './countries';
 import { CACHE, download, downloadJson, OUT, ROOT, sleep, writeOut } from './util';
@@ -31,7 +31,7 @@ export async function buildFlags(countries: Territory[], subs: SubBuild[]): Prom
   fs.mkdirSync(dir, { recursive: true });
   const iso2 = new Map((await loadMledoze()).map((c) => [c.cca3 === 'UNK' ? 'XKX' : c.cca3, c.cca2.toLowerCase()]));
   for (const t of countries) {
-    if (NO_OWN_FLAG.has(t.id)) continue;
+    if (NO_OWN_FLAG.has(t.id) || NAME_ON_FLAG.has(t.id)) continue;
     const src = path.join(ROOT, 'node_modules/flag-icons/flags/4x3', `${FLAG_ICON[t.id] ?? iso2.get(t.id)}.svg`);
     const svg = fs.readFileSync(src, 'utf8');
     const bad = svgProblem(svg);
@@ -40,7 +40,7 @@ export async function buildFlags(countries: Territory[], subs: SubBuild[]): Prom
     t.flag = `flags/${t.id}.svg`;
   }
 
-  const jobs = subs.filter((s) => !NO_SUB_FLAGS.has(s.country)).flatMap((s) => s.territories.map((t) => ({ t, file: t.id in SUB_FLAG_FILES ? SUB_FLAG_FILES[t.id]! : s.flags.get(t.id) }))).filter((j): j is { t: Territory; file: string } => !!j.file);
+  const jobs = subs.filter((s) => !NO_SUB_FLAGS.has(s.country)).flatMap((s) => s.territories.filter((t) => !NAME_ON_FLAG.has(t.id)).map((t) => ({ t, file: t.id in SUB_FLAG_FILES ? SUB_FLAG_FILES[t.id]! : s.flags.get(t.id) }))).filter((j): j is { t: Territory; file: string } => !!j.file);
   const credits: Record<string, Credit> = {};
   const info = await commonsInfo(jobs.map((j) => j.file));
   // One at a time: Commons limits clients that ask for many originals.
