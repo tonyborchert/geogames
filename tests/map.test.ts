@@ -8,6 +8,8 @@ import { hitItem, hitTerritory, seamLines, SEEN_PX, type HitItem } from '../src/
 import { mainShape } from '../src/map/outline.ts';
 import { degPerPx, fitView, globeView, ortho, radiusPx, regionView, silhouette } from '../src/map/view.ts';
 import { parseNumber } from '../src/minigames/number.ts';
+import { feature } from 'topojson-client';
+import type { GeometryCollection, Topology } from 'topojson-specification';
 
 describe('parseNumber', () => {
   const v = (s: string, o = {}) => parseNumber(s, o)?.value ?? null;
@@ -71,11 +73,15 @@ describe('tapping the middle of a place, on the real map', () => {
     .flatMap((s) => [0, 2, 4].map((closer) => ({ ...s, closer })));
   it.each(screens)('never counts as another one, and always leads to it ($name, zoomed by $closer)', async ({ w, h, H, touch, closer }) => {
     const world = await data.world(), wrong: string[] = [];
+    const small = JSON.parse(readFileSync('public/data/geo/small.topo.json', 'utf8')) as Topology;
+    const fine = new Map(feature(small, small.objects.territories as GeometryCollection).features.map((f) => [String(f.id), f.geometry]));
     let asked = 0;
     for (const region of world.regions) {
       const all = region.country ? (await data.sub(region.country)).territories : world.countries;
       const geo = await data.geo(region.country ?? 'world'), byId = new Map(all.map((t) => [t.id, t]));
       const items = geo.features.flatMap((f): HitItem[] => { const t = byId.get(String(f.id)); return t && f.geometry ? [hitItem(t, f.geometry)] : []; });
+      // As in the app: past zoom 5 the fine shapes of small places replace the coarse ones.
+      const close = items.map((i) => { const g = region.country ? undefined : fine.get(i.id); return g ? hitItem(byId.get(i.id)!, g) : i; });
       const ids = new Set((region.country ? all : all.filter((t) => t.regions.includes(region.id))).map((t) => t.id));
       const start = Math.min(12, regionView(region, w, h, H).zoom + closer);
       for (const borders of [true, false]) for (const a of items) {
@@ -88,7 +94,7 @@ describe('tapping the middle of a place, on the real map', () => {
           let zoom = start, tight = 0, hit = null;
           for (let tries = 0; tries < 9; tries++) {
             const scale = degPerPx(zoom, lat), off = 0.5 * scale; // a tap lands on whole pixels
-            hit = hitTerritory([a.center[0] + off, a.center[1] - off], items, { degPerPx: scale, touch, borders, target });
+            hit = hitTerritory([a.center[0] + off, a.center[1] - off], zoom > 5 ? close : items, { degPerPx: scale, touch, borders, target });
             if (!hit?.zoomBy || (!hit.far && ++tight > 2)) break;
             zoom = Math.min(12, zoom + hit.zoomBy);
           }

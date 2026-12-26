@@ -35,7 +35,8 @@ export function Settings() {
             <Source href="https://ec.europa.eu/eurostat" name="Eurostat">European regions, © European Union, CC BY 4.0</Source>
             <Source href="https://www.wikidata.org" name="Wikidata">states, CC0</Source>
             <Source href="https://github.com/mledoze/countries" name="mledoze/countries">countries, ODbL 1.0</Source>
-            <Source href="https://www.geoboundaries.org" name="geoBoundaries">Indonesia, by BPS and OCHA, CC BY 3.0 IGO</Source>
+            <Source href="https://www.geoboundaries.org" name="geoBoundaries">detailed borders, CC BY 4.0; also BPS / OCHA, IGN Argentina and ISTAT</Source>
+            <Source href="https://www.openstreetmap.org/copyright" name="© OpenStreetMap contributors">detailed coasts, small states and some regions, ODbL</Source>
             <Source href="https://flagicons.lipis.dev" name="flag-icons">country flags, MIT</Source>
             <Source href="https://commons.wikimedia.org" name="Wikimedia Commons">state flags, see below</Source>
             <Source href="https://maplibre.org" name="MapLibre">globe, BSD 3-Clause</Source>

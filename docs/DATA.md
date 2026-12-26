@@ -37,7 +37,7 @@ ODbL is share-alike for databases: `world.json` contains names and areas from ml
 npm run data
 ```
 
-Needs `unzip` and, the first time, about 300 MB of downloads. They are kept in `.cache/dl`, and later runs take well under a minute. A cached file is never refreshed on its own: delete it (or all of `.cache/dl`) to get newer data.
+Runs three steps in order: the base data, the finer geometry (`npm run data:detail`, which also corrects centres and city regions and so must never be left out) and the table of playable combinations. Needs `unzip` and, the first time, about 300 MB of downloads, plus 1.2 GB for the finer geometry. They are kept in `.cache/dl`, and later runs of the first step take well under a minute. A cached file is never refreshed on its own: delete it (or all of `.cache/dl`) to get newer data.
 Wikimedia limits how many flag originals an anonymous client may fetch; the build waits as long as the server asks, so a first run can take a long time in the flag step. `OFFLINE_FLAGS=1 npm run data` uses only cached flags and leaves the others out.
 The build stops if a country's subdivision count changes, if a shape has no territory or the other way round, or if an expected source polygon is gone. It prints differences between its sources (capitals, areas, borders) for a person to read. `npx vitest run tests/data` checks the shipped files.
 
