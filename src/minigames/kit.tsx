@@ -134,7 +134,7 @@ function Results({ reveal, answerText }: { reveal: Reveal; answerText?: (a: Answ
     if (word) return `${p.id === meId && !shared ? 'You said' : 'Said'} ${word}`;
     return [own, r.detail || (a.type === 'skip' ? 'No answer' : null)].filter(Boolean).join(' · ');
   };
-  const points = (r: AnswerResult) => `+${Math.round(r.score * 1000)}`;
+  const points = (r: AnswerResult) => `+${Math.round(r.score * 1000).toLocaleString('en')}`;
   if (rows.length < 2) {
     const one = rows[0];
     return one ? <p className="gg-verdict"><Sign ok={one.r.correct} /><span>{line(one.p, one.r) || (one.r.correct ? 'Correct' : 'Not this time')}{versus && <span className="muted">, {points(one.r)} points</span>}</span></p> : null;

@@ -381,3 +381,6 @@ body:has(.room-bar) .game ~ .room-bar { bottom: 80px; }
 [data-design='meridian'] .mode-go:hover { background: var(--accent); }
 [data-design='meridian'] li + li > .mode-go { box-shadow: 0 -1px 0 var(--rule); }
 [data-design='meridian'] .mode-go:focus-visible { outline-offset: -4px; }
+
+/* Google requires its links along the bottom edge to stay visible. */
+.game:has(.gm-style) .hud-go { bottom: 24px; }
