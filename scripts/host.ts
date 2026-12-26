@@ -1,6 +1,7 @@
 /** npm run host: the server plus a public https address, and the link to send to friends. */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { Resolver } from 'node:dns/promises';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../server/app';
@@ -41,6 +42,20 @@ process.on('exit', killTunnel);
 const lan = Object.values(networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => `http://${n!.address}:${server.port}`);
 console.log(`\nServer running.\n  On this computer:  http://localhost:${server.port}${lan.length ? `\n  In this network:   ${lan.join('  ')}` : ''}`);
 
+/**
+ * A new tunnel name takes 10 to 30 seconds to appear in the DNS. Whoever asks too early gets "no such name", and every
+ * resolver on the way remembers that for a minute or more. So the link is held back, and even the check waits first.
+ */
+async function nameExists(host: string): Promise<boolean> {
+  const dns = new Resolver({ timeout: 3000, tries: 1 });
+  dns.setServers(['1.1.1.1', '8.8.8.8']); // not the system's own, which would remember a failure too
+  for (let i = 0; i < 4 && !stopping; i++) {
+    await new Promise((ok) => setTimeout(ok, i ? 22_000 : 32_000));
+    if (await dns.resolve4(host).then((a) => a.length > 0, () => false)) return true;
+  }
+  return false;
+}
+
 const child = spawn('cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${server.port}`], { stdio: ['ignore', 'pipe', 'pipe'] });
 tunnel = child;
 let url = '';
@@ -52,6 +67,14 @@ const read = (chunk: Buffer): void => {
   // The address is printed before it works; it does once a connection is registered.
   if (!url || announced || !tail.includes('Registered tunnel connection')) return;
   announced = true;
+  console.log('Setting up the public address. This takes about 40 seconds…');
+  void nameExists(new URL(url).hostname).then((ok) => {
+    if (stopping || !tunnel) return;
+    if (!ok) console.log('The address could not be checked from here. If the link does not work yet, wait a minute before trying again.');
+    invite();
+  });
+};
+const invite = (): void => {
   console.log(`
 Invite your friends with this link:
 
