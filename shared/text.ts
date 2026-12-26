@@ -116,26 +116,35 @@ export function matchBest<T>(input: string, items: readonly T[], getNames: (item
   return tie ? null : best;
 }
 
-/** Autocomplete: exact, then prefix, word prefix, substring, typos. Items of equal rank keep their order. */
+/** Official names ("Republik China", "Republic of Angola") are found by their beginning only, and not by a word they all share. */
+const GENERIC = /^(democratic |federal |islamic |peoples |united )?(re[ps]\S*pub\S*|repub\S*|kingdom|konigreich|state|states|commonwealth|union)( of| du| de| del| der| da)? /;
+const isOfficial = (f: string) => f.split(' ').length > 2 || GENERIC.test(f) || / (repub\S*|kingdom)$/.test(f);
+/**
+ * Autocomplete: exact, then the start of the main name, of a word in it, of another name, of a word in that, of an official name,
+ * anywhere in the main name, typos. Items of equal rank keep their order.
+ */
 export function search<T>(query: string, items: readonly T[], getNames: (item: T) => string[], limit: number): T[] {
   const q = normalize(query.slice(0, 200));
   if (!q || limit <= 0) return [];
-  const ranked: T[][] = [[], [], [], [], []];
+  const ranked: T[][] = [[], [], [], [], [], [], [], []];
   const rest: T[] = [];
+  const find = (f: string, main: boolean) => {
+    if (f === q) return 0;
+    if (!main && isOfficial(f)) return f.startsWith(q) && q.length > (GENERIC.exec(f)?.[0].length ?? 0) ? 5 : 9;
+    if (f.startsWith(q)) return main ? 1 : 3;
+    if (` ${f}`.includes(` ${q}`)) return main ? 2 : 4;
+    return main && f.includes(q) ? 6 : 9;
+  };
   for (const item of items) {
-    let rank = 9;
-    for (const f of allForms(getNames(item))) {
-      const at = f.indexOf(q);
-      if (at < 0) continue;
-      rank = Math.min(rank, f === q ? 0 : at === 0 ? 1 : f[at - 1] === ' ' ? 2 : 3);
-    }
+    const names = getNames(item);
+    const rank = Math.min(...mainForms(names).map(f => find(f, true)), ...names.slice(1).flatMap(forms).map(f => find(f, false)));
     if (rank < 9) ranked[rank]!.push(item);
     else rest.push(item);
     if (ranked[0]!.length >= limit) break;
   }
   // Fuzzy matching is the slow part, so only when the plain search found little.
   if (ranked.flat().length < limit && q.length >= 5) {
-    for (const item of rest) if (typos(q, getNames(item)) < Infinity) ranked[4]!.push(item);
+    for (const item of rest) if (typos(q, getNames(item)) < Infinity) ranked[7]!.push(item);
   }
   return ranked.flat().slice(0, limit);
 }

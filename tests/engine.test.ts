@@ -68,7 +68,7 @@ describe('round flow', () => {
       const { s, time } = await game({ ...flags, mode, timeLimit: 10 }, 2);
       let heard = s.view().phase;
       s.onChange = () => { heard = s.view().phase; };
-      time.add(mode === 'survival' ? 20001 : 10001);
+      time.add(mode === 'survival' ? 40001 : 10001);
       act(s);
       expect(s.view().phase, name).toBe(name === 'finish' || mode === 'survival' ? 'finished' : 'reveal');
       expect(heard, name).toBe(s.view().phase);
@@ -249,7 +249,7 @@ describe('survival', () => {
     expect(seen[1]![2]).toBeCloseTo(1 / 3); expect(seen[4]![2]).toBeCloseTo(0.5); expect(seen[8]![2]).toBe(1);
     s.submit('p1', skip);
     expect(energy(s).boost).toEqual({ level: 0, factor: 1, progress: 0 });
-    expect(energy(s).lastDelta).toBe(-ENERGY.loss);
+    expect(energy(s).lastDelta).toBeCloseTo(-(ENERGY.loss + 9 * ENERGY.dearer));
     expect(energy(s).value).toBeGreaterThan(70); // two misses never end a full bar
   });
 
@@ -260,7 +260,7 @@ describe('survival', () => {
       const { factor } = energy(s).boost;
       time.add(1000 * 40 / energy(s).drainPerSec);
       s.submit('p1', solve(s));
-      expect(s.view().last!.delta).toBeCloseTo(Math.min(40, factor * (ENERGY.gain + ENERGY.refill * 40)));
+      expect(s.view().last!.delta).toBeCloseTo(Math.min(ENERGY.most * 40, factor * (ENERGY.gain + ENERGY.refill * 40)));
     }
   });
 
@@ -398,7 +398,7 @@ describe('no repeats before everything was asked', () => {
       const seen: string[] = [];
       let size = 0;
       for (let i = 0; i < 80; i++) {
-        const q = JSON.stringify({ ...s.view().question, id: 0, regionId: 0 });
+        const q = JSON.stringify({ ...s.view().question, id: 0, regionId: 0, view: 0 });
         expect(q).not.toBe(seen.at(-1));
         if (!size && seen.includes(q)) size = new Set(seen).size;
         seen.push(q);

@@ -23,6 +23,20 @@ function cityObscurity(ctx: Ctx, c: City): number {
   return 0.6 * home + 0.4 * (t && capitalOf(ctx, t) === c ? Math.min(small, home) : small);
 }
 
+/** Ids of the territories an item key is about, countries and subdivisions alike: Berlin stands for Germany and for Berlin. */
+export function subjects(ctx: Ctx, key: string): string[] {
+  const out: string[] = [];
+  for (const id of key.split(/[|,]/)) {
+    const city = ctx.cityById.get(id);
+    if (city) {
+      if (city.sub) out.push(city.sub);
+      // On one country's own map every question would be about that country.
+      if (ctx.region.kind !== 'country' || !city.sub) out.push(city.country);
+    } else if (ctx.all.has(id)) out.push(id);
+  }
+  return out;
+}
+
 /** How little known the places in an item key are, 0..1. Any key: ids of territories and cities are recognised, the rest is skipped. */
 export function obscurity(ctx: Ctx, key: string): number {
   const all: number[] = [];

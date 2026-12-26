@@ -1,5 +1,6 @@
 import type { Answer, AnswerResult, BorderPoints, Choice, City, GameConfig, LngLat, Question, Region, Solution, StatDef, Territory } from '../types.ts';
 import { distanceKm, fromVec, toVec } from '../geo.ts';
+import { nearestView } from '../views.ts';
 import { normalize } from '../text.ts';
 import type { Rng } from '../rng.ts';
 
@@ -62,6 +63,9 @@ export function drawKey(def: GameDef, ctx: Ctx, rng: Rng, difficulty: Difficulty
   const list = (def.items ?? def.every)!(ctx, difficulty);
   return list.length ? rng.pick(list) : null;
 }
+
+/** On the whole globe: which side to start from, so that nobody has to turn it blindly. Deliberately nothing finer. */
+export const viewFor = (ctx: Ctx, at: LngLat): { view?: 0 | 1 | 2 } => (ctx.region.kind === 'world' ? { view: nearestView(at) } : {});
 
 export const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 export const namesOf = (x: { name: string; aliases: string[] }) => [x.name, ...x.aliases];

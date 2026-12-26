@@ -2,7 +2,7 @@ import type { City, LngLat } from '../types.ts';
 import { destination, distanceKm, nearestOnLine, offLineKm, QUARTER_KM, toVec, type Vec3 } from '../geo.ts';
 import { capitalOf, givesAway } from './names.ts';
 import type { Rng } from '../rng.ts';
-import { formatKm, gradePoint, remember, scaleKm, type Ctx, type Difficulty, type GameDef, type Round } from './common.ts';
+import { formatKm, gradePoint, remember, scaleKm, viewFor, type Ctx, type Difficulty, type GameDef, type Round } from './common.ts';
 
 /**
  * Cities worth asking about, biggest first: above a population floor and among the biggest `perCountry` of their country
@@ -49,7 +49,7 @@ export const cityLocate: GameDef = {
     // "Where is Vatican City? Capital of Vatican City" helps nobody, so then there is no note at all.
     const isCapital = territoryName !== '' && ctx.pool.some(t => t.capitalId === c.id);
     return {
-      question: { game: 'city-locate', cityName: c.name, territoryName, isCapital },
+      question: { game: 'city-locate', cityName: c.name, territoryName, isCapital, ...viewFor(ctx, c.at) },
       solution: { type: 'point', at: c.at, label: c.name },
       label: c.name,
       grade: a => gradePoint(a, c.at, scaleKm(ctx, 700)),

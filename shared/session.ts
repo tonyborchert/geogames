@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG, gamesFor } from './config.ts';
 import type { GameData } from './data.ts';
 import { MINIGAMES } from './minigames.ts';
 import { createRng, hashString, type Rng } from './rng.ts';
-import { byFame, obscurity } from './fame.ts';
+import { byFame, obscurity, subjects } from './fame.ts';
 import { drawKey, remember, spreadKm, type Ctx, type Difficulty, type Round } from './games/common.ts';
 import { GAMES } from './games/index.ts';
 import { atPano, moveNearby } from './games/places.ts';
@@ -23,10 +23,13 @@ export interface SessionDeps {
 }
 
 /**
- * Survival. Lost per second: `drain` at first (a full bar lasts 20 s) and `faster` more with every question, without end, so that
- * nobody plays for ever. Won: a base plus a share of what is missing, so a full bar cannot be hoarded and a last-second save counts.
+ * Survival. Question number n starts at 0.
+ * Lost per second: `drain + faster * n`; a full bar lasts 33 s at first, 7 s at question 50, and there is no end to it.
+ * Lost by a miss: `loss + dearer * n`.
+ * Won by a right answer: `gain + refill * missing`, times the boost and the score, but never more than `most` of what is missing:
+ * low bars recover fast, and full ones cannot be hoarded.
  */
-export const ENERGY = { max: 100, drain: 5, faster: 0.15, gain: 10, refill: 0.55, loss: 12, paceSeconds: 25 };
+export const ENERGY = { max: 100, drain: 3, faster: 0.23, loss: 4, dearer: 0.35, gain: 10, refill: 0.55, most: 0.9, paceSeconds: 25 };
 /** Right answers in a row multiply the energy won by the next one. */
 export const BOOSTS = [{ from: 0, factor: 1 }, { from: 3, factor: 1.25 }, { from: 5, factor: 1.5 }, { from: 8, factor: 2 }];
 /**
@@ -36,6 +39,8 @@ export const BOOSTS = [{ from: 0, factor: 1 }, { from: 3, factor: 1.25 }, { from
 export const RAMP = { questions: 30, easiest: 0.2 };
 /** Survival keeps this many questions for the review; only a machine gets further. */
 const MAX_HISTORY = 500;
+/** A territory, and every city in it, stays away for this many questions in any minigame, if there are enough others. */
+const REST = 15;
 /** Made-up questions such as Street View scenes never run out, so what was asked is forgotten some day. */
 const MAX_ASKED = 5000;
 /** In team modes this score ends the round for everyone. */
@@ -94,6 +99,8 @@ export class GameSession {
   /** How often each question was asked, and which one came last. */
   private asked = new Map<string, number>();
   private lastKey = '';
+  /** Territory id → number of the last question about it. */
+  private seen = new Map<string, number>();
   private learn = { queue: [] as Item[], current: null as Item | null, total: 0, mastered: 0, missed: new Set<string>() };
   private mastered: Set<string>;
   /** Raised whenever pending async work becomes outdated. */
@@ -337,8 +344,8 @@ export class GameSession {
     this.bestStreak = Math.max(this.bestStreak, this.streak);
 
     if (mode === 'survival') {
-      const { max, gain, refill, loss } = ENERGY, before = this.energy;
-      const change = drained ? 0 : correct ? (gain + refill * (max - before)) * best * factor : -loss;
+      const { max, gain, refill, most, loss, dearer } = ENERGY, before = this.energy, missing = max - before;
+      const change = drained ? 0 : correct ? Math.min(most * missing, (gain + refill * missing) * best * factor) : -(loss + dearer * (this.roundNo - 1));
       this.energy = Math.max(0, Math.min(max, before + change));
       this.lastDelta = this.energy - before;
       this.lastAnswer = { questionId: this.question!.id, score: best, correct, delta: this.lastDelta };
@@ -521,58 +528,79 @@ export class GameSession {
     } else {
       const heat = mode === 'survival' ? this.heat() : null;
       const wanted = heat === null ? difficulty : (Math.min(3, 1 + Math.floor(heat * 3 + 1e-9)) as Difficulty);
-      for (let i = 0; i < 50; i++) {
-        let pair = this.rng.pick(this.pairs);
-        // Harder variants of the settings come in along the way.
-        if (heat !== null) {
-          const config: GameConfig = { ...this.config, options: { ...options, borders: options.borders || heat < 0.5, cities: heat < 0.3 ? 'capitals' : options.cities } };
-          pair = { ...pair, ctx: { ...pair.ctx, config } };
+      // Harder variants of the settings come in along the way.
+      const config: GameConfig | null = heat === null ? null
+        : { ...this.config, options: { ...options, borders: options.borders || heat < 0.5, cities: heat < 0.3 ? 'capitals' : options.cities } };
+      // Survival gets harder than what was checked at the start; if there is nothing that hard, stay easier.
+      for (const level of ([3, 2, 1] as const).filter(d => d <= wanted)) {
+        let best: (Made & { wait: number }) | null = null, looked = 0;
+        for (const { ctx, game } of this.rng.shuffle(this.pairs)) {
+          const pair = config ? { game, ctx: { ...ctx, config } } : { game, ctx };
+          const found = this.pickKey(pair, level, heat);
+          if (!found || (best && found.wait >= best.wait)) continue;
+          const round = GAMES[game].make(pair.ctx, found.key, this.rng, level);
+          if (!round) continue;
+          best = { item: { ...pair, key: found.key }, round, wait: found.wait };
+          // Another minigame may have something about a place that has rested long enough.
+          if (!best.wait || ++looked >= 12) break;
         }
-        // Survival gets harder than what was checked at the start; if a region has nothing that hard, stay easier.
-        const level = Math.max(1, wanted - Math.floor(i / 20)) as Difficulty;
-        const key = this.pickKey(pair, level, heat);
-        const round = key === null ? null : GAMES[pair.game].make(pair.ctx, key, this.rng, level);
-        if (key !== null && round) return { item: { ...pair, key }, round };
+        if (best) { this.note(best.item); return { item: best.item, round: best.round }; }
       }
     }
     throw new Error('Could not come up with a question for these settings.');
   }
 
+  private noteId({ game, key }: Item) { return `${game}:${game === 'city-path' ? key.split('|').sort().join('|') : key}`; }
+
+  private note(item: Item) {
+    this.lastKey = this.noteId(item);
+    this.asked.set(this.lastKey, (this.asked.get(this.lastKey) ?? 0) + 1);
+    if (this.asked.size > MAX_ASKED) this.asked.delete(this.asked.keys().next().value!);
+    for (const id of subjects(item.ctx, item.key)) this.seen.set(id, this.roundNo + 1);
+  }
+
+  /** How many more questions the places in it should rest. */
+  private waitOf(ctx: Ctx, key: string): number {
+    let latest = -Infinity;
+    for (const id of subjects(ctx, key)) latest = Math.max(latest, this.seen.get(id) ?? -Infinity);
+    return Math.max(0, latest + REST - this.roundNo);
+  }
+
   /**
-   * One of the least asked questions, so nothing repeats before everything was asked; never the same one twice in a row if avoidable.
-   * With `heat`, one about places as little known as that.
+   * The best question of a game: about places that have rested, and one of the least asked, so nothing repeats before everything
+   * was asked. With `heat`, about places as little known as that. `wait` > 0 means it comes too early.
    */
-  private pickKey({ ctx, game }: Pair, difficulty: Difficulty, heat: number | null): string | null {
+  private pickKey({ ctx, game }: Pair, difficulty: Difficulty, heat: number | null): { key: string; wait: number } | null {
     const def = GAMES[game], list = def.items ?? def.every;
-    const idOf = (key: string) => `${game}:${game === 'city-path' ? key.split('|').sort().join('|') : key}`;
-    const usesOf = (key: string) => (this.asked.get(idOf(key)) ?? 0) + (idOf(key) === this.lastKey ? 0.5 : 0);
-    let best: string[] = [], least = Infinity;
-    const consider = (key: string) => {
-      const n = usesOf(key);
-      if (n < least) [best, least] = [[key], n];
-      else if (n === least) best.push(key);
-    };
+    const usesOf = (key: string) => { const id = this.noteId({ ctx, game, key }); return (this.asked.get(id) ?? 0) + (id === this.lastKey ? 0.5 : 0); };
+    let found: { key: string; wait: number; uses: number }[] = [];
+    const consider = (key: string) => found.push({ key, wait: this.waitOf(ctx, key), uses: usesOf(key) });
     if (list) list(ctx, difficulty).forEach(consider);
     else {
       const enough = heat === null ? 1 : 4;
-      for (let i = 0; i < 16 && (least > 0 || best.length < enough); i++) {
+      for (let i = 0; i < 12 && found.filter(f => !f.wait && !f.uses).length < enough; i++) {
         const key = def.draw!(ctx, this.rng, difficulty);
         if (key === null) break;
         consider(key);
       }
     }
-    if (!best.length) return null;
+    if (!found.length) return null;
+    const rested = () => {
+      const least = Math.min(...found.map(f => f.wait));
+      // In small pools always taking the longest rested would give the same order again and again.
+      const slack = least ? Math.min(2, Math.floor(ctx.pool.length / 4)) : 0;
+      found = found.filter(f => f.wait <= least + slack);
+    };
+    const fresh = () => { const least = Math.min(...found.map(f => f.uses)); found = found.filter(f => f.uses === least); };
+    // Several questions belong to each place in these games: first ask them all, spread as well as possible.
+    if (def.every) { fresh(); rested(); } else { rested(); fresh(); }
     if (heat !== null) {
       const target = heat * (RAMP.easiest + (1 - RAMP.easiest) * this.rng.next());
       const rank = list && remember(ctx, `ranks/${game}/${difficulty}/${ctx.config.options.cities}`, () => byFame(ctx, list(ctx, difficulty)));
-      const off = new Map(best.map(key => [key, Math.abs((rank?.get(key) ?? obscurity(ctx, key)) - target)]));
-      best = [...off.keys()].sort((a, b) => off.get(a)! - off.get(b)!).slice(0, rank ? Math.max(4, Math.round(rank.size * 0.06)) : 1);
+      const off = new Map(found.map(f => [f, Math.abs((rank?.get(f.key) ?? obscurity(ctx, f.key)) - target)]));
+      found = [...off.keys()].sort((a, b) => off.get(a)! - off.get(b)!).slice(0, rank ? Math.max(4, Math.round(rank.size * 0.06)) : 1);
     }
-    const key = this.rng.pick(best);
-    this.lastKey = idOf(key);
-    this.asked.set(this.lastKey, (this.asked.get(this.lastKey) ?? 0) + 1);
-    if (this.asked.size > MAX_ASKED) this.asked.delete(this.asked.keys().next().value!);
-    return key;
+    return this.rng.pick(found);
   }
 
   /** Turns a spot into a real Street View scene nearby, trying other spots if there is none; null when nothing was found in time. */
@@ -588,10 +616,15 @@ export class GameSession {
         const [, lng, lat] = key.split('|');
         const found = await this.deps.resolvePano!([Number(lng), Number(lat)]);
         const round = found && atPano(ctx, key, found);
-        if (round) return { item: learning ? made.item : { ...made.item, key }, round };
+        if (round) {
+          const item = learning ? made.item : { ...made.item, key };
+          if (key !== first) this.note(item);
+          return { item, round };
+        }
         if (!wanted() || late) break;
         // Learning is about certain places, so it only looks elsewhere in the same town.
-        key = learning ? moveNearby(ctx, first, this.rng) : GAMES.streetview.draw!(ctx, this.rng, this.config.difficulty) ?? key;
+        if (learning) { key = moveNearby(ctx, first, this.rng); continue; }
+        for (let j = 0; j < 5; j++) { key = GAMES.streetview.draw!(ctx, this.rng, this.config.difficulty) ?? key; if (!this.waitOf(ctx, key)) break; }
       }
       return null;
     };

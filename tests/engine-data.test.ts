@@ -4,7 +4,8 @@ import { GameData } from '../shared/data.ts';
 import { distanceKm } from '../shared/geo.ts';
 import { MINIGAMES } from '../shared/minigames.ts';
 import { createRng } from '../shared/rng.ts';
-import { matchesEntity } from '../shared/text.ts';
+import { matchesEntity, search } from '../shared/text.ts';
+import { searchPlaces } from '../shared/places.ts';
 import { landmassOf } from '../shared/landmass.ts';
 import { shortestRoute } from '../shared/path.ts';
 import { byFame, obscurity } from '../shared/fame.ts';
@@ -13,7 +14,7 @@ import { OUTLINES } from '../shared/outlines.table.ts';
 import { buildCtx, GameSession, isPlayable, learnDeck } from '../shared/session.ts';
 import { drawKey, flagTwin, type Ctx, type Difficulty } from '../shared/games/common.ts';
 import { GAMES } from '../shared/games/index.ts';
-import { MINIGAME_IDS, type Answer, type AnswerMode, type MinigameId, type Tier } from '../shared/types.ts';
+import { MINIGAME_IDS, type Answer, type AnswerMode, type GameConfig, type MinigameId, type Tier } from '../shared/types.ts';
 import { playableTable } from '../scripts/build-playable.ts';
 import { DEFAULT_SURVIVAL, quickDuel } from '../shared/config.ts';
 import { itemCount, learnCount } from '../shared/playable.ts';
@@ -184,49 +185,132 @@ describe.runIf(ready)('real data', () => {
     for (const game of ['streetview', 'line-city', 'country-path', 'city-path', 'stat-guess', 'stat-match'] as const) expect(learnCount('europe', game, 1), game).toBeGreaterThanOrEqual(20);
   }, 60_000);
 
-  const survivors = async (seed: number, person: { skill: number; time: number } | 'guess', over = {}) => {
+  /** Someone who needs `time` seconds and is right with the chance `right`, whatever is asked. */
+  const survivor = async (seed: number, { time, right }: { time: number; right: number }, over = {}) => {
     const { countries } = await data.world(), cities = await data.cities();
     const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!, known = new Set(countries.map(t => t.id));
     const rng = createRng(seed * 7919);
-    let t = 0;
+    let t = 0, correct = 0, late = 0, full = 0;
     const s = new GameSession({ ...DEFAULT_SURVIVAL, ...over }, players(1), { data, now: () => t, seed });
     await s.start();
-    const asked: { o: number; right: boolean }[] = [];
+    const asked: number[] = [];
     while (s.view().phase === 'question' && asked.length < 1000) {
       const { question } = s.view(), { solution } = (s as unknown as { round: { solution: Parameters<typeof rightAnswer>[1] } }).round;
       const id = 'id' in solution && known.has(solution.id) ? solution.id : cities.find(c => ('id' in solution && c.id === solution.id) || ('at' in solution && c.at === solution.at))!.id;
-      const o = obscurity(ctx, id);
-      const right = person === 'guess' ? rng.next() < 0.25 : rng.next() < 0.97 / (1 + Math.exp((o - person.skill) / 0.14));
-      t += 1000 * (person === 'guess' ? 0.7 : person.time) * (0.6 + 0.8 * rng.next()) * (right ? 1 : 0.8);
-      asked.push({ o, right });
-      s.submit('p1', right ? rightAnswer(question!, solution, cities) : { type: 'skip' }, question!.id);
+      asked.push(obscurity(ctx, id));
+      t += 1000 * time * (0.7 + 0.6 * rng.next());
+      s.submit('p1', rng.next() < right ? rightAnswer(question!, solution, cities) : { type: 'skip' }, question!.id);
       s.tick();
+      const { last, energy } = s.view();
+      if (last?.questionId !== question!.id) break;
+      if (last.correct) correct++;
+      if (asked.length >= 8) { late++; if (energy!.value >= 97) full++; }
     }
-    return { seconds: t / 1000, asked };
+    return { seconds: t / 1000, asked, correct, full: late ? full / late : 0 };
   };
   const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]!;
 
-  it('survival is short and intense: weak players last about ¾ minute, average ones over 1, strong ones 2 to 3, and nobody for ever', async () => {
-    const people = { weak: { skill: 0.12, time: 5 }, average: { skill: 0.38, time: 4 }, strong: { skill: 0.85, time: 3 }, flawless: { skill: 99, time: 2.5 }, guess: 'guess' } as const;
-    const seconds: Record<string, number> = {}, late: number[] = [];
+  it('survival: a newcomer gets started, a good player is in danger, nobody goes on for ever', async () => {
+    const people = { newcomer: { time: 8, right: 0.5 }, average: { time: 7, right: 0.75 }, good: { time: 5, right: 0.9 }, flawless: { time: 4, right: 1 }, guessing: { time: 0.7, right: 0.25 } };
+    const table: Record<string, { seconds: number; correct: number; full: string }> = {};
     for (const [name, person] of Object.entries(people)) {
       const games = [];
-      for (let seed = 1; seed <= 25; seed++) games.push(await survivors(seed, person, person === 'guess' ? { options: { ...DEFAULT_SURVIVAL.options, answerMode: 'choice' }, minigames: ['flag-name', 'territory-name', 'capital-name'] } : {}));
-      seconds[name] = Math.round(median(games.map(g => g.seconds)));
-      if (name === 'strong') for (const g of games) for (const a of g.asked.slice(20, 30)) late.push(a.right ? 1 : 0);
+      for (let seed = 1; seed <= 75; seed++) games.push(await survivor(seed, person));
+      table[name] = { seconds: Math.round(median(games.map(g => g.seconds))), correct: median(games.map(g => g.correct)), full: median(games.map(g => g.full)).toFixed(2) };
     }
-    const lateRight = late.reduce((a, b) => a + b, 0) / late.length;
-    console.log('survival, median seconds', seconds, 'strong players right in questions 21-30:', lateRight.toFixed(2));
-    expect(seconds.weak).toBeGreaterThan(28); expect(seconds.weak).toBeLessThan(60);
-    expect(seconds.average).toBeGreaterThan(55); expect(seconds.average).toBeLessThan(110);
-    expect(seconds.strong).toBeGreaterThan(100); expect(seconds.strong).toBeLessThan(220);
-    expect(seconds.flawless).toBeLessThan(420);
-    expect(seconds.guess).toBeLessThan(30);
+    console.log('survival, medians', JSON.stringify(table));
+    const { newcomer, average, good, flawless, guessing } = table as Record<keyof typeof people, (typeof table)[string]>;
+    expect(newcomer.correct).toBeGreaterThanOrEqual(3); expect(newcomer.seconds).toBeGreaterThanOrEqual(45); expect(newcomer.seconds).toBeLessThanOrEqual(65);
+    expect(average.correct).toBeGreaterThanOrEqual(9); expect(average.correct).toBeLessThanOrEqual(12);
+    expect(good.seconds).toBeGreaterThanOrEqual(120); expect(good.seconds).toBeLessThanOrEqual(180);
+    expect(Number(good.full)).toBeLessThanOrEqual(0.25);
+    expect(flawless.seconds).toBeGreaterThanOrEqual(240); expect(flawless.seconds).toBeLessThanOrEqual(305);
+    expect(guessing.seconds).toBeLessThan(25);
   }, 60_000);
+
+  it('no place comes back within 15 questions, whatever the minigame, and as late as possible in small pools', async () => {
+    const run = async (over: Partial<GameConfig>, seed: number) => {
+      const s = new GameSession(config({ mode: 'versus', rounds: 60, ...over }), players(1), { data, now: () => 0, seed, resolvePano: panos });
+      await s.start();
+      const last = new Map<string, number>();
+      let gap = Infinity;
+      for (let n = 1; n <= 60 && s.view().phase !== 'finished'; n++) {
+        const { regionId } = s.view().question!;
+        const ctx = contexts.find(c => c.region.id === regionId && c.config.tier === (c.region.kind === 'country' ? 1 : over.tier ?? 1))!;
+        const { round } = s as unknown as { round: { question: Record<string, unknown>; solution: Record<string, unknown> } };
+        const q = round.question, ids = [q.territoryId, round.solution.id, q.from, q.to].flatMap(x => (x && typeof x === 'object' ? [(x as { country: string }).country] : typeof x === 'string' ? [x] : []));
+        const cities = ids.map(id => ctx.cityById.get(id)).filter(c => c !== undefined);
+        if (q.game === 'city-locate') cities.push(ctx.allCities.find(c => c.at === round.solution.at)!);
+        const about = new Set([...ids.filter(id => ctx.all.has(id)), ...cities.map(c => (ctx.region.kind === 'country' ? c.sub! : c.country))]);
+        for (const id of about) { gap = Math.min(gap, n - (last.get(id) ?? -Infinity)); last.set(id, n); }
+        s.submit('p1', { type: 'skip' }); if (s.view().phase === 'reveal') s.next('p1');
+        while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0));
+      }
+      return gap;
+    };
+    const quick = DEFAULT_SURVIVAL.minigames;
+    for (let seed = 1; seed <= 20; seed++) {
+      expect(await run({ ...DEFAULT_SURVIVAL, difficulty: 1 }, seed), `survival ${seed}`).toBeGreaterThan(15);
+      expect(await run({ minigames: quick }, seed), `versus ${seed}`).toBeGreaterThan(15);
+      expect(await run({ minigames: quick, regions: ['europe', 'DEU'] }, seed), `two places ${seed}`).toBeGreaterThan(13);
+      expect(await run({ minigames: ['flag-name', 'territory-name', 'territory-click', 'stat-guess', 'country-path'] }, seed), `puzzles ${seed}`).toBeGreaterThan(15);
+      expect(await run({ minigames: quick, regions: ['DEU'] }, seed), `16 states ${seed}`).toBeGreaterThanOrEqual(12);
+      expect(await run({ minigames: quick, regions: ['AUT'] }, seed), `9 states ${seed}`).toBeGreaterThanOrEqual(6);
+    }
+  }, 60_000);
+
+  it('suggestions: what starts with the letters comes first, official long names stay out of it', async () => {
+    const { countries } = await data.world(), cities = await data.cities();
+    const names = (t: { name: string; aliases: string[] }) => [t.name, ...t.aliases];
+    const country = (q: string) => search(q, countries, names, 7).map(t => t.name), city = (q: string) => search(q, cities, names, 7).map(t => t.name);
+    expect(country('chi').slice(0, 2).sort()).toEqual(['Chile', 'China']);
+    expect(country('chi')).toEqual(expect.not.arrayContaining(['Hong Kong'])); expect(country('chi')).not.toContain('Macau');
+    expect(country('republ')).toHaveLength(3); // only where it is in the main name
+    expect(country('republik ch')).toContain('Taiwan'); expect(country('vereinigte')).toContain('United Arab Emirates');
+    expect(city('par')[0]).toBe('Paris');
+    expect(city('par')).not.toContain('Asunción');
+    expect(city('par').every(n => n.startsWith('Par'))).toBe(true);
+    expect(country('gui').slice(0, 2)).toEqual(['Guinea', 'Guinea-Bissau']);
+    expect(country('schwe')).toEqual(expect.arrayContaining(['Switzerland', 'Sweden']));
+    expect(country('holl')).toEqual(['Netherlands']); expect(country('amer')).toContain('United States'); expect(country('brit')).toContain('United Kingdom');
+  });
+
+  it('places to play in are found by any name, German too', async () => {
+    const { countries, regions } = await data.world();
+    const ids = (q: string) => searchPlaces(q, regions, countries).map(h => h.id);
+    for (const [q, id] of [['schweiz', 'CHE'], ['deutschland', 'DEU'], ['ger', 'DEU'], ['holland', 'NLD'], ['Südamerika', 'south-america'], ['suedamerika', 'south-america'], ['europa', 'europe'], ['naher osten', 'middle-east'],
+      ['welt', 'world'], ['karibik', 'caribbean'], ['usa', 'USA'], ['swizerland', 'CHE']] as const) expect(ids(q)[0], q).toBe(id);
+    expect(searchPlaces('portugal', regions, countries)).toEqual([{ id: 'europe', via: 'Portugal' }]);
+    expect(searchPlaces('jamaika', regions, countries)[0]).toMatchObject({ id: 'caribbean', via: 'Jamaica' });
+    expect(ids('ch').slice(0, 2)).toContain('CHN');
+    expect(ids('xyzxyz')).toEqual([]); expect(ids('')).toEqual([]);
+    expect(searchPlaces('germ', regions)).toEqual([{ id: 'DEU' }]);
+  });
+
+  it('only on the whole globe the question says which side to look at', async () => {
+    const at = (region: string, game: MinigameId, key: string) => {
+      const c = contexts.find(x => x.region.id === region)!;
+      return (GAMES[game].make({ ...c, config: { ...c.config, options: { ...c.config.options, answerMode: 'map' } } }, key, createRng(1), 1)!.question as { view?: number }).view;
+    };
+    for (const game of ['territory-click', 'flag-name'] as const) {
+      expect([at('world', game, 'BRA'), at('world', game, 'FRA'), at('world', game, 'JPN'), at('world', game, 'NZL')]).toEqual([0, 1, 2, 2]);
+      expect(at('europe', game, 'FRA')).toBeUndefined();
+    }
+    const paris = (await data.cities()).find(c => c.capitalOf.includes('FRA'))!.id;
+    expect(at('world', 'city-locate', paris)).toBe(1); expect(at('europe', 'city-locate', paris)).toBeUndefined();
+  });
+
+  it('naming the country is no answer to what its capital is', () => {
+    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!;
+    for (const id of GAMES['capital-name'].items!(ctx, 1)) {
+      const t = ctx.all.get(id)!, q = GAMES['capital-name'].make(ctx, id, createRng(1), 1)!, city = (q.solution as { name: string }).name;
+      if (!city.startsWith(t.name) && city !== t.name) expect(q.grade({ type: 'text', text: t.name })!.score, t.name).toBe(0);
+    }
+  });
 
   it('survival gets harder all the way', async () => {
     const o: number[][] = Array.from({ length: 6 }, () => []);
-    for (let seed = 1; seed <= 60; seed++) (await survivors(seed, { skill: 99, time: 1 })).asked.slice(0, 48).forEach((a, i) => o[Math.floor(i / 8)]!.push(a.o));
+    for (let seed = 1; seed <= 60; seed++) (await survivor(seed, { right: 1, time: 1 })).asked.slice(0, 48).forEach((a, i) => o[Math.floor(i / 8)]!.push(a));
     const mean = o.map(x => x.reduce((a, b) => a + b, 0) / x.length);
     console.log('survival, how little known by eights:', mean.map(x => x.toFixed(2)).join(' '));
     expect(mean[0]).toBeLessThan(0.15);

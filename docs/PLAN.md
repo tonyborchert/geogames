@@ -15,7 +15,15 @@ Runs on GitHub Pages alone; online play appears only when a game server answers.
 
 Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rounds, one minigame.
 
-**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `RAMP` in `shared/session.ts`: a full bar lasts 20 s at first, 10 s by about question 34, and keeps getting faster; places reach their hardest at question 30. Simulated players last roughly 40 s (weak), 70 s (average) and 2 min (strong).
+**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `RAMP` in `shared/session.ts`. For question n, counted from 0:
+- drain per second `3 + 0.23 n` (a full bar lasts 33 s at first, 7 s at question 50, and there is no end to it); games longer than 25 s drain in proportion to their length
+- a miss or skip costs `4 + 0.35 n`
+- a right answer wins `(10 + 0.55 * missing) * boost * score`, at most 90 % of what is missing, so a low bar recovers fast and a full one cannot be hoarded
+- places reach their hardest at question 30
+
+Medians of 75 simulated games with the default setup (tests/engine-data.test.ts): 8 s per question and 50 % right: 3 correct, 54 s; 7 s, 75 %: 10 correct, 95 s; 5 s, 90 %: 26 correct, 2:25, bar full again after 14 % of the answers from question 8 on; 4 s, never wrong: 4:46; guessing: 18 s.
+
+**No quick returns.** In survival, versus and casual no territory, nor a city or capital in it, comes back within 15 questions in any minigame if the pool allows; in small pools it rests as long as possible (`REST` in `shared/session.ts`).
 
 **Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95. Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances; online a 12 s auto-advance backs that up.
 

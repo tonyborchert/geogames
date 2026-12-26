@@ -140,20 +140,23 @@ export interface Profile { id: string; name: string; config: GameConfig }
 interface QBase { id: string; regionId: string }
 export interface Choice { id: string; label: string }
 
+/** World map only: which side of the earth the globe starts on (`VIEWS` in shared/views.ts), so that nobody has to drag round the planet first. */
+export type StartView = 0 | 1 | 2;
+
 export type Question = QBase & (
   /** A Google Street View scene to look around in. `at` is where it was taken; clients must not show it before the reveal. */
   | { game: 'streetview'; at: LngLat; pano: string }
-  | { game: 'flag-name'; flag: string; answerMode: AnswerMode; choices?: Choice[] }
+  | { game: 'flag-name'; flag: string; answerMode: AnswerMode; choices?: Choice[]; view?: StartView }
   /** Highlight this territory on the globe. Clients must not label it. */
   | { game: 'territory-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
   /** Only this shape, alone and filling the view: no neighbours, no coastlines, no position hint. The reveal shows it in place. */
   | { game: 'outline-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
   /** Marked point; the player names the city. */
   | { game: 'capital-name'; at: LngLat; territoryName: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
-  | { game: 'city-locate'; cityName: string; territoryName: string; isCapital: boolean }
+  | { game: 'city-locate'; cityName: string; territoryName: string; isCapital: boolean; view?: StartView }
   /** Great-circle line from origin, `lengthKm` long. Bands are distances from the line, best first; they get wider outward. */
   | { game: 'line-city'; originName: string; origin: LngLat; bearing: number; lengthKm: number; minKmFromOrigin: number; bands: { km: number; score: number }[] }
-  | { game: 'territory-click'; name: string; borders: boolean }
+  | { game: 'territory-click'; name: string; borders: boolean; view?: StartView }
   | { game: 'country-path'; from: string; to: string; optimal: number }
   | { game: 'city-path'; from: { name: string; at: LngLat; country: string }; to: { name: string; at: LngLat; country: string } }
   | { game: 'stat-guess'; territoryId: string; territoryName: string; stat: StatDef; year?: number }

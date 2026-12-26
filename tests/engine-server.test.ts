@@ -53,3 +53,20 @@ it('without a key nobody is asked where they are', async () => {
   expect(b.view!.error).toContain('Street View');
   b.send({ t: 'ping' });
 });
+
+it('who leaves can be told from the room, and who only dropped from the view', async () => {
+  const { port } = await serve({ limits: { roundGraceMs: 100 } });
+  const [a, b] = await duo(port, cfg({ mode: 'versus' }));
+  const c = await Client.join(port, 'Mia', { room: a.room.code });
+  a.send({ t: 'start' });
+  await Promise.all([a, b, c].map((x) => x.phase('question', 1)));
+  c.answer({ type: 'skip' });
+  await a.until(() => a.view!.players[2]!.answered);
+  b.ws.terminate(); // a lost connection: the seat stays
+  await a.until(() => a.view!.players.find((p) => p.name === 'Ben')?.connected === false);
+  expect(a.room.players.map((p) => p.name)).toEqual(['Anna', 'Ben', 'Mia']);
+  c.send({ t: 'leave' }); // for good
+  await a.until(() => a.room.players.every((p) => p.name !== 'Mia'));
+  await a.until(() => !a.view!.players.some((p) => p.name === 'Mia' && p.connected));
+  await a.until(() => a.room.players.length === 2);
+});
