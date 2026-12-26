@@ -247,7 +247,7 @@ describe('local play', () => {
     g.submit({ type: 'text', text: 'zzzz' });
     await phase(g, 'reveal');
     expect(g.turn).toBeNull();
-    expect(g.getView()!.players.map((p) => p.score)).toEqual([1000, 0]);
+    expect(g.getView()!.players.map((p) => p.score)).toEqual([400, 0]);
     g.next();
     await until(() => g.getView()!.round === 2 && g.turn?.waiting === true && g.meId === 'p1');
   });

@@ -2,13 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { GameData } from '../shared/data.ts';
 import { distanceKm } from '../shared/geo.ts';
-import { MINIGAMES } from '../shared/minigames.ts';
+import { MINIGAMES, usualSeconds } from '../shared/minigames.ts';
 import { createRng } from '../shared/rng.ts';
 import { matchesEntity, search } from '../shared/text.ts';
 import { searchPlaces } from '../shared/places.ts';
-import { landmassOf } from '../shared/landmass.ts';
+import { landmassOf, mainPart } from '../shared/landmass.ts';
 import { shortestRoute } from '../shared/path.ts';
-import { byFame, obscurity } from '../shared/fame.ts';
+import { byFame, obscurity, cityObscurity, knownCities, namesakes } from '../shared/fame.ts';
 import { look, outlineTable, usable } from '../scripts/outlines.ts';
 import { OUTLINES } from '../shared/outlines.table.ts';
 import { buildCtx, GameSession, isPlayable, learnDeck } from '../shared/session.ts';
@@ -19,8 +19,9 @@ import { playableTable } from '../scripts/build-playable.ts';
 import { DEFAULT_SURVIVAL, quickDuel } from '../shared/config.ts';
 import { itemCount, learnCount } from '../shared/playable.ts';
 import { LEARN, PLAYABLE } from '../shared/playable.table.ts';
-import { config, panos, players, rightAnswer } from './fixtures/engine.ts';
-import { landmasses, pieceAt, placesByCountry } from './fixtures/landmass.ts';
+import { config, panos, players, rightAnswer, go, secret } from './fixtures/engine.ts';
+import { destination, sectorScore } from '../shared/geo.ts';
+import { FAMOUS_CITIES } from '../shared/famous.ts';
 
 const file = (p: string) => new URL(`../public/data/${p}`, import.meta.url);
 const ready = existsSync(file('world.json'));
@@ -30,8 +31,8 @@ const contexts: Ctx[] = [];
 describe.runIf(ready)('real data', () => {
   const data = new GameData(async p => JSON.parse(readFileSync(file(p), 'utf8')));
   beforeAll(async () => {
-    const [world, allCities, borders] = await Promise.all([data.world(), data.cities(), data.borders()]);
-    const base = { allCities, borders, statDefs: world.statDefs, countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])) };
+    const [world, allCities, borders, land] = await Promise.all([data.world(), data.cities(), data.borders(), data.land()]);
+    const base = { allCities, borders, land, statDefs: world.statDefs, countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])) };
     for (const region of world.regions) {
       if (region.kind === 'country' && !existsSync(file(`sub/${region.country}.json`))) continue;
       const territories = region.kind === 'country' ? (await data.sub(region.country!)).territories : world.countries;
@@ -72,8 +73,8 @@ describe.runIf(ready)('real data', () => {
           const { question: q, solution, grade } = round!;
           expect(JSON.stringify(q).replace('"territoryName":""', '').replace('"pano":""', ''), what).not.toMatch(/undefined|NaN|:""/);
           const right = rightAnswer(q, solution, ctx.allCities);
-          expect(grade(right)?.score, `${what} ${JSON.stringify(right)}`).toBeCloseTo(1, 6);
-          expect(grade(right)!.detail).toBeTruthy();
+          if (game === 'line-city') expect(grade(right)!.score, what).toBeGreaterThanOrEqual(0.8);
+          else expect(grade(right)?.score, `${what} ${JSON.stringify(right)}`).toBeCloseTo(1, 6);
           if ('choices' in q && q.choices) {
             expect(new Set(q.choices.map(c => c.label)).size, what).toBe(q.choices.length);
             expect(q.choices.length, what).toBeGreaterThanOrEqual(Math.min(def.items!(ctx, difficulty).length, 3));
@@ -94,25 +95,6 @@ describe.runIf(ready)('real data', () => {
     expect(slowest).toBeLessThan(1000);
   }, 120_000);
 
-  it('separate landmasses: the table fits the map', async () => {
-    const geo = await data.geo('world');
-    const { borders, allCities } = contexts[0]!;
-    const problems: string[] = [];
-    for (const [country, places] of placesByCountry(borders, allCities)) {
-      const shape = geo.features.find(f => f.id === country);
-      if (!shape) continue;
-      const pieces = landmasses(shape.geometry);
-      // Each real piece must have exactly one name in the table, and the other way round.
-      const nameOf = new Map<number, string>(), pieceOf = new Map<string, number>();
-      for (const { at, what } of places) {
-        const piece = pieceAt(pieces, at), name = landmassOf(country, at);
-        if ((nameOf.get(piece) ?? name) !== name || (pieceOf.get(name) ?? piece) !== piece) problems.push(`${country} ${what} at ${at}: ${name}, piece ${piece} ${pieces[piece]!.box}`);
-        else { nameOf.set(piece, name); pieceOf.set(name, piece); }
-      }
-    }
-    expect(problems).toEqual([]);
-  }, 60_000);
-
   it('routes never jump between separate parts of a country', () => {
     const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!;
     const capital = (id: string) => ctx.cityById.get(ctx.countries.get(id)!.capitalId!)!;
@@ -123,7 +105,7 @@ describe.runIf(ready)('real data', () => {
     expect(via('POL', 'RUS')!.length).toBeGreaterThan(0);
     expect(via('ESP', 'MAR', [])).toBeUndefined();
     const round = GAMES['city-path'].make(ctx, `${capital('GAB').id}|${capital('AGO').id}`, createRng(1), 1)!;
-    expect(round.grade({ type: 'path', ids: ['COG'] })).toMatchObject({ score: 0, detail: expect.stringContaining('cut off') });
+    expect(round.grade({ type: 'path', ids: ['COG'] })).toMatchObject({ score: 0 });
     expect(round.grade({ type: 'path', ids: ['COG', 'COD'] })!.score).toBeGreaterThan(0.9);
   });
 
@@ -185,48 +167,94 @@ describe.runIf(ready)('real data', () => {
     for (const game of ['streetview', 'line-city', 'country-path', 'city-path', 'stat-guess', 'stat-match'] as const) expect(learnCount('europe', game, 1), game).toBeGreaterThanOrEqual(20);
   }, 60_000);
 
-  /** Someone who needs `time` seconds and is right with the chance `right`, whatever is asked. */
-  const survivor = async (seed: number, { time, right }: { time: number; right: number }, over = {}) => {
-    const { countries } = await data.world(), cities = await data.cities();
-    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!, known = new Set(countries.map(t => t.id));
-    const rng = createRng(seed * 7919);
-    let t = 0, correct = 0, late = 0, full = 0;
-    const s = new GameSession({ ...DEFAULT_SURVIVAL, ...over }, players(1), { data, now: () => t, seed });
+  /**
+   * Someone who answers in `pace` times the usual time, give or take 30 %, and is right with the chance `right` at first and `later` from
+   * question `at` on, as the questions get harder. A right pin is 60 to 340 km off and a right figure by some 15 %; a miss is a skip.
+   * Reveals do not count as time.
+   */
+  interface Person { pace: number; right: number; later: number; at: number }
+  const PEOPLE = {
+    newcomer: { pace: 1.15, right: 0.85, later: 0.35, at: 15 }, average: { pace: 1, right: 0.95, later: 0.6, at: 30 }, good: { pace: 0.72, right: 1, later: 0.75, at: 30 },
+    flawless: { pace: 0.57, right: 1, later: 1, at: 1 }, guessing: { pace: 0.12, right: 0.25, later: 0.25, at: 1 },
+  } satisfies Record<string, Person>;
+  const survivor = async (seed: number, { pace, right, later, at }: Person, over = {}) => {
+    const cities = await data.cities(), rng = createRng(seed * 7919);
+    let t = 0, correct = 0, seconds = 0, middle = 0, high = 0, low = 0;
+    const s = new GameSession({ ...DEFAULT_SURVIVAL, ...over }, players(1), { data, now: () => t, seed, resolvePano: panos });
+    const items = watch(s);
     await s.start();
-    const asked: number[] = [];
-    while (s.view().phase === 'question' && asked.length < 1000) {
-      const { question } = s.view(), { solution } = (s as unknown as { round: { solution: Parameters<typeof rightAnswer>[1] } }).round;
-      const id = 'id' in solution && known.has(solution.id) ? solution.id : cities.find(c => ('id' in solution && c.id === solution.id) || ('at' in solution && c.at === solution.at))!.id;
-      asked.push(obscurity(ctx, id));
-      t += 1000 * time * (0.7 + 0.6 * rng.next());
-      s.submit('p1', rng.next() < right ? rightAnswer(question!, solution, cities) : { type: 'skip' }, question!.id);
+    const asked: number[] = [], games: MinigameId[] = [], curve: string[] = [];
+    while (asked.length < 1000) {
+      while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0));
+      if (games.includes('streetview') || s.view().question?.game === 'streetview') await new Promise(r => setTimeout(r, 0));
+      const { phase, question, energy } = s.view(), n = asked.length;
+      if (phase !== 'question' || !question || !energy) break;
+      const { solution } = secret(s), { ctx, key } = items[n]!;
+      asked.push(obscurity(ctx, key)); games.push(question.game);
+      const time = pace * usualSeconds(question, solution) * (0.7 + 0.6 * rng.next()), before = energy.value, used = Math.min(time, before / energy.drainPerSec);
+      for (let i = 0.5; i < 20; i++) { const e = before - (i / 20) * used * energy.drainPerSec; if (e > 80) high += used / 20; else if (e >= 25 && e <= 60) middle += used / 20; }
+      seconds += used; t += 1000 * time;
+      const chance = right + (later - right) * Math.min(1, n / at), off = 0.15 * (2 * rng.next() - 1);
+      const answer: Answer = solution.type === 'point' ? { type: 'point', at: destination(solution.at, 360 * rng.next(), 60 + 280 * rng.next()) }
+        : solution.type === 'number' ? { type: 'number', value: solution.value * (1 + off) } : rightAnswer(question, solution, cities);
+      s.submit('p1', rng.next() >= chance ? { type: 'skip' } : answer, question.id);
       s.tick();
-      const { last, energy } = s.view();
-      if (last?.questionId !== question!.id) break;
+      const end = before - time * energy.drainPerSec, { last, energy: after } = s.view();
+      if (end < 25) low++;
+      curve.push([before, Math.max(0, end), after!.value].map(Math.round).join('>'));
+      if (last?.questionId !== question.id) break;
       if (last.correct) correct++;
-      if (asked.length >= 8) { late++; if (energy!.value >= 97) full++; }
+      go(s);
     }
-    return { seconds: t / 1000, asked, correct, full: late ? full / late : 0 };
+    return { seconds, asked, games, curve, correct, middle: middle / seconds, high: high / seconds, low: low / asked.length };
   };
+  type Item = { ctx: Ctx; game: MinigameId; key: string };
+  /** Everything a session makes up, in the order it is asked. */
+  const watch = (s: GameSession): Item[] => {
+    const items: Item[] = [], inner = s as unknown as { note(i: Item): void }, note = inner.note.bind(s);
+    inner.note = i => { items.push(i); note(i); };
+    return items;
+  };
+  const hardness = ({ ctx, game, key }: Item) => obscurity(ctx, key) + (GAMES[game].extra?.(ctx, key, 1) ?? 0);
+  const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
   const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]!;
 
-  it('survival: a newcomer gets started, a good player is in danger, nobody goes on for ever', async () => {
-    const people = { newcomer: { time: 8, right: 0.5 }, average: { time: 7, right: 0.75 }, good: { time: 5, right: 0.9 }, flawless: { time: 4, right: 1 }, guessing: { time: 0.7, right: 0.25 } };
-    const table: Record<string, { seconds: number; correct: number; full: string }> = {};
-    for (const [name, person] of Object.entries(people)) {
-      const games = [];
-      for (let seed = 1; seed <= 75; seed++) games.push(await survivor(seed, person));
-      table[name] = { seconds: Math.round(median(games.map(g => g.seconds))), correct: median(games.map(g => g.correct)), full: median(games.map(g => g.full)).toFixed(2) };
+  const runs = async (person: Person, n: number, over = {}) => {
+    const all: Awaited<ReturnType<typeof survivor>>[] = [];
+    for (let seed = 1; seed <= n; seed++) all.push(await survivor(seed, person, over));
+    const of = (f: (r: (typeof all)[number]) => number) => Math.round(100 * median(all.map(f))) / 100;
+    return { seconds: Math.round(of(r => r.seconds)), questions: of(r => r.asked.length), correct: of(r => r.correct), middle: of(r => r.middle), high: of(r => r.high), low: of(r => r.low) };
+  };
+
+  it('survival: tense from the first second, but nobody drowns at once or floats for ever', async () => {
+    for (const [setup, over] of [['default', {}], ['all minigames', { minigames: [...MINIGAME_IDS] }]] as const) {
+      const table = {} as Record<keyof typeof PEOPLE, Awaited<ReturnType<typeof runs>>>;
+      for (const name of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) table[name] = await runs(PEOPLE[name], 75, over);
+      console.log(`survival, ${setup}, medians`, JSON.stringify(table));
+      const { newcomer, average, good, flawless, guessing } = table;
+      expect(newcomer.seconds).toBeGreaterThanOrEqual(28); expect(newcomer.seconds).toBeLessThanOrEqual(45);
+      expect(average.seconds).toBeGreaterThanOrEqual(70); expect(average.seconds).toBeLessThanOrEqual(100);
+      expect(good.seconds).toBeGreaterThanOrEqual(110); expect(good.seconds).toBeLessThanOrEqual(150);
+      expect(flawless.seconds).toBeLessThanOrEqual(245);
+      expect(guessing.seconds).toBeLessThan(20);
+      // Between 25 and 60 % most of the time, hardly ever above 80 %, and in every fifth question below 25 %.
+      expect(average.middle).toBeGreaterThan(0.6); expect(average.high).toBeLessThan(0.05); expect(average.low).toBeGreaterThanOrEqual(0.2);
+      expect(good.high).toBeLessThan(0.1); expect(flawless.high).toBeLessThan(0.15);
     }
-    console.log('survival, medians', JSON.stringify(table));
-    const { newcomer, average, good, flawless, guessing } = table as Record<keyof typeof people, (typeof table)[string]>;
-    expect(newcomer.correct).toBeGreaterThanOrEqual(3); expect(newcomer.seconds).toBeGreaterThanOrEqual(45); expect(newcomer.seconds).toBeLessThanOrEqual(65);
-    expect(average.correct).toBeGreaterThanOrEqual(9); expect(average.correct).toBeLessThanOrEqual(12);
-    expect(good.seconds).toBeGreaterThanOrEqual(120); expect(good.seconds).toBeLessThanOrEqual(180);
-    expect(Number(good.full)).toBeLessThanOrEqual(0.25);
-    expect(flawless.seconds).toBeGreaterThanOrEqual(240); expect(flawless.seconds).toBeLessThanOrEqual(305);
-    expect(guessing.seconds).toBeLessThan(25);
-  }, 60_000);
+  }, 120_000);
+
+  it('survival: no minigame alone is a trap or a refuge', async () => {
+    const rows: string[] = [];
+    for (const game of MINIGAME_IDS) {
+      const r = await runs(PEOPLE.average, 40, { minigames: [game] });
+      rows.push(`${game} ${JSON.stringify(r)}`);
+      expect(r.seconds, rows.at(-1)).toBeGreaterThanOrEqual(55); expect(r.seconds, rows.at(-1)).toBeLessThanOrEqual(130);
+      expect(r.high, rows.at(-1)).toBeLessThan(0.05); expect(r.low, rows.at(-1)).toBeGreaterThanOrEqual(0.15);
+      const guess = await runs(PEOPLE.guessing, 15, { minigames: [game] });
+      expect(guess.seconds, `${game} guessing`).toBeLessThan(45);
+    }
+    console.log(`survival, average player, one minigame alone:\n${rows.join('\n')}`);
+  }, 120_000);
 
   it('no place comes back within 15 questions, whatever the minigame, and as late as possible in small pools', async () => {
     const run = async (over: Partial<GameConfig>, seed: number) => {
@@ -243,7 +271,7 @@ describe.runIf(ready)('real data', () => {
         if (q.game === 'city-locate') cities.push(ctx.allCities.find(c => c.at === round.solution.at)!);
         const about = new Set([...ids.filter(id => ctx.all.has(id)), ...cities.map(c => (ctx.region.kind === 'country' ? c.sub! : c.country))]);
         for (const id of about) { gap = Math.min(gap, n - (last.get(id) ?? -Infinity)); last.set(id, n); }
-        s.submit('p1', { type: 'skip' }); if (s.view().phase === 'reveal') s.next('p1');
+        s.submit('p1', { type: 'skip' }); if (s.view().phase === 'reveal') go(s);
         while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0));
       }
       return gap;
@@ -287,19 +315,6 @@ describe.runIf(ready)('real data', () => {
     expect(searchPlaces('germ', regions)).toEqual([{ id: 'DEU' }]);
   });
 
-  it('only on the whole globe the question says which side to look at', async () => {
-    const at = (region: string, game: MinigameId, key: string) => {
-      const c = contexts.find(x => x.region.id === region)!;
-      return (GAMES[game].make({ ...c, config: { ...c.config, options: { ...c.config.options, answerMode: 'map' } } }, key, createRng(1), 1)!.question as { view?: number }).view;
-    };
-    for (const game of ['territory-click', 'flag-name'] as const) {
-      expect([at('world', game, 'BRA'), at('world', game, 'FRA'), at('world', game, 'JPN'), at('world', game, 'NZL')]).toEqual([0, 1, 2, 2]);
-      expect(at('europe', game, 'FRA')).toBeUndefined();
-    }
-    const paris = (await data.cities()).find(c => c.capitalOf.includes('FRA'))!.id;
-    expect(at('world', 'city-locate', paris)).toBe(1); expect(at('europe', 'city-locate', paris)).toBeUndefined();
-  });
-
   it('naming the country is no answer to what its capital is', () => {
     const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!;
     for (const id of GAMES['capital-name'].items!(ctx, 1)) {
@@ -309,15 +324,97 @@ describe.runIf(ready)('real data', () => {
   });
 
   it('survival gets harder all the way', async () => {
-    const o: number[][] = Array.from({ length: 6 }, () => []);
-    for (let seed = 1; seed <= 60; seed++) (await survivor(seed, { right: 1, time: 1 })).asked.slice(0, 48).forEach((a, i) => o[Math.floor(i / 8)]!.push(a));
-    const mean = o.map(x => x.reduce((a, b) => a + b, 0) / x.length);
-    console.log('survival, how little known by eights:', mean.map(x => x.toFixed(2)).join(' '));
-    expect(mean[0]).toBeLessThan(0.15);
-    for (let i = 1; i < 5; i++) expect(mean[i]).toBeGreaterThan(mean[i - 1]! + 0.03);
+    const o: number[][] = Array.from({ length: 6 }, () => []), levels: Record<1 | 2 | 3, number>[] = Array.from({ length: 40 }, () => ({ 1: 0, 2: 0, 3: 0 }));
+    for (let seed = 1; seed <= 60; seed++) {
+      (await survivor(seed, PEOPLE.flawless)).asked.slice(0, 48).forEach((a, i) => o[Math.floor(i / 8)]!.push(a));
+      const all = await survivor(seed, PEOPLE.flawless, { minigames: MINIGAME_IDS.filter(g => ['territory-name', 'flag-name', 'outline-name', 'city-locate', 'stat-guess'].includes(g)) });
+      all.games.slice(0, 40).forEach((g, i) => levels[i]![MINIGAMES[g].level]++);
+      for (const x of all.asked.slice(0, 5)) expect(x).toBeLessThan(0.15);
+    }
+    const share = (from: number, to: number, l: 1 | 2 | 3) => levels.slice(from, to).reduce((n, x) => n + x[l], 0) / (60 * (to - from));
+    expect(share(0, 5, 1)).toBe(1);
+    expect(share(5, 12, 2)).toBeGreaterThan(0.25); expect(share(0, 12, 3)).toBe(0);
+    expect(share(25, 40, 3)).toBeGreaterThan(0.3); expect(share(25, 40, 1)).toBeLessThan(0.3);
+    // Only hard games chosen: they start with the best-known places.
+    for (let seed = 1; seed <= 10; seed++) expect((await survivor(seed, PEOPLE.flawless, { minigames: ['outline-name'] })).asked[0]).toBeLessThan(0.2);
+    const eights = o.map(mean);
+    console.log('survival, how little known by eights:', eights.map(x => x.toFixed(2)).join(' '));
+    expect(eights[0]).toBeLessThan(0.15);
+    for (let i = 1; i < 4; i++) expect(eights[i]).toBeGreaterThan(eights[i - 1]! + 0.03);
     const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!, rank = [...byFame(ctx, ctx.pool.map(t => t.id)).keys()];
     expect(rank.indexOf('FRA')).toBeLessThan(25); expect(rank.indexOf('TKL')).toBeGreaterThan(200);
   }, 60_000);
+
+  it.each(['survival', 'versus', 'learn'] as const)('%s: easy first, then harder, in every minigame', async mode => {
+    const rows: string[] = [];
+    for (const game of MINIGAME_IDS) for (const region of ['world', 'europe']) {
+      const thirds: number[][] = [[], [], []];
+      for (let seed = 1; seed <= 12; seed++) {
+        const s = new GameSession(config({ mode, minigames: [game], regions: [region], tier: 2, rounds: 15 }), players(1), { data, now: () => 0, seed, resolvePano: panos });
+        const watched = watch(s);
+        await s.start();
+        for (let i = 0; mode !== 'learn' && i < 30 && s.view().phase !== 'finished'; i++) {
+          while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0));
+          const { round } = s as unknown as { round: { solution: Parameters<typeof rightAnswer>[1] } };
+          s.submit('p1', mode === 'survival' ? rightAnswer(s.view().question!, round.solution, await data.cities()) : { type: 'skip' });
+          go(s);
+        }
+        const { current, queue } = (s as unknown as { learn: { current: Item; queue: Item[] } }).learn;
+        const items = mode === 'learn' ? [current, ...queue] : watched;
+        items.forEach((x, i) => thirds[Math.floor((3 * i) / items.length)]!.push(hardness(x)));
+      }
+      const [a, b, c] = thirds.map(mean) as [number, number, number];
+      rows.push(`${region} ${game} ${[a, b, c].map(x => x.toFixed(2)).join(' ')}`);
+      expect(b, rows.at(-1)).toBeGreaterThan(a); expect(c, rows.at(-1)).toBeGreaterThan(b);
+    }
+    console.log(`${mode}, how little known by thirds:\n${rows.join('\n')}`);
+  }, 60_000);
+
+  it('the first cities are world-famous, not mostly capitals, and not neighbours', async () => {
+    let capitals = 0, all = 0;
+    const names = new Set<string>();
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = new GameSession(config({ mode: 'versus', rounds: 10, minigames: ['city-locate'], tier: 2 }), players(1), { data, now: () => 0, seed });
+      const items = watch(s);
+      await s.start();
+      for (let i = 0; i < 9; i++) { s.submit('p1', { type: 'skip' }); go(s); }
+      const cities = items.map(i => i.ctx.cityById.get(i.key)!);
+      cities.slice(0, 5).forEach(c => { all++; names.add(c.name); if (c.capitalOf.includes(c.country)) capitals++; expect(cityObscurity(items[0]!.ctx, c), c.name).toBeLessThan(0.3); });
+      cities.forEach((c, i) => cities.slice(0, i).forEach(o => expect(distanceKm(c.at, o.at), `${c.name} ${o.name}`).toBeGreaterThan(150)));
+    }
+    console.log('first cities:', [...names].join(', '), `(${Math.round((100 * capitals) / all)}% capitals)`);
+    expect(capitals / all).toBeLessThan(0.36);
+    // Fame, not size.
+    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 2)!, order = knownCities(ctx, 3).map(c => c.name);
+    for (const known of ['Venice', 'San Francisco', 'Barcelona', 'Munich', 'Las Vegas']) for (const big of ['Surat', 'Shijiazhuang', 'Foshan', 'Kano']) expect(order.indexOf(known), `${known} ${big}`).toBeLessThan(order.includes(big) ? order.indexOf(big) : order.length);
+    for (const f of FAMOUS_CITIES.trim().split(/[|\n]/)) expect(ctx.allCities.some(c => c.country === f.slice(0, 3) && c.name === f.slice(4).trim()), f).toBe(true);
+  });
+
+  it('a city is only asked if its name says which one', () => {
+    const at = (id: string) => contexts.find(c => c.region.id === id && c.config.tier === (c.region.kind === 'country' ? 1 : 3))!;
+    const asked = (id: string) => GAMES['city-locate'].items!(at(id), 3).map(x => at(id).cityById.get(x)!);
+    const world = asked('world').map(c => c.name);
+    for (const n of ['Birmingham', 'Córdoba', 'Valencia', 'San José', 'Santiago', 'Hyderabad', 'Cartagena', 'Tripoli', 'León']) expect(world, n).not.toContain(n);
+    for (const n of ['Paris', 'London', 'Athens', 'Alexandria', 'Vancouver', 'Kansas City']) expect(world, n).toContain(n);
+    expect(asked('europe').map(c => c.name)).toEqual(expect.arrayContaining(['Birmingham', 'Córdoba', 'Valencia']));
+    expect(asked('USA').map(c => `${c.name} ${c.sub}`).filter(n => /^(Columbus|Aurora|Arlington) /.test(n))).toEqual([]);
+    // London cannot be left out, so London in Canada is no miss; the middle of nowhere is.
+    const ctx = at('world'), london = asked('world').find(c => c.name === 'London')!, other = namesakes(ctx, london)[0]!;
+    const { grade } = GAMES['city-locate'].make(ctx, london.id, createRng(1), 1)!;
+    expect(grade({ type: 'point', at: other.at })).toMatchObject({ score: 1, detail: expect.stringContaining('other London') });
+    expect(grade({ type: 'point', at: [other.at[0], other.at[1] + 30] })!.score).toBeLessThan(0.1);
+    expect(grade({ type: 'point', at: london.at })).toMatchObject({ score: 1 });
+  });
+
+  it('on the line: known cities close to it, over land', () => {
+    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 1)!, rng = createRng(5);
+    for (const difficulty of [1, 2, 3] as const) for (let i = 0; i < 40; i++) {
+      const key = GAMES['line-city'].draw!(ctx, rng, difficulty, i / 40)!, { question } = GAMES['line-city'].make(ctx, key, rng, difficulty)!;
+      if (question.game !== 'line-city') throw new Error();
+      const near = knownCities(ctx, 3).filter(c => sectorScore(question, c.at).score > 0.65);
+      expect(near.length, key).toBeGreaterThanOrEqual(3);
+    }
+  });
 
   it('whatever the table offers starts, whatever it does not is an error', async () => {
     const { regions } = await data.world();
@@ -338,27 +435,30 @@ describe.runIf(ready)('real data', () => {
     }
   });
 
-  it('border hop never needs an exclave', () => {
+  it('border hop: separate parts of a country count separately', () => {
     const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 2)!;
-    const make = (key: string) => GAMES['country-path'].make(ctx, key, createRng(1), 1);
-    expect(make('CHN|DEU')).toBeNull(); // two by way of Kaliningrad, three on foot
-    expect((make('CHN|SVK')!.solution as { ids: string[] }).ids).toEqual(['RUS', 'UKR']);
-    for (const c of contexts.filter(x => x.region.kind !== 'country')) for (const difficulty of [1, 2, 3] as const) {
-      for (const key of GAMES['country-path'].every!(c, difficulty)) {
-        const [from, to] = key.split('|') as [string, string];
-        expect(new Set([from, to])).not.toEqual(new Set(['RUS', 'DEU']));
-      }
-      for (const key of GAMES['country-path'].every!(c, difficulty).slice(0, 150)) {
+    const make = (key: string) => GAMES['country-path'].make(ctx, key, createRng(1), 1)!;
+    const best = (key: string) => (make(key).solution as { ids: string[] }).ids, score = (key: string, ...ids: string[]) => make(key).grade({ type: 'path', ids })!.score;
+    // Russia touches Poland only at Kaliningrad, Angola the Republic of the Congo only at Cabinda, Spain Morocco only at Ceuta and Melilla.
+    expect(best('CHN|SVK')).toEqual(['RUS', 'UKR']);
+    expect(best('KAZ|POL')).toHaveLength(2); expect(score('KAZ|POL', 'RUS')).toBe(0); expect(score('KAZ|POL', 'RUS', 'BLR')).toBe(1);
+    expect(best('CHN|DEU')).toHaveLength(3); expect(score('CHN|DEU', 'RUS', 'POL')).toBe(0); expect(score('CHN|DEU', 'RUS', 'UKR', 'POL')).toBe(1);
+    // Both parts of Russia: one country, but the way between them goes over others.
+    expect(score('CHN|DEU', 'RUS', 'LVA', 'LTU', 'POL')).toBeCloseTo(3 / 4);
+    expect(best('GAB|AGO')).toEqual(['COG', 'COD']); expect(score('GAB|AGO', 'COG')).toBe(0);
+    for (const c of contexts) for (const difficulty of [1, 2, 3] as const) {
+      const keys = GAMES['country-path'].every!(c, difficulty);
+      for (const key of keys) for (const id of key.split('|')) expect(mainPart(id), key).not.toBeNull();
+      for (const key of keys.slice(0, 150)) {
         const r = GAMES['country-path'].make(c, key, createRng(1), difficulty);
         expect(r, key).not.toBeNull();
-        const { ids } = r!.solution as { ids: string[] }, stops = [key.split('|')[0]!, ...ids, key.split('|')[1]!].join('>');
+        const { ids } = r!.solution as { ids: string[] };
         expect(ids).toHaveLength((r!.question as { optimal: number }).optimal);
-        expect(stops).not.toMatch(/RUS>(POL|LTU)|(POL|LTU)>RUS|AGO>COG|COG>AGO|ESP>MAR|MAR>ESP|AZE>TUR|TUR>AZE/);
+        expect(r!.grade({ type: 'path', ids })!.score, key).toBe(1);
+        if (ids.length > 1) for (const id of ids) expect(r!.grade({ type: 'path', ids: ids.filter(x => x !== id) })!.score, `${key} without ${id}`).toBe(0);
       }
     }
-    // A player may still use one: plain adjacency counts, and is not punished.
-    const r = make('CHN|POL') ?? make('CHN|SVK')!;
-    expect(r.grade({ type: 'path', ids: ['RUS', 'POL'] })!.score).toBe(1);
+    expect(mainPart('MYS')).toBeNull(); expect(mainPart('IDN')).toBeNull();
   });
 
   it('questions do not contain their answer', () => {
@@ -396,7 +496,7 @@ describe.runIf(ready)('real data', () => {
   it('no table of stats can be calculated from itself', () => {
     const rng = createRng(3);
     for (const ctx of contexts) for (const difficulty of [1, 2, 3] as const) for (let i = 0; i < 15; i++) {
-      const stats = GAMES['stat-match'].draw!(ctx, rng, difficulty)?.split('|')[0]!.split(',') ?? [];
+      const stats = GAMES['stat-match'].draw!(ctx, rng, difficulty, rng.next())?.split('|')[0]!.split(',') ?? [];
       for (const set of [['population', 'area', 'density'], ['gdp', 'population', 'gdpPerCapita']]) expect(set.every(x => stats.includes(x)), stats.join()).toBe(false);
     }
   });

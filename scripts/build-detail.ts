@@ -66,8 +66,8 @@ const levels = (mid: Topo, deep: Topo, spots: Box[], deepError: number): Level[]
   { minZoom: 8, maxError: deepError, net: net(deep), unit: (b) => (spots.some((s) => s[0] <= b[2] && s[2] >= b[0] && s[1] <= b[3] && s[3] >= b[1]) ? 1e-5 : 5e-5), size: MID_SIZE / 2 },
 ];
 const wide = (t: Territory): Box => (t.bbox[0] <= t.bbox[2] ? t.bbox : [-180, t.bbox[1], 180, t.bbox[3]]);
-/** Nunavut holds the islets along the shores of Hudson Bay; strips of tidal land make it touch these two on the map only. */
-const NOT_TOUCHING = new Set(['CA-NU|CA-ON', 'CA-NU|CA-QC']);
+/** Nunavut holds the islets along the shores of Hudson Bay; strips of tidal land make it touch these two on the map only. Hiroshima and Ehime share an islet. */
+const NOT_TOUCHING = new Set(['CA-NU|CA-ON', 'CA-NU|CA-QC', 'JP-34|JP-38']);
 /** Natural Earth misses real neighbours (Oslo's shape kept Akershus and Buskerud apart) and has some that ended with a border change. */
 function neighbours(country: string, deep: Topo, ids: Set<string>): Map<string, string[]> {
   const out = new Map<string, string[]>();

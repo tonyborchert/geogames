@@ -27,15 +27,13 @@ export interface Limits {
   emptyRoomMs: number;
   /** A room where nobody has done anything is closed after this. */
   idleRoomMs: number;
-  /** The next question starts by itself this long after a reveal. */
-  autoNextMs: number;
   /** An untimed question stays open at least this long before those who answered may move on without the others. */
   skipWaitingMs: number;
 }
 export const DEFAULT_LIMITS: Limits = {
   maxPlayers: 16, maxRooms: 200, hostGraceMs: 10_000, roundGraceMs: 8_000, playerGraceMs: 120_000,
   seatSafeMs: 30_000, maxSeatsPerIp: 8,
-  emptyRoomMs: 5 * 60_000, idleRoomMs: 2 * 3600_000, autoNextMs: 12_000, skipWaitingMs: 10_000,
+  emptyRoomMs: 5 * 60_000, idleRoomMs: 2 * 3600_000, skipWaitingMs: 10_000,
 };
 
 /** Close codes the client understands: do not reconnect after these. */
@@ -64,7 +62,6 @@ class Room {
   lastActive = Date.now();
   emptySince: number | null = null;
   private view: SessionView | null = null;
-  private revealAt: { round: number; at: number } | null = null;
   private askedAt: { id: string; at: number } | null = null;
   private queued = false;
   private dead = false;
@@ -222,7 +219,6 @@ class Room {
     if (this.session) this.session.onChange = null;
     this.session = null;
     this.view = null;
-    this.revealAt = null;
   }
 
   /** Several changes in one go become one message. */
@@ -243,8 +239,6 @@ class Room {
     if (view.phase !== 'finished') delete view.history;
     this.view = view;
     if (view.phase === 'question' && view.question && this.askedAt?.id !== view.question.id) this.askedAt = { id: view.question.id, at: this.now() };
-    if (view.phase !== 'reveal') this.revealAt = null;
-    else if (this.revealAt?.round !== view.round) this.revealAt = { round: view.round, at: this.now() };
     return view;
   }
 
@@ -259,11 +253,6 @@ class Room {
     this.clock += t - this.lastTick;
     this.lastTick = t;
     this.session?.tick();
-    if (this.revealAt && this.clock - this.revealAt.at >= this.limits.autoNextMs) {
-      this.revealAt = null;
-      // Nobody waits for the dropped here, grace period or not.
-      for (const m of this.members) if (m.conn) this.session?.next(m.info.id); else this.session?.setConnected(m.info.id, false);
-    }
     const now = Date.now();
     for (const m of [...this.members]) {
       if (m.conn) continue;

@@ -1,46 +1,39 @@
 import type { LngLat } from './types.ts';
-
-type Box = [west: number, south: number, east: number, north: number];
+import { LINKS, PARTS, UNCLEAR } from './landmass.table.ts';
 
 /**
- * Parts of countries that cannot be reached over land from the rest of the country, as boxes. Routes run straight through a country,
- * so without this they would jump from Cabinda to Luanda or from Melilla to Madrid. Anything outside the boxes is the main part.
- *
- * Found from the map geometry: parts more than 5 km of water or foreign land away that hold a border point, a capital or a big city.
- * tests/engine-data.test.ts recomputes that and fails when this table no longer fits. The first matching box wins.
+ * Territories in parts that hang together only across water or foreign land: Russia and Kaliningrad, the United States and Alaska, Bremen
+ * and Bremerhaven. "RUS" stands for the main part, "RUS/1" for the next one. Found from the map's outlines by scripts/build-parts.ts:
+ * a part counts when it touches somebody; water up to 1.5 km does not separate; islands that border nobody belong to the part they lie beside.
  */
-const DETACHED: Record<string, Box[][]> = {
-  AGO: [[[11.9, -5.8, 13.2, -4.3]]], // Cabinda
-  ARG: [[[-68.8, -55.2, -65, -52.5]]], // Tierra del Fuego
-  ARM: [[[45.47, 40.59, 45.57, 40.67]]], // Artsvashen
-  AZE: [[[44.7, 38.8, 45.85, 39.8], [45.85, 38.8, 46.2, 39.4]]], // Nakhchivan
-  BRN: [[[115.01, 4.2, 115.4, 5]]], // Temburong
-  CHN: [[[108.5, 18.1, 111.1, 20.17]], [[121.95, 29.86, 122.45, 30.2]]], // Hainan, Zhoushan
-  DNK: [[[10.97, 54.5, 12.7, 56.2]]], // Zealand
-  ESP: [[[-5.4, 35.8, -5.25, 35.95]], [[-3, 35.2, -2.9, 35.4]], [[2.3, 39.2, 3.5, 40]]], // Ceuta, Melilla, Mallorca
-  GBR: [[[-8.2, 54, -5.4, 55.3]]], // Northern Ireland
-  // Batam, Nunukan, Sumatra, Java, Sulawesi, Papua, Timor, Lombok and Sumbawa; Borneo is the main part.
-  IDN: [
-    [[103.8, 0.9, 104.2, 1.2]], [[117.55, 3.96, 117.95, 4.18]], [[95.1, -5.95, 106.15, 5.7]], [[105.2, -8.9, 115.75, -5.87]],
-    [[118.7, -5.75, 125.4, 1.8]], [[130.4, -9.2, 141.1, -0.3]], [[123.3, -10.4, 125.2, -8.9]], [[115.8, -9, 116.8, -8.1]],
-  ],
-  KOR: [[[126.1, 33.1, 127, 33.6]]], // Jeju
-  MWI: [[[34.5, -12.15, 34.8, -11.95]]], // Likoma
-  MYS: [[[100, 1.2, 104.4, 6.8]]], // the peninsula; Borneo is the main part
-  OMN: [[[56.2, 25.18, 56.36, 25.35]], [[56.05, 25.58, 56.5, 26.4]]], // Madha, Musandam
-  PSE: [[[34.1, 31.2, 34.6, 31.6]]], // Gaza
-  RUS: [[[19.5, 54.3, 22.9, 55.35]]], // Kaliningrad
-  TJK: [[[70.48, 39.76, 70.7, 39.9]]], // Vorukh
-  TLS: [[[124, -9.55, 124.5, -9.15]]], // Oecusse
-  TZA: [[[39.17, -6.5, 39.6, -5.7]]], // Zanzibar
-  USA: [[[-180, 51, -129.9, 72]]], // Alaska
-  UZB: [[[70.93, 39.86, 71.23, 40.16]], [[71.66, 39.89, 71.8, 40]]], // Sokh, Shohimardon
-};
+const boxesOf = (id: string) => (Object.hasOwn(PARTS, id) ? PARTS[id]! : null);
 
-const within = ([x, y]: LngLat, [w, s, e, n]: Box) => x >= w && x <= e && y >= s && y <= n;
+/** Part of the territory in which a place of it lies. Holds for all outlines the map draws, also those cut at the edge of a map cell. */
+export function landmassOf(id: string, [x, y]: LngLat): string {
+  const i = boxesOf(id)?.findIndex(boxes => boxes.some(b => x >= b[0]! && x <= b[2]! && y >= b[1]! && y <= b[3]!)) ?? -1;
+  return i < 0 ? id : `${id}/${i + 1}`;
+}
 
-/** Name of the connected piece of land a point of this country lies on, e.g. "RUS" or "RUS/1" for Kaliningrad. */
-export function landmassOf(country: string, at: LngLat): string {
-  const i = (Object.hasOwn(DETACHED, country) ? DETACHED[country]! : []).findIndex(boxes => boxes.some(b => within(at, b)));
-  return i < 0 ? country : `${country}/${i + 1}`;
+/** All parts, the main one first. */
+export const partsOf = (id: string): string[] => [id, ...(boxesOf(id) ?? []).map((_, i) => `${id}/${i + 1}`)];
+export const countryOf = (part: string): string => { const i = part.indexOf('/'); return i < 0 ? part : part.slice(0, i); };
+
+const unclear = new Set(UNCLEAR.split(' '));
+/** The part where ways start and end, or null when none is clearly the main one (Malaysia, Indonesia). */
+export const mainPart = (id: string): string | null => (unclear.has(id) ? null : id);
+
+/** part → neighbouring territory → its parts that touch. */
+const touching = new Map<string, Map<string, string[]>>();
+for (const link of LINKS.split(' ')) {
+  const [a, b] = link.split('|') as [string, string];
+  for (const [x, y] of [[a, b], [b, a]] as const) {
+    const m = touching.get(x) ?? new Map<string, string[]>(), id = countryOf(y);
+    touching.set(x, m.set(id, [...(m.get(id) ?? []), y]));
+  }
+}
+
+/** Parts that touch this part. `neighborsOf` gives the neighbours of whole territories and may leave some out. */
+export function partNeighbors(part: string, neighborsOf: (id: string) => readonly string[]): string[] {
+  const id = countryOf(part), split = !!boxesOf(id);
+  return neighborsOf(id).flatMap(n => (split || boxesOf(n) ? touching.get(part)?.get(n) ?? [] : n));
 }

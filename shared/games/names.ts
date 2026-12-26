@@ -1,9 +1,11 @@
 import type { Answer, City, Territory } from '../types.ts';
+import { cityObscurity } from '../fame.ts';
 import { outlineLevel } from '../outlines.ts';
 import { matchesEntity, matchesName, normalize, sameName } from '../text.ts';
-import { choices, flagTwin, namesOf, type Ctx, remember, type GameDef, type Grade, viewFor } from './common.ts';
+import { choices, flagTwin, namesOf, type Ctx, remember, type GameDef, type Grade } from './common.ts';
 
-const found = (score: 0 | 1, detail: string): Grade => ({ score, detail });
+/** Right or wrong says it all. */
+const found = (ok: boolean): Grade => ({ score: ok ? 1 : 0, detail: '' });
 const territoryChoice = (t: Territory) => ({ id: t.id, label: t.name });
 
 /** Judges a typed, chosen or clicked territory. `offered` limits ids to the choices shown. */
@@ -12,12 +14,12 @@ function gradeTerritory(ctx: Ctx, target: Territory, answer: Answer, accept: 'ty
     if (answer.type !== 'text') return null;
     const candidates = [...ctx.all.values()];
     const ok = candidates.some(t => right(t.id) && matchesEntity(answer.text, namesOf(t), candidates.filter(o => o !== t).map(namesOf)));
-    return found(ok ? 1 : 0, ok ? target.name : `“${answer.text}”`);
+    return found(ok);
   }
   if (answer.type !== 'territory' || (accept !== 'any' && !accept.has(answer.id))) return null;
   const picked = ctx.all.get(answer.id) ?? ctx.countries.get(answer.id);
   if (!picked) return null;
-  return right(picked.id) ? found(1, picked.name) : found(0, `That is ${picked.name}`);
+  return found(right(picked.id));
 }
 
 const flagged = (ctx: Ctx) => ctx.pool.filter(t => t.flag);
@@ -32,7 +34,7 @@ export const flagName: GameDef = {
     const options = answerMode === 'choice' ? choices(ctx, t, flagged(ctx), rng, difficulty, territoryChoice, true) : undefined;
     const accept = answerMode === 'type' ? 'type' : options ? new Set(options.map(c => c.id)) : 'any';
     return {
-      question: { game: 'flag-name', flag: t.flag, answerMode, ...(options && { choices: options }), ...(answerMode === 'map' && viewFor(ctx, t.center)) },
+      question: { game: 'flag-name', flag: t.flag, answerMode, ...(options && { choices: options }) },
       solution: { type: 'territory', id: t.id, name: t.name },
       label: t.name,
       grade: a => gradeTerritory(ctx, t, a, accept, id => id === t.id || flagTwin(id, t.id)),
@@ -58,6 +60,7 @@ export const territoryName: GameDef = {
 
 /** Which places can be told by their outline: see scripts/outlines.ts for the rule. Easy starts with the big and striking ones. */
 export const outlineName: GameDef = {
+  extra: (_ctx, key) => 0.3 * outlineLevel(key),
   items(ctx, difficulty) {
     const level = (t: Territory) => outlineLevel(t.id);
     const usable = ctx.pool.filter(t => level(t) > 0);
@@ -78,7 +81,7 @@ export const territoryClick: GameDef = {
   make(ctx, key) {
     const t = ctx.all.get(key);
     return t ? {
-      question: { game: 'territory-click', name: t.name, borders: ctx.config.options.borders, ...viewFor(ctx, t.center) },
+      question: { game: 'territory-click', name: t.name, borders: ctx.config.options.borders },
       solution: { type: 'territory', id: t.id, name: t.name },
       label: t.name,
       grade: a => gradeTerritory(ctx, t, a, 'any'),
@@ -128,6 +131,8 @@ const alsoCapital = (t: Territory) => (Object.hasOwn(ALSO_CAPITAL, t.id) ? ALSO_
 
 export const capitalName: GameDef = {
   items: ctx => atLeast(2, withCapital(ctx)).map(t => t.id),
+  // Everybody knows Australia, but not Canberra.
+  extra: (ctx, key) => { const c = capitalOf(ctx, ctx.all.get(key)!); return c ? cityObscurity(ctx, c) : 0; },
   make(ctx, key, rng, difficulty) {
     const t = ctx.all.get(key), city = t && capitalOf(ctx, t);
     if (!t || !city) return null;
@@ -145,12 +150,10 @@ export const capitalName: GameDef = {
           if (a.type !== 'text') return null;
           // The data lists "Paraguay" as another name of Asunción; repeating the question is no answer.
           const names = namesOf(city).filter(n => !sameName(n, t.name) || city.name.startsWith(t.name));
-          if (matchesEntity(a.text, names, others)) return found(1, city.name);
-          const also = alsoCapital(t).find(name => matchesName(a.text, [name]));
-          return also ? found(1, `${also} counts too; marked is ${city.name}`) : found(0, `“${a.text}”`);
+          return found(matchesEntity(a.text, names, others) || alsoCapital(t).some(name => matchesName(a.text, [name])));
         }
         const picked = a.type === 'territory' && options.find(c => c.id === a.id);
-        return picked ? found(picked.id === city.id ? 1 : 0, picked.label) : null;
+        return picked ? found(picked.id === city.id) : null;
       },
     };
   },

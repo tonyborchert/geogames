@@ -39,14 +39,14 @@ Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rou
 
 **What a score earns.** In graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) everything is smooth, with a last jump for near-perfect answers (`curve`). Points follow it directly. Energy uses it from a score of 0.15 up; 0.08 to 0.15 earns nothing, and only below that (a wild guess), or for a skip or no answer, it costs. Where hardly anybody is exact (Where am I?, Pin the city, On the line, Figures) a perfect answer wins 1.4 times the usual plus, a good one about the usual. Shown as perfect from 0.9, good from 0.5, fair from 0.08, else miss. The other games are right or wrong.
 
-**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `levelMix` in `shared/session.ts`. T is the usual time, n how long the run has been, counted in questions of 5.5 s:
+**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `levelMix` in `shared/session.ts`. T is the usual time, n how long the run has been: each question adds `(T / 5.5)^1.5`, so 1 for a quick one:
 - the run starts at 60 of 100
-- the drain takes `24.5 * (T / 5.5)^0.4 * (1 + 0.03 n)` in the time T: idle, the first question ends the run after 12 to 14 s (longer in slow minigames), after 40 questions in 6
-- a miss or skip costs 5 on top
+- the drain takes `24.5 * (T / 5.5)^0.4 * (1 + (n / 40)^1.4)` in the time T: idle, the first question ends the run after 12 to 14 s (longer in slow minigames), at n = 40 in half of that
+- a miss or skip costs 6 on top
 - an answer wins `1 - exp(-0.54 * (T / 5.5)^0.4 * boost * share)` of what is missing, `share` being what its score earns: low bars recover fast, full ones cannot be hoarded
 - boosts: 1.15, 1.3, 1.5 from 3, 5, 8 in a row
 
-Medians of 75 simulated runs with the default setup (tests/engine-data.test.ts; pace as a share of the usual time, reveals not counted). Newcomer (pace 1.15, right 85 % at first, 35 % from question 15): 35 s. Average (pace 1, 95 → 60 % by question 30): 74 s, 71 % of the time between 25 and 60, never above 80, every fourth question ends below 25. Good (0.72, 100 → 75 %): 1:45. Never wrong and quick (0.57): 3:53. Guessing one of four blindly: 15 s. One minigame alone carries the average player 77 to 125 s.
+Medians of 75 simulated runs with the default setup (tests/engine-data.test.ts; pace as a share of the usual time, reveals not counted). Newcomer (pace 1.15, right 85 % at first, 35 % from question 15): 38 s. Average (pace 1, 95 → 60 % by question 30): 82 s, two thirds of the time between 25 and 60, never above 80, almost every fourth question ends below 25. Good (0.72, 100 → 75 %): 1:53, with all minigames 2:05. Never wrong and quick (0.57): 3:43. Guessing one of four blindly: 13 s. One minigame alone carries the average player 85 to 125 s.
 
 **The solution** is shown after every question in every mode, whatever ended it, and moves on by itself (`REVEAL_MS`): 1 s when right in survival and Learn, else 2 s; 3 s for routes, Match up and versus with several players (2 s when right in survival and Learn); half a second more when the energy is gone. `next()` goes on earlier, not in the first 300 ms, online once everybody connected has called it. In Learn the client can `hold(true)` it until `next()`. Stopping during a question shows its solution as well.
 
@@ -80,7 +80,7 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 | stat-guess | guess the figure | ratio error r = max/min: `clamp(1 - ln(r)/ln(4))`; bounded stats (%, years) use absolute error over the pool's spread |
 | stat-match | table of stats, match rows to countries | share of rows correct |
 
-**country-path colours.** Start and end have two colours (yellow, blue). A named country connected (through named countries) to the start or end takes that colour; one connected to neither is grey. When both ends join, the puzzle is solved and submits. No coastline or other borders are ever drawn.
+**country-path colours.** Start and end have two colours (yellow, blue). A named country connected (through named countries) to the start or end takes that colour; one connected to neither is grey. Separate parts of a country (Kaliningrad) count each by itself, see "Fourth pass", point 24. When both ends join, the puzzle is solved and submits. No coastline or other borders are ever drawn.
 
 **line-city sector.** The angle is seen from the origin city; `sectorScore` in `shared/geo.ts` gives angle and score, and the colour of the fan. Only directions that run mostly over inhabited land with several known cities within 8 degrees are asked.
 

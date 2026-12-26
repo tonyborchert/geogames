@@ -1,54 +1,30 @@
 import type { City, Territory } from '../types.ts';
 import { distanceKm } from '../geo.ts';
-import { connection, shortestRoute, stepsFrom } from '../path.ts';
-import { landmassOf } from '../landmass.ts';
+import { connection, fewestSteps, hopsFrom, shortestRoute } from '../path.ts';
+import { countryOf, landmassOf, mainPart } from '../landmass.ts';
 import { hashString } from '../rng.ts';
+import { byFame, pickNear, worldObscurity } from '../fame.ts';
 import { capitalOf } from './names.ts';
 import { bigCities } from './places.ts';
 import { clamp01, formatKm, remember, type Ctx, type Difficulty, type GameDef } from './common.ts';
 
 /** How many territories lie between the two ends. */
-const BETWEEN: Record<Difficulty, [number, number]> = { 1: [2, 3], 2: [2, 5], 3: [4, 8] };
+const BETWEEN: Record<Difficulty, [number, number]> = { 1: [2, 3], 2: [2, 5], 3: [4, 6] };
 
 /**
  * Which territories count: every one in the data, of any tier, may be named and used, inside the region or not.
  * Puzzles however are only picked when the best answer needs nothing more obscure than a sovereign state
  * (or the configured tier), so Western Sahara is allowed but never required in a normal game.
+ * Separate parts of a territory count separately, see landmass.ts: Russia links China to Poland only by way of another country.
  */
 const neighborsIn = (all: Map<string, Territory>, maxTier = 3) => (id: string) =>
   (all.get(id)?.neighbors ?? []).filter(n => (all.get(n)?.tier ?? 9) <= maxTier);
 const knownTier = (ctx: Ctx) => Math.max(2, ctx.config.tier);
 
-/**
- * Territories split into the parts one can walk within, see landmass.ts. By plain adjacency Russia links China to Poland, but only
- * through Kaliningrad. Puzzles are built on this stricter net; a player's own route counts by plain adjacency.
- * Only a country's main part and the one with its capital take part. Subdivisions have no such data and stay whole.
- */
-interface Net { parts(id: string): string[]; next(part: string): string[]; owner(part: string): string }
-const landNet = (ctx: Ctx): Net => remember(ctx, 'landNet', () => {
-  if (ctx.region.kind === 'country') return { parts: id => [id], next: neighborsIn(ctx.all), owner: id => id };
-  const links = new Map<string, Set<string>>(), owner = new Map<string, string>(), parts = new Map<string, string[]>();
-  for (const t of ctx.all.values()) {
-    const capital = capitalOf(ctx, t);
-    parts.set(t.id, [...new Set([t.id, capital ? landmassOf(t.id, capital.at) : t.id])]);
-    for (const p of parts.get(t.id)!) { owner.set(p, t.id); links.set(p, new Set()); }
-  }
-  for (const [key, points] of Object.entries(ctx.borders)) {
-    const [a, b] = key.split('|') as [string, string];
-    for (const at of points) {
-      const x = landmassOf(a, at), y = landmassOf(b, at);
-      if (links.has(x) && links.has(y)) { links.get(x)!.add(y); links.get(y)!.add(x); }
-    }
-  }
-  return { parts: id => parts.get(id) ?? [], next: p => [...(links.get(p) ?? [])], owner: p => owner.get(p) ?? p };
-});
-
 /** Named ids that count, or null when one of them does not exist. Naming an end is harmless. */
 function named(ids: string[], all: Map<string, Territory>, from: string, to: string): string[] | null {
   return ids.every(id => all.has(id)) ? ids.filter(id => id !== from && id !== to) : null;
 }
-const between = (n: number, ctx: Ctx) => `${n} ${n === 1 ? ctx.region.unit : ctx.region.unitPlural}`;
-
 /**
  * Pairs of territories that make a good puzzle. Both ends lie in the region; where that gives too few
  * (South Asia, Central Asia), one end may lie just outside, and as a last resort the longest of the shorter puzzles fill up.
@@ -57,21 +33,31 @@ function endPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
   return remember(ctx, `pairs/${difficulty}`, () => findEndPairs(ctx, difficulty));
 }
 
+/** "FRA|POL" → how many borders lie between them, for the pairs found so far. */
+const stepsOf = (ctx: Ctx) => remember(ctx, 'steps', () => new Map<string, number>());
+/** Short routes first. */
+const lengthExtra = (ctx: Ctx, key: string) => 0.08 * (stepsOf(ctx).get(key) ?? 4);
+const rankedPairs = (ctx: Ctx, difficulty: Difficulty) => remember(ctx, `ranked pairs/${difficulty}`, () => {
+  const pairs = new Map(endPairs(ctx, difficulty).map(p => [p.join('|'), p]));
+  return [...byFame(ctx, [...pairs.keys()], k => lengthExtra(ctx, k)).keys()].map(k => pairs.get(k)!);
+});
+
 function findEndPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
   const [lo, hi] = BETWEEN[difficulty], ENOUGH = 12;
   const inside: [string, string][] = [], outside: [string, string][] = [], short: { pair: [string, string]; steps: number }[] = [];
-  const inPool = new Set(ctx.pool.map(t => t.id));
+  const inPool = new Set(ctx.pool.map(t => t.id)), found = stepsOf(ctx);
   const ends = [...ctx.all.values()].filter(t => t.tier <= ctx.config.tier);
-  const net = landNet(ctx), known = (part: string) => (ctx.all.get(net.owner(part))?.tier ?? 9) <= knownTier(ctx);
-  const nextKnown = (part: string) => net.next(part).filter(known);
+  // Malaysia and Indonesia have no main part to start from or to reach.
   for (const from of ctx.pool) {
-    const any = stepsFrom([from.id], neighborsIn(ctx.all)), usual = stepsFrom(net.parts(from.id), nextKnown);
+    if (!mainPart(from.id)) continue;
+    const any = hopsFrom(from.id, neighborsIn(ctx.all), hi + 1), usual = hopsFrom(from.id, neighborsIn(ctx.all, knownTier(ctx)), hi + 1);
     for (const to of ends) {
       const steps = any.get(to.id);
-      if (steps === undefined || steps < 2 || steps > hi + 1 || !net.parts(to.id).some(p => usual.get(p) === steps)) continue;
+      if (steps === undefined || steps < 2 || steps > hi + 1 || usual.get(to.id) !== steps || !mainPart(to.id)) continue;
       const both = inPool.has(to.id);
       if (both && from.id > to.id) continue;
       const pair: [string, string] = [from.id, to.id];
+      found.set(pair.join('|'), steps); found.set(`${to.id}|${from.id}`, steps);
       if (steps > lo) (both ? inside : outside).push(pair);
       else if (both) short.push({ pair, steps });
     }
@@ -84,6 +70,7 @@ function findEndPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
 }
 
 export const countryPath: GameDef = {
+  extra: lengthExtra,
   // Which end comes first is as good as random, but always the same.
   every: (ctx, difficulty) => remember(ctx, `country-path/${difficulty}`, () =>
     endPairs(ctx, difficulty).map(([a, b]) => (hashString(a + b) % 2 ? `${a}|${b}` : `${b}|${a}`))),
@@ -91,10 +78,10 @@ export const countryPath: GameDef = {
     const [from, to] = key.split('|').map(id => ctx.all.get(id));
     if (!from || !to) return null;
     const neighborsOf = neighborsIn(ctx.all);
-    const best = bestPath(from.id, to.id, ctx), steps = stepsFrom([from.id], neighborsOf).get(to.id);
-    // Not a fair puzzle if jumping over an exclave would beat the best answer.
-    if (!best?.length || best.length + 1 !== steps) return null;
-    const optimal = best.length;
+    // Among equally short ways the one through the best known countries.
+    const way = fewestSteps(from.id, to.id, neighborsOf, id => 10 ** (ctx.all.get(id)?.tier ?? 9));
+    const best = [...new Set((way ?? []).map(countryOf))].filter(id => id !== from.id && id !== to.id), optimal = best.length;
+    if (!optimal) return null;
     return {
       question: { game: 'country-path', from: from.id, to: to.id, optimal },
       solution: { type: 'path', ids: best },
@@ -102,51 +89,35 @@ export const countryPath: GameDef = {
       grade(a) {
         const ids = a.type === 'path' ? named(a.ids, ctx.all, from.id, to.id) : null;
         if (!ids) return null;
-        if (!connection(ids, from.id, to.id, neighborsOf).connected) return { score: 0, detail: 'Not connected' };
-        return { score: optimal / ids.length, detail: ids.length === optimal ? `${between(optimal, ctx)}, the fewest possible` : `${between(ids.length, ctx)}, best is ${optimal}` };
+        if (!connection(ids, from.id, to.id, neighborsOf).connected) return { score: 0, detail: '' };
+        return { score: optimal / ids.length, detail: ids.length === optimal ? '' : `+${ids.length - optimal}` };
       },
     };
   },
 };
 
-/** Territories between the ends of a fewest-steps path over connected land, preferring well-known ones among equally short paths. */
-function bestPath(from: string, to: string, ctx: Ctx): string[] | null {
-  const net = landNet(ctx), toGoal = stepsFrom(net.parts(to), net.next);
-  const length = Math.min(...net.parts(from).map(p => toGoal.get(p) ?? Infinity));
-  if (!Number.isFinite(length)) return null;
-  // Walk down the distance field, keeping the cheapest (by tier) predecessor at every step.
-  let layer = new Map(net.parts(from).filter(p => toGoal.get(p) === length).map(p => [p, { cost: 0, path: [] as string[] }]));
-  for (let left = length - 1; left > 0; left--) {
-    const next: typeof layer = new Map();
-    for (const [part, s] of layer) {
-      for (const n of net.next(part)) {
-        const t = ctx.all.get(net.owner(n));
-        if (!t || toGoal.get(n) !== left) continue;
-        const cost = s.cost + 10 ** t.tier;
-        if (cost < (next.get(n)?.cost ?? Infinity)) next.set(n, { cost, path: [...s.path, t.id] });
-      }
-    }
-    layer = next;
-  }
-  return [...layer.values()].sort((a, b) => a.cost - b.cost)[0]?.path ?? null;
-}
-
 /** Taken off for each named country the route does not need; otherwise naming half the world would always win. */
 const UNUSED_PENALTY = 0.1;
 
 export const cityPath: GameDef = {
-  draw(ctx, rng, difficulty) {
+  draw(ctx, rng, difficulty, heat) {
     const [lo, hi] = BETWEEN[difficulty];
-    const pairs = endPairs(ctx, difficulty);
-    const big = difficulty === 1 ? [] : bigCities(ctx.allCities, difficulty === 2 ? 1e6 : 4e5, difficulty === 2 ? 4 : 10);
-    const cityIn = (id: string) => {
-      const capital = capitalOf(ctx, ctx.all.get(id)!);
-      const list = big.filter(c => c.country === id && c !== capital);
-      return capital && (!list.length || rng.next() < 0.5) ? capital : list.length ? rng.pick(list) : undefined;
-    };
+    const pairs = rankedPairs(ctx, difficulty);
+    // The capital and other known cities; big ones too when it gets harder.
+    const ends = remember(ctx, `route ends/${difficulty}`, () => {
+      const big = difficulty === 1 ? [] : bigCities(ctx.allCities, difficulty === 2 ? 1e6 : 4e5, difficulty === 2 ? 4 : 10);
+      const capitals = [...ctx.all.values()].map(t => capitalOf(ctx, t)).filter(c => c !== undefined);
+      const map = new Map<string, { c: City; o: number }[]>();
+      // Both ends lie on the main part of their country, so Anchorage and Kaliningrad never come up.
+      const onMain = (c: City) => mainPart(c.country) !== null && landmassOf(c.country, c.at) === c.country;
+      for (const c of new Set([...big, ...capitals, ...ctx.allCities.filter(x => worldObscurity(ctx, x) < 0.45)])) if (onMain(c)) map.set(c.country, [...(map.get(c.country) ?? []), { c, o: worldObscurity(ctx, c) }]);
+      for (const list of map.values()) list.sort((a, b) => a.o - b.o);
+      return map;
+    });
+    const cityIn = (id: string) => pickNear(ends.get(id) ?? [], heat, rng)?.c;
     let fallback: string | null = null, longest = 0;
     for (let i = 0; pairs.length && i < 40 && !(fallback && i >= 12); i++) {
-      const [from, to] = rng.shuffle(rng.pick(pairs)).map(cityIn);
+      const [from, to] = rng.shuffle(pickNear(pairs, heat, rng)!).map(cityIn);
       const ids = from && to && shortestRoute(from, to, ctx.borders)?.ids;
       if (!ids || !ids.length || ids.length > hi + 2 || ids.some(id => (ctx.all.get(id)?.tier ?? 9) > knownTier(ctx))) continue;
       const key = `${from.id}|${to.id}`;
@@ -168,13 +139,10 @@ export const cityPath: GameDef = {
         const ids = a.type === 'path' ? named(a.ids, ctx.countries, from.country, to.country) : null;
         if (!ids) return null;
         const route = shortestRoute(from, to, ctx.borders, ids);
-        if (!route) {
-          const touching = connection(ids, from.country, to.country, neighborsIn(ctx.countries)).connected;
-          return { score: 0, detail: touching ? 'Not connected: one of these countries has a part cut off from the rest' : 'Not connected' };
-        }
+        if (!route) return { score: 0, detail: '' };
         const unused = ids.filter(id => !route.ids.includes(id)).length;
         const score = clamp01(1 - 2.5 * (route.lengthKm / best.lengthKm - 1) - UNUSED_PENALTY * unused);
-        const detail = `${formatKm(route.lengthKm)}, best is ${formatKm(best.lengthKm)}${unused ? `, ${unused} not needed` : ''}`;
+        const longer = Math.round(route.lengthKm - best.lengthKm), detail = longer > 0 ? `+${formatKm(longer)}` : unused ? `+${unused}` : '';
         return { score, detail, line: route.line };
       },
     };

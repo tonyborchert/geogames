@@ -39,8 +39,8 @@ function count(ctx: Ctx, game: MinigameId): number {
 type Table = Record<string, number[][]>;
 /** `playable`: how much there is to ask, see itemCount. `learn`: how many items a learn game has, see learnCount. */
 export async function playableTable(data: GameData): Promise<{ playable: Table; learn: Table }> {
-  const [world, allCities, borders] = await Promise.all([data.world(), data.cities(), data.borders()]);
-  const shared = { allCities, borders, statDefs: world.statDefs, countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])) };
+  const [world, allCities, borders, land] = await Promise.all([data.world(), data.cities(), data.borders(), data.land()]);
+  const shared = { allCities, borders, land, statDefs: world.statDefs, countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])) };
   const playable: Table = {}, learn: Table = {};
   for (const region of world.regions) {
     const territories = region.kind === 'country' ? (await data.sub(region.country!)).territories : world.countries;

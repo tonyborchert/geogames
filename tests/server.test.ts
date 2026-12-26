@@ -30,18 +30,19 @@ describe('rooms', () => {
       expect(seen).not.toContain('"reveal":');
       expect(seen).not.toContain('solution');
       expect(seen).not.toContain(JSON.stringify((answer as { text: string }).text));
-      expect(b.view!.players[0]!.score).toBe((round - 1) * 1000);
+      expect(b.view!.players[0]!.score).toBe((round - 1) * 400);
       b.answer({ type: 'text', text: 'zzzzzz' });
       await Promise.all([a.phase('reveal', round), b.phase('reveal', round)]);
       expect(b.view!.reveal!.results[a.me]!.score).toBe(1);
       expect(b.view!.reveal!.results[b.me]!.score).toBe(0);
+      await sleep(350);
       a.send({ t: 'next' });
       await a.until(() => a.view!.players[0]!.ready || a.view!.phase !== 'reveal');
       expect(a.view!.phase).toBe('reveal');
       b.send({ t: 'next' });
     }
     await b.phase('finished');
-    expect(b.view!.players.map((p) => p.score)).toEqual([2000, 0]);
+    expect(b.view!.players.map((p) => p.score)).toEqual([800, 0]);
     b.send({ t: 'lobby' });
     await b.until(() => b.errors().includes('not-host'));
     a.send({ t: 'lobby' });
@@ -65,7 +66,7 @@ describe('rooms', () => {
   });
 
   it('sends on change only, and moves on by itself after a reveal', async () => {
-    const { port } = await serve({ limits: { autoNextMs: 1200 } });
+    const { port } = await serve();
     const [a, b] = await duo(port, cfg({ timeLimit: 60 }));
     a.send({ t: 'start' });
     await Promise.all([a.phase('question', 1), b.phase('question', 1)]);

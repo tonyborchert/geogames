@@ -1,6 +1,6 @@
 import type { Answer, AnswerResult, BorderPoints, Choice, City, GameConfig, LngLat, Question, Region, Solution, StatDef, Territory } from '../types.ts';
+import type { LandFile } from '../land.ts';
 import { distanceKm, fromVec, toVec } from '../geo.ts';
-import { nearestView } from '../views.ts';
 import { normalize } from '../text.ts';
 import type { Rng } from '../rng.ts';
 
@@ -33,6 +33,8 @@ export interface Ctx {
   allCities: City[];
   cityById: Map<string, City>;
   borders: BorderPoints;
+  /** The land that ways may use. Only there when "Short trip" is in the setup. */
+  land?: LandFile;
   statDefs: StatDef[];
   /** Rough diameter of the region. */
   sizeKm: number;
@@ -53,19 +55,23 @@ export function remember<T>(ctx: Ctx, key: string, make: () => T): T {
 export interface GameDef {
   items?(ctx: Ctx, difficulty: Difficulty): string[];
   every?(ctx: Ctx, difficulty: Difficulty): string[];
-  draw?(ctx: Ctx, rng: Rng, difficulty: Difficulty): string | null;
-  make(ctx: Ctx, key: string, rng: Rng, difficulty: Difficulty): Round | null;
+  /** `heat` 0..1: how far the game has climbed from famous to obscure. */
+  draw?(ctx: Ctx, rng: Rng, difficulty: Difficulty, heat: number): string | null;
+  /** What makes a key hard besides how little known its places are; about -0.3 … 0.5. */
+  extra?(ctx: Ctx, key: string, difficulty: Difficulty): number;
+  /**
+   * `strictness` 0..1 rises with the climb: how close an answer has to be for the same score. All graded games mean the same by a score:
+   * 1 exact, 0.9 as good as that, 0.5 good, 0.15 fair, below 0.08 a wild guess (see scoring.ts).
+   */
+  make(ctx: Ctx, key: string, rng: Rng, difficulty: Difficulty, strictness?: number): Round | null;
 }
 
 /** Any question of a game, or null when there is none. */
 export function drawKey(def: GameDef, ctx: Ctx, rng: Rng, difficulty: Difficulty): string | null {
-  if (def.draw) return def.draw(ctx, rng, difficulty);
+  if (def.draw) return def.draw(ctx, rng, difficulty, rng.next());
   const list = (def.items ?? def.every)!(ctx, difficulty);
   return list.length ? rng.pick(list) : null;
 }
-
-/** On the whole globe: which side to start from, so that nobody has to turn it blindly. Deliberately nothing finer. */
-export const viewFor = (ctx: Ctx, at: LngLat): { view?: 0 | 1 | 2 } => (ctx.region.kind === 'world' ? { view: nearestView(at) } : {});
 
 export const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 export const namesOf = (x: { name: string; aliases: string[] }) => [x.name, ...x.aliases];
@@ -77,10 +83,12 @@ export function formatKm(km: number): string {
 /** Distance at which the score has dropped to 1/e: `worldKm` for the whole world, less for smaller regions. */
 export const scaleKm = (ctx: Ctx, worldKm: number) => Math.max(25, worldKm * Math.min(1, ctx.sizeKm / 15000) ** 0.8);
 
+/** Kilometres off at which a pin still scores 1/e: `worldKm` at medium strictness, a third more at first, half in the end. */
+export const pinScale = (ctx: Ctx, worldKm: number, strictness: number) => scaleKm(ctx, worldKm) * (1.3 - 0.8 * strictness);
 export function gradePoint(answer: Answer, at: LngLat, scale: number): Grade | null {
   if (answer.type !== 'point') return null;
   const km = distanceKm(answer.at, at);
-  return { score: Math.exp(-km / scale), detail: `${formatKm(km)} away`, at: answer.at };
+  return { score: Math.exp(-km / scale), detail: formatKm(km), at: answer.at };
 }
 
 export function centroid(points: LngLat[]): LngLat {

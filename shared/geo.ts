@@ -80,3 +80,13 @@ export function nearestOnLine(origin: LngLat, bearingDeg: number, lengthKm: numb
 /** Distance from p to that segment; beyond its ends, the distance to the nearer end. */
 export const offLineKm = (origin: LngLat, bearingDeg: number, lengthKm: number, p: LngLat) =>
   distanceKm(p, nearestOnLine(origin, bearingDeg, lengthKm, p));
+
+/** The sector of an "On the line" question: opens from `origin`, `halfAngle` degrees to both sides of `bearing`. */
+export interface Sector { origin: LngLat; bearing: number; lengthKm: number; minKmFromOrigin: number; halfAngle: number }
+/** Score of a direction `angle` degrees off: 1 on the line, 0 at the edge of the sector. */
+export const angleScore = (angle: number, halfAngle: number) => Math.max(0, 1 - Math.abs(angle) / halfAngle) ** 2;
+/** How far off the direction a point lies as seen from the origin (degrees, 0..180), and its score 0..1: 0 too near, too far or outside. */
+export function sectorScore(s: Sector, at: LngLat): { angle: number; km: number; score: number } {
+  const km = distanceKm(s.origin, at), angle = Math.abs(((bearing(s.origin, at) - s.bearing + 540) % 360) - 180);
+  return { angle, km, score: km < s.minKmFromOrigin || km > s.lengthKm ? 0 : angleScore(angle, s.halfAngle) };
+}

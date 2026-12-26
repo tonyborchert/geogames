@@ -143,6 +143,10 @@ async function zones(world: Territory[]): Promise<Feature[]> {
     out.set(from, polys('rest.json'));
     for (const p of polys('moved.json')) put(to, p);
   }
+  // geoBoundaries labels islets in the Congo River up to Brazzaville as Angola, 150 km from there.
+  const malebo = (p: Poly) => { const [x, y] = p[0]![0]!; return x > 14 && x < 15.5 && y > -5.2 && polyArea(p) < 30; };
+  for (const p of out.get('AGO')!.filter(malebo)) put('COG', p);
+  out.set('AGO', out.get('AGO')!.filter((p) => !malebo(p)));
   // The southern Kuril Islands, held by Russia.
   const kuril = (p: Poly) => { const [x, y] = innerPoint(p); return x > 145.4 && y > 43.35 && polyArea(p) < 10_000; };
   for (const p of out.get('JPN')!.filter(kuril)) put('RUS', p);

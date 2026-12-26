@@ -99,7 +99,7 @@ describe('when everybody drops and only one returns', () => {
   });
 
   it('does not wait for the others after a reveal', async () => {
-    const { port } = await serve({ limits: { roundGraceMs: 300, autoNextMs: 60_000 } });
+    const { port } = await serve({ limits: { roundGraceMs: 300 } });
     const [a, b] = await duo(port, cfg());
     a.send({ t: 'start' });
     await Promise.all([a.phase('question'), b.phase('question')]);
@@ -112,7 +112,7 @@ describe('when everybody drops and only one returns', () => {
   });
 
   it('moves on by itself even if the grace period is longer', async () => {
-    const { port } = await serve({ limits: { roundGraceMs: 60_000, autoNextMs: 300 } });
+    const { port } = await serve({ limits: { roundGraceMs: 60_000 } });
     const [a, b] = await duo(port, cfg());
     a.send({ t: 'start' });
     await Promise.all([a.phase('question'), b.phase('question')]);

@@ -15,7 +15,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   perRegion: {},
   tier: 1,
   difficulty: 1,
-  options: { answerMode: 'type', borders: true, cities: 'capitals' },
+  options: { answerMode: 'type', borders: true, cities: 'big' },
   rounds: 10,
   timeLimit: 'auto',
 };
