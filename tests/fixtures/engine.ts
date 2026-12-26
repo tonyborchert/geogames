@@ -73,6 +73,9 @@ export { borders, cities, countries };
 export const config = (over: Partial<GameConfig> = {}): GameConfig => ({ ...structuredClone(DEFAULT_CONFIG), ...over });
 export const players = (n: number): PlayerInfo[] => Array.from({ length: n }, (_, i) => ({ id: `p${i + 1}`, name: `Player ${i + 1}`, color: '#fff' }));
 
+/** Every place has a Street View scene. */
+export const panos = async (at: LngLat) => ({ pano: 'fake', at });
+
 /** A clock that only moves when told to. */
 export function clock(t = 1000) {
   return { now: () => t, add(ms: number) { t += ms; } };

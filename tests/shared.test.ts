@@ -8,6 +8,12 @@ import { matchBest, matchesEntity, matchesName, normalize, search } from '../sha
 import { MINIGAME_IDS, type BorderPoints, type LngLat } from '../shared/types.ts';
 import { borders, countries, fixtureData } from './fixtures/engine.ts';
 
+it('a skip keeps only a true `failed`, other answers never', () => {
+  expect(parseAnswer({ type: 'skip', failed: true, x: 1 })).toEqual({ type: 'skip', failed: true });
+  for (const failed of [false, 1, 'yes', null]) expect(parseAnswer({ type: 'skip', failed })).toEqual({ type: 'skip' });
+  expect(parseAnswer({ type: 'text', text: 'a', failed: true })).toEqual({ type: 'text', text: 'a' });
+});
+
 describe('config', () => {
   it('round-trips through share links, URL safe', () => {
     const c = { ...DEFAULT_CONFIG, regions: ['europe', 'DEU'], minigames: ['flag-name', 'stat-match'] as const, perRegion: { DEU: ['line-city'], 'south-asia': [] }, timeLimit: null };
@@ -18,6 +24,13 @@ describe('config', () => {
       expect(new URLSearchParams({ s }).toString()).toBe(`s=${s}`);
       expect(decodeConfig(s)).toEqual(x);
     }
+  });
+  it('links and profiles from before "Outline" still mean the same', () => {
+    const old = decodeConfig('1_survival_world_abcdefghijk_europe.cg_1_1_type_1_capitals_10_auto')!;
+    expect(old.minigames).toEqual(MINIGAME_IDS.filter(g => g !== 'outline-name'));
+    expect(old.perRegion).toEqual({ europe: ['territory-name', 'territory-click'] });
+    expect(validateConfig(structuredClone(old))).toEqual(old);
+    expect(encodeConfig({ ...DEFAULT_CONFIG, minigames: ['outline-name'] })).toContain('_l_');
   });
   it('rejects anything malformed without throwing', () => {
     const bad: unknown[] = [null, 1, 'x', [], {}, { ...DEFAULT_CONFIG, mode: 'constructor' }, { ...DEFAULT_CONFIG, regions: [] }, { ...DEFAULT_CONFIG, regions: ['constructor'] },
@@ -145,5 +158,5 @@ describe('data', () => {
     expect(load).toHaveBeenCalledTimes(2);
     await expect(d.sub('../x')).rejects.toThrow();
   });
-  it('knows all minigames', () => expect(MINIGAME_IDS).toHaveLength(11));
+  it('knows all minigames', () => expect(MINIGAME_IDS).toHaveLength(12));
 });

@@ -1,4 +1,5 @@
 import type { Answer, City, Territory } from '../types.ts';
+import { outlineLevel } from '../outlines.ts';
 import { matchesEntity, matchesName, normalize, sameName } from '../text.ts';
 import { choices, flagTwin, namesOf, type Ctx, remember, type GameDef, type Grade } from './common.ts';
 
@@ -54,6 +55,23 @@ export const territoryName: GameDef = {
     };
   },
 };
+
+/** Which places can be told by their outline: see scripts/outlines.ts for the rule. Easy starts with the big and striking ones. */
+export const outlineName: GameDef = {
+  items(ctx, difficulty) {
+    const level = (t: Territory) => outlineLevel(t.id);
+    const usable = ctx.pool.filter(t => level(t) > 0);
+    // Learning means all of them. Otherwise, where a region has few striking shapes, the next best ones fill up.
+    let max: number = ctx.config.mode === 'learn' ? 3 : difficulty;
+    while (max < 3 && usable.filter(t => level(t) <= max).length < ENOUGH_OUTLINES) max++;
+    return atLeast(2, usable.filter(t => level(t) <= max)).map(t => t.id);
+  },
+  make(ctx, key, rng, difficulty) {
+    const r = territoryName.make(ctx, key, rng, difficulty);
+    return r && r.question.game === 'territory-name' ? { ...r, question: { ...r.question, game: 'outline-name' } } : null;
+  },
+};
+const ENOUGH_OUTLINES = 12;
 
 export const territoryClick: GameDef = {
   items: ctx => atLeast(2, ctx.pool).map(t => t.id),

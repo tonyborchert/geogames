@@ -20,6 +20,14 @@ export const DEFAULT_CONFIG: GameConfig = {
   timeLimit: 'auto',
 };
 
+/** What Survival starts with: quick games only, and room for the ramp up to small territories, big cities and a globe without border lines. */
+export const DEFAULT_SURVIVAL: GameConfig = {
+  ...DEFAULT_CONFIG,
+  minigames: ['flag-name', 'territory-name', 'outline-name', 'capital-name', 'city-locate', 'territory-click'],
+  tier: 3,
+  options: { answerMode: 'type', borders: false, cities: 'big' },
+};
+
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 // The pattern alone would let "constructor" and friends through.
 const isRegionId = (x: unknown): x is string => typeof x === 'string' && /^[A-Za-z][A-Za-z0-9-]{1,31}$/.test(x) && !(x in {});
@@ -71,9 +79,14 @@ export function validateConfig(input: unknown): GameConfig | null {
   }
 }
 
-// Share links: fields joined by "_", lists by ".", each minigame one letter by its index. All characters survive URLs unescaped.
-const letters = (games: MinigameId[]) => games.map(g => String.fromCharCode(97 + MINIGAME_IDS.indexOf(g))).join('');
-const fromLetters = (s: string) => [...s].map(c => MINIGAME_IDS[c.charCodeAt(0) - 97]);
+// Share links: fields joined by "_", lists by ".", each minigame one letter. All characters survive URLs unescaped.
+// Links live for ever: a new minigame gets the next free letter, wherever it stands in MINIGAME_IDS.
+const LETTER: Record<MinigameId, string> = {
+  'streetview': 'a', 'flag-name': 'b', 'territory-name': 'c', 'capital-name': 'd', 'city-locate': 'e', 'line-city': 'f',
+  'territory-click': 'g', 'country-path': 'h', 'city-path': 'i', 'stat-guess': 'j', 'stat-match': 'k', 'outline-name': 'l',
+};
+const letters = (games: MinigameId[]) => games.map(g => LETTER[g]).join('');
+const fromLetters = (s: string) => [...s].map(c => MINIGAME_IDS.find(g => LETTER[g] === c));
 
 export function encodeConfig(c: GameConfig): string {
   return [

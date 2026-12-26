@@ -7,38 +7,65 @@ import { DEFAULT_CONFIG, gamesFor } from './config.ts';
 import type { GameData } from './data.ts';
 import { MINIGAMES } from './minigames.ts';
 import { createRng, hashString, type Rng } from './rng.ts';
+import { byFame, obscurity } from './fame.ts';
 import { drawKey, remember, spreadKm, type Ctx, type Difficulty, type Round } from './games/common.ts';
 import { GAMES } from './games/index.ts';
-import { atPano } from './games/places.ts';
+import { atPano, moveNearby } from './games/places.ts';
 
 export interface SessionDeps {
   data: GameData;
   now(): number;
   seed: number;
+  /** Finds a Street View scene near a point. Without it "Where am I?" is never asked. */
   resolvePano?(near: LngLat): Promise<{ pano: string; at: LngLat } | null>;
   /** Learn mode: what earlier games with this data already mastered, as given by masteredKeys(). It is not asked again. */
   mastered?: string[];
 }
 
-export const ENERGY = { max: 100, drain: 1.2, growth: 1.04, maxDrain: 5, gain: 24, loss: 8, paceSeconds: 25 };
-/** Survival gets one step harder after this many rounds. */
-const RAMP_ROUNDS = 6;
+/**
+ * Survival. Lost per second: `drain` at first (a full bar lasts 20 s) and `faster` more with every question, without end, so that
+ * nobody plays for ever. Won: a base plus a share of what is missing, so a full bar cannot be hoarded and a last-second save counts.
+ */
+export const ENERGY = { max: 100, drain: 5, faster: 0.15, gain: 10, refill: 0.55, loss: 12, paceSeconds: 25 };
+/** Right answers in a row multiply the energy won by the next one. */
+export const BOOSTS = [{ from: 0, factor: 1 }, { from: 3, factor: 1.25 }, { from: 5, factor: 1.5 }, { from: 8, factor: 2 }];
+/**
+ * After `questions` survival asks for the least known places in the hardest variants the settings allow. Easier ones stay in the mix,
+ * down to the share `easiest` of what has been reached, or everybody would hit a wall at the same question.
+ */
+export const RAMP = { questions: 30, easiest: 0.2 };
+/** Survival keeps this many questions for the review; only a machine gets further. */
+const MAX_HISTORY = 500;
+/** Made-up questions such as Street View scenes never run out, so what was asked is forgotten some day. */
+const MAX_ASKED = 5000;
 /** In team modes this score ends the round for everyone. */
 const SOLVED = 0.95;
-/** Learn mode asks this many puzzles per region for games without natural items, and at most MAX_ITEMS where there are. */
-const DECK_SIZE = 10;
-const MAX_ITEMS = 100;
-const MAX_ITEMS_GAMES: MinigameId[] = ['city-locate'];
-/** Street View lookups may hang; after this the satellite view is used instead. */
+/** Learn mode asks this many puzzles per region for games without natural items; of big cities, the MAX_CITIES biggest. */
+const DECK_SIZE = 25;
+const MAX_CITIES = 100;
+/** Street View lookups may hang; after this another game is asked instead. */
 const PANO_TIMEOUT_MS = 8000;
+const PANO_ATTEMPTS = 4;
+/** After this many scenes that were not found or loaded for nobody, Street View is left alone. */
+const MAX_PANO_TROUBLE = 3;
+/** A player's scene may fail this often without counting. The game cannot check the claim. */
+const MAX_FAILED = 3;
+const NO_KEY = 'Street View is not available here. Choose another minigame, or add a Google Maps key.';
+const NO_SCENE = 'No Street View scene could be loaded. Try again later, or choose another minigame.';
 
 interface Pair { ctx: Ctx; game: MinigameId }
 interface Item extends Pair { key: string }
+interface Made { item: Item; round: Round }
+/** The question after the current one. `pending` as long as its Street View scene is being looked up. */
+interface Upcoming { made: Made | null; pending: Promise<void> | null }
 const masteredKey = (i: Item) => `${i.game}:${i.key}`;
 /** `played`: has given an answer other than a skip. `left`: removed for good, kept only for the score table. */
-interface Player extends Omit<PlayerState, 'answered'> { played: boolean; left: boolean }
+interface Player extends Omit<PlayerState, 'answered'> { played: boolean; left: boolean; failed: number }
 /** How many players who left stay in the score table. */
 const MAX_DEPARTED = 20;
+const noAnswer = (): AnswerResult => ({ answer: { type: 'skip' }, score: 0, correct: false, detail: 'No answer' });
+/** The player's Street View scene did not load. */
+const hasFailed = (r: AnswerResult) => r.answer.type === 'skip' && r.answer.failed === true;
 
 export class GameSession {
   onChange: (() => void) | null = null;
@@ -62,14 +89,18 @@ export class GameSession {
   private energy = ENERGY.max;
   private energyAt = 0;
   private lastDelta = 0;
+  private lastAnswer: SessionView['last'];
+  private history: NonNullable<SessionView['history']> = [];
   /** How often each question was asked, and which one came last. */
   private asked = new Map<string, number>();
-  private last = '';
+  private lastKey = '';
   private learn = { queue: [] as Item[], current: null as Item | null, total: 0, mastered: 0, missed: new Set<string>() };
   private mastered: Set<string>;
   /** Raised whenever pending async work becomes outdated. */
   private generation = 0;
   private pano: { since: number; giveUp(): void } | null = null;
+  private panoTrouble = 0;
+  private upcoming: Upcoming | null = null;
 
   constructor(config: GameConfig, players: PlayerInfo[], deps: SessionDeps) {
     this.config = structuredClone(config);
@@ -91,6 +122,7 @@ export class GameSession {
     try {
       const { pairs, items } = await this.prepare(gen);
       if (gen !== this.generation) return;
+      if (!pairs.length && !this.deps.resolvePano && this.config.regions.some(r => gamesFor(this.config, r).includes('streetview'))) throw new Error(NO_KEY);
       if (!pairs.length) throw new Error('None of the chosen games can be played in the chosen regions.');
       this.pairs = pairs;
       const queue = this.rng.shuffle(items.filter(i => !this.mastered.has(masteredKey(i))));
@@ -103,17 +135,22 @@ export class GameSession {
     await this.ask();
   }
 
-  submit(playerId: string, answer: Answer): void {
+  /** With `questionId`, an answer meant for an earlier question is ignored; in survival the next one is there at once. */
+  submit(playerId: string, answer: Answer, questionId?: string): void {
     if (this.settle()) return; // too late; a listener may even have moved on to the next question
+    if (questionId !== undefined && questionId !== this.question?.id) return;
     const p = this.player(playerId);
     if (this.phase !== 'question' || !p || !this.round || this.answers.has(playerId)) return;
-    const clean = parseAnswer(answer);
+    let clean = parseAnswer(answer);
     if (!clean) return;
-    const grade = clean.type === 'skip' ? { score: 0, detail: 'Skipped' } : this.round.grade(clean);
+    const failed = clean.type === 'skip' && clean.failed && this.round.question.game === 'streetview' && ++p.failed <= MAX_FAILED;
+    if (clean.type === 'skip' && !failed) clean = { type: 'skip' };
+    const grade = clean.type === 'skip' ? { score: 0, detail: failed ? 'Did not load' : 'Skipped' } : this.round.grade(clean);
     if (!grade) return;
     this.answers.set(playerId, { answer: clean, ...grade, correct: grade.score >= CORRECT_THRESHOLD });
     if (clean.type !== 'skip') p.played = true;
-    const solved = this.config.mode !== 'versus' && grade.score >= SOLVED;
+    const { mode } = this.config;
+    const solved = mode !== 'versus' && grade.score >= (mode === 'survival' ? CORRECT_THRESHOLD : SOLVED);
     if (solved || this.allAnswered()) this.finishRound();
     this.emit();
   }
@@ -191,9 +228,11 @@ export class GameSession {
       ...(shown && this.question && { question: this.question }),
       msLeft: this.phase === 'question' && this.deadline !== null ? Math.max(0, this.deadline - now) : null,
       ...(this.phase === 'reveal' && this.reveal && { reveal: this.reveal }),
-      players: this.players.map(({ played: _, left: __, ...p }) => ({ ...p, answered: shown && this.answers.has(p.id) })),
+      players: this.players.map(({ played: _, left: __, failed: ___, ...p }) => ({ ...p, answered: shown && this.answers.has(p.id) })),
       ...(mode === 'survival' && {
-        energy: { value: this.energyNow(now), max: ENERGY.max, drainPerSec: this.drainPerSec(), lastDelta: this.lastDelta },
+        energy: { value: this.energyNow(now), max: ENERGY.max, drainPerSec: this.drainPerSec(), lastDelta: this.lastDelta, boost: this.boost() },
+        ...(this.lastAnswer && { last: this.lastAnswer }),
+        ...(this.phase === 'finished' && { history: this.history }),
       }),
       // Names of misses would give a repeated question away, so they are listed only between questions.
       ...(mode === 'learn' && {
@@ -213,7 +252,7 @@ export class GameSession {
     if (this.player(p.id)) return;
     const { id, name, color, avatar } = p;
     // Someone joining during a reveal has nothing to read, so nobody waits for them.
-    this.players.push({ id, name, color, ...(avatar && { avatar }), connected: true, score: 0, correct: 0, ready: this.phase === 'reveal', wins: 0, played: false, left: false });
+    this.players.push({ id, name, color, ...(avatar && { avatar }), connected: true, score: 0, correct: 0, ready: this.phase === 'reveal', wins: 0, played: false, left: false, failed: 0 });
   }
 
   private drop(p: Player) {
@@ -246,23 +285,26 @@ export class GameSession {
   /** Slow games drain more gently in proportion to their length, so a two-minute puzzle costs about as much as a quick flag. */
   private drainPerSec() {
     const pace = this.question ? Math.min(1, ENERGY.paceSeconds / MINIGAMES[this.question.game].seconds) : 1;
-    return pace * Math.min(ENERGY.maxDrain, ENERGY.drain * ENERGY.growth ** Math.max(0, this.roundNo - 1));
+    return pace * (ENERGY.drain + ENERGY.faster * Math.max(0, this.roundNo - 1));
   }
 
   private energyNow(now: number) {
     if (this.phase !== 'question') return this.energy;
-    // Never past the deadline: a late tick must not cost extra.
-    const until = this.deadline === null ? now : Math.min(now, this.deadline);
-    return Math.max(0, this.energy - (Math.max(0, until - this.energyAt) / 1000) * this.drainPerSec());
+    return Math.max(0, this.energy - (Math.max(0, now - this.energyAt) / 1000) * this.drainPerSec());
   }
+
+  private boost() {
+    const level = BOOSTS.findLastIndex(b => this.streak >= b.from), { from, factor } = BOOSTS[level]!, next = BOOSTS[level + 1];
+    return { level, factor, progress: next ? (this.streak - from) / (next.from - from) : 1 };
+  }
+
+  private timeUp() { return this.deadline !== null && this.deps.now() >= this.deadline; }
 
   /** Applies everything time alone decides, and tells the listener if that ended the question. Returns whether it did. */
   private settle(): boolean {
     if (this.phase !== 'question') return false;
-    const now = this.deps.now();
-    const timeUp = this.deadline !== null && now >= this.deadline;
-    const drained = this.config.mode === 'survival' && this.energyNow(now) <= 0;
-    if (!timeUp && !drained) return false;
+    const drained = this.config.mode === 'survival' && this.energyNow(this.deps.now()) <= 0;
+    if (!this.timeUp() && !drained) return false;
     this.finishRound();
     this.emit();
     return true;
@@ -274,12 +316,13 @@ export class GameSession {
     const { mode } = this.config, round = this.round!;
     this.energy = this.energyNow(this.deps.now());
     const drained = mode === 'survival' && this.energy <= 0;
+    if (this.nothingSeen() && !drained && !this.timeUp()) return this.askInstead();
     this.phase = 'reveal';
 
     let best = 0;
     const results: Record<string, AnswerResult> = {};
     for (const p of this.players) {
-      const r = this.answers.get(p.id) ?? { answer: { type: 'skip' }, score: 0, correct: false, detail: 'No answer' };
+      const r = this.answers.get(p.id) ?? noAnswer();
       results[p.id] = r;
       best = Math.max(best, r.score);
       p.score += Math.round(1000 * r.score);
@@ -289,13 +332,17 @@ export class GameSession {
     if (best > 0 && this.players.length > 1) for (const p of this.players) if (results[p.id]!.score === best) p.wins++;
     this.reveal = { solution: round.solution, results };
 
-    const correct = best >= CORRECT_THRESHOLD;
+    const correct = best >= CORRECT_THRESHOLD, { factor } = this.boost();
     this.streak = correct ? this.streak + 1 : 0;
     this.bestStreak = Math.max(this.bestStreak, this.streak);
 
     if (mode === 'survival') {
-      this.lastDelta = drained ? 0 : correct ? Math.round(ENERGY.gain * best) : -ENERGY.loss;
-      this.energy = Math.max(0, Math.min(ENERGY.max, this.energy + this.lastDelta));
+      const { max, gain, refill, loss } = ENERGY, before = this.energy;
+      const change = drained ? 0 : correct ? (gain + refill * (max - before)) * best * factor : -loss;
+      this.energy = Math.max(0, Math.min(max, before + change));
+      this.lastDelta = this.energy - before;
+      this.lastAnswer = { questionId: this.question!.id, score: best, correct, delta: this.lastDelta };
+      this.remember();
     }
     if (mode === 'learn' && this.learn.current) {
       const { learn } = this, item = learn.current!;
@@ -307,6 +354,48 @@ export class GameSession {
       }
       learn.current = null;
     }
+    if (mode === 'survival') this.advance();
+  }
+
+  /** Everybody who responded had a scene that did not load. */
+  private nothingSeen() { return this.answers.size > 0 && [...this.answers.values()].every(hasFailed); }
+
+  private remember() {
+    if (!this.question || !this.reveal || this.nothingSeen()) return;
+    this.history.push({ question: this.question, reveal: this.reveal });
+    if (this.history.length > MAX_HISTORY) this.history.shift();
+  }
+
+  /** Nobody saw anything of this question: it never happened, and another one takes its place. */
+  private askInstead() {
+    this.roundNo--;
+    const { learn } = this;
+    if (learn.current) { learn.queue.push(learn.current); learn.current = null; }
+    if (++this.panoTrouble >= MAX_PANO_TROUBLE) {
+      if (!this.leaveStreetView()) return this.giveUp();
+      // The one lined up may be a scene as well.
+      if (this.upcoming?.pending || this.upcoming?.made?.item.game === 'streetview') this.upcoming = null;
+    }
+    void this.ask();
+  }
+
+  /** Plays on without Street View; false when there is nothing else. */
+  private leaveStreetView(): boolean {
+    const others = this.pairs.filter(p => p.game !== 'streetview'), { learn } = this;
+    const queue = learn.queue.filter(i => i.game !== 'streetview');
+    if (!others.length || (this.config.mode === 'learn' && !queue.length)) return false;
+    this.pairs = others;
+    learn.total -= learn.queue.length - queue.length;
+    learn.queue = queue;
+    return true;
+  }
+
+  /** No scene and no other game. Whatever was played so far still gets its result. */
+  private giveUp() {
+    if (!this.roundNo) return this.fail(new Error(NO_SCENE));
+    this.end();
+    this.error = NO_SCENE;
+    this.emit();
   }
 
   private advance() {
@@ -320,8 +409,15 @@ export class GameSession {
 
   private end() {
     this.generation++;
-    this.pano = null;
-    if (this.phase === 'question') this.energy = this.energyNow(this.deps.now());
+    this.pano = this.upcoming = null;
+    if (this.phase === 'question') {
+      this.energy = this.energyNow(this.deps.now());
+      if (this.config.mode === 'survival') {
+        // Stopped by hand: the open question is part of the review, but counts for nothing.
+        this.reveal = { solution: this.round!.solution, results: Object.fromEntries(this.players.map(p => [p.id, this.answers.get(p.id) ?? noAnswer()])) };
+        this.remember();
+      }
+    }
     this.phase = 'finished';
     this.round = this.question = this.reveal = this.deadline = null;
   }
@@ -334,20 +430,23 @@ export class GameSession {
     this.emit();
   }
 
-  /** Asks the next question. Synchronous unless a Street View panorama has to be looked up. */
+  /** Asks the next question. Synchronous unless a Street View scene still has to be looked up. */
   private async ask(): Promise<void> {
     const gen = ++this.generation;
     this.phase = 'loading';
     this.round = this.question = this.reveal = this.deadline = null;
     this.answers.clear();
     try {
-      let made = this.pickRound();
-      if (made.item.game === 'streetview' && this.deps.resolvePano) {
+      const next = this.upcoming ?? this.lineUp();
+      if (next.pending) {
         this.emit();
-        made = await this.findPano(made, gen);
+        await next.pending;
         if (gen !== this.generation) return;
       }
-      const { round, item } = made;
+      this.upcoming = null;
+      if (!next.made) return this.giveUp();
+      const { round, item } = next.made;
+      if (this.config.mode === 'learn') this.learn.current = item;
       this.roundNo++;
       this.round = round;
       // Unguessable across games, so that an answer to an earlier game never counts here.
@@ -358,39 +457,80 @@ export class GameSession {
       this.deadline = limit === null ? null : now + limit * 1000;
       this.energyAt = now;
       this.phase = 'question';
+      if (this.config.mode === 'survival') this.lineUp();
       this.emit();
     } catch (e) {
       if (gen === this.generation) this.fail(e);
     }
   }
 
+  /** Makes up the question after the current one. */
+  private lineUp(): Upcoming {
+    const made = this.pickRound(), next: Upcoming = { made, pending: null };
+    this.upcoming = next;
+    if (made.item.game !== 'streetview') return next;
+    next.made = null;
+    next.pending = this.findScene(made, () => this.upcoming === next).then(found => {
+      if (this.upcoming !== next) return;
+      next.made = found ?? this.withoutScene();
+      next.pending = null;
+    });
+    return next;
+  }
+
+  /** Another game where no scene was found; null when there is none. */
+  private withoutScene(): Made | null {
+    const { learn, pairs } = this, forGood = ++this.panoTrouble >= MAX_PANO_TROUBLE;
+    if (this.config.mode === 'learn') {
+      // The place that cannot be shown now is out; it comes back in the next session.
+      learn.total--;
+      if (forGood) this.leaveStreetView();
+      const other = learn.queue.findIndex(i => i.game !== 'streetview');
+      if (other < 0) return null;
+      learn.queue.unshift(...learn.queue.splice(other, 1));
+      return this.pickRound();
+    }
+    if (!this.leaveStreetView()) return null;
+    const made = this.pickRound();
+    if (!forGood) this.pairs = pairs;
+    return made;
+  }
+
   private secondsFor(game: MinigameId): number | null {
     const { mode, timeLimit } = this.config;
-    if (mode === 'casual' || mode === 'learn') return null;
+    if (mode !== 'versus') return null;
     return timeLimit === 'auto' ? MINIGAMES[game].seconds : timeLimit;
   }
 
-  private difficulty(): Difficulty {
-    const { mode, difficulty } = this.config;
-    return mode === 'survival' ? (Math.min(3, difficulty + Math.floor(this.roundNo / RAMP_ROUNDS)) as Difficulty) : difficulty;
+  /** Survival: 0 = the easiest there is, 1 = the hardest the settings allow. Rises with every question from where the settings start it. */
+  private heat(): number {
+    const start = (this.config.difficulty - 1) / 3;
+    return Math.min(1, start + (1 - start) * (this.roundNo / RAMP.questions));
   }
 
-  private pickRound(): { item: Item; round: Round } {
-    const difficulty = this.difficulty();
-    if (this.config.mode === 'learn') {
+  private pickRound(): Made {
+    const { mode, difficulty, options } = this.config;
+    if (mode === 'learn') {
       const { learn } = this;
       while (learn.queue.length) {
         const item = learn.queue.shift()!;
         const round = GAMES[item.game].make(item.ctx, item.key, this.rng, difficulty);
-        if (round) { learn.current = item; return { item, round }; }
+        if (round) return { item, round };
         learn.total--;
       }
     } else {
+      const heat = mode === 'survival' ? this.heat() : null;
+      const wanted = heat === null ? difficulty : (Math.min(3, 1 + Math.floor(heat * 3 + 1e-9)) as Difficulty);
       for (let i = 0; i < 50; i++) {
-        const pair = this.rng.pick(this.pairs);
+        let pair = this.rng.pick(this.pairs);
+        // Harder variants of the settings come in along the way.
+        if (heat !== null) {
+          const config: GameConfig = { ...this.config, options: { ...options, borders: options.borders || heat < 0.5, cities: heat < 0.3 ? 'capitals' : options.cities } };
+          pair = { ...pair, ctx: { ...pair.ctx, config } };
+        }
         // Survival gets harder than what was checked at the start; if a region has nothing that hard, stay easier.
-        const level = Math.max(1, difficulty - Math.floor(i / 20)) as Difficulty;
-        const key = this.pickKey(pair, level);
+        const level = Math.max(1, wanted - Math.floor(i / 20)) as Difficulty;
+        const key = this.pickKey(pair, level, heat);
         const round = key === null ? null : GAMES[pair.game].make(pair.ctx, key, this.rng, level);
         if (key !== null && round) return { item: { ...pair, key }, round };
       }
@@ -398,11 +538,14 @@ export class GameSession {
     throw new Error('Could not come up with a question for these settings.');
   }
 
-  /** One of the least asked questions, so nothing repeats before everything was asked; never the same one twice in a row if avoidable. */
-  private pickKey({ ctx, game }: Pair, difficulty: Difficulty): string | null {
+  /**
+   * One of the least asked questions, so nothing repeats before everything was asked; never the same one twice in a row if avoidable.
+   * With `heat`, one about places as little known as that.
+   */
+  private pickKey({ ctx, game }: Pair, difficulty: Difficulty, heat: number | null): string | null {
     const def = GAMES[game], list = def.items ?? def.every;
     const idOf = (key: string) => `${game}:${game === 'city-path' ? key.split('|').sort().join('|') : key}`;
-    const usesOf = (key: string) => (this.asked.get(idOf(key)) ?? 0) + (idOf(key) === this.last ? 0.5 : 0);
+    const usesOf = (key: string) => (this.asked.get(idOf(key)) ?? 0) + (idOf(key) === this.lastKey ? 0.5 : 0);
     let best: string[] = [], least = Infinity;
     const consider = (key: string) => {
       const n = usesOf(key);
@@ -411,39 +554,51 @@ export class GameSession {
     };
     if (list) list(ctx, difficulty).forEach(consider);
     else {
-      for (let i = 0; i < 16 && least > 0; i++) {
+      const enough = heat === null ? 1 : 4;
+      for (let i = 0; i < 16 && (least > 0 || best.length < enough); i++) {
         const key = def.draw!(ctx, this.rng, difficulty);
         if (key === null) break;
         consider(key);
       }
     }
     if (!best.length) return null;
+    if (heat !== null) {
+      const target = heat * (RAMP.easiest + (1 - RAMP.easiest) * this.rng.next());
+      const rank = list && remember(ctx, `ranks/${game}/${difficulty}/${ctx.config.options.cities}`, () => byFame(ctx, list(ctx, difficulty)));
+      const off = new Map(best.map(key => [key, Math.abs((rank?.get(key) ?? obscurity(ctx, key)) - target)]));
+      best = [...off.keys()].sort((a, b) => off.get(a)! - off.get(b)!).slice(0, rank ? Math.max(4, Math.round(rank.size * 0.06)) : 1);
+    }
     const key = this.rng.pick(best);
-    this.last = idOf(key);
-    this.asked.set(this.last, (this.asked.get(this.last) ?? 0) + 1);
+    this.lastKey = idOf(key);
+    this.asked.set(this.lastKey, (this.asked.get(this.lastKey) ?? 0) + 1);
+    if (this.asked.size > MAX_ASKED) this.asked.delete(this.asked.keys().next().value!);
     return key;
   }
 
-  /** Swaps a satellite drop for a panorama if one is found nearby; keeps the satellite view on any problem. */
-  private async findPano(made: { item: Item; round: Round }, gen: number): Promise<{ item: Item; round: Round }> {
-    const timeout = new Promise<null>(resolve => { this.pano = { since: this.deps.now(), giveUp: () => resolve(null) }; });
-    const attempts = this.config.mode === 'learn' ? 1 : 4;
+  /** Turns a spot into a real Street View scene nearby, trying other spots if there is none; null when nothing was found in time. */
+  private async findScene(made: Made, wanted: () => boolean): Promise<Made | null> {
+    const pano: NonNullable<typeof this.pano> = { since: this.deps.now(), giveUp() {} };
+    const timeout = new Promise<null>(resolve => { pano.giveUp = () => resolve(null); });
+    this.pano = pano;
+    const { ctx, key: first } = made.item, learning = this.config.mode === 'learn';
+    let late = false;
     const lookup = async () => {
-      let { key } = made.item;
-      const { ctx } = made.item;
-      for (let i = 0; i < attempts && gen === this.generation; i++) {
+      let key = first;
+      for (let i = 0; i < PANO_ATTEMPTS && wanted() && !late; i++) {
         const [, lng, lat] = key.split('|');
-        const pano = await this.deps.resolvePano!([Number(lng), Number(lat)]);
-        const round = pano && atPano(ctx, key, pano);
-        if (round) return { item: { ...made.item, key }, round };
-        if (gen !== this.generation) break;
-        key = GAMES.streetview.draw!(ctx, this.rng, this.difficulty()) ?? key;
+        const found = await this.deps.resolvePano!([Number(lng), Number(lat)]);
+        const round = found && atPano(ctx, key, found);
+        if (round) return { item: learning ? made.item : { ...made.item, key }, round };
+        if (!wanted() || late) break;
+        // Learning is about certain places, so it only looks elsewhere in the same town.
+        key = learning ? moveNearby(ctx, first, this.rng) : GAMES.streetview.draw!(ctx, this.rng, this.config.difficulty) ?? key;
       }
       return null;
     };
     const found = await Promise.race([lookup().catch(() => null), timeout]);
-    if (gen === this.generation) this.pano = null;
-    return found ?? made;
+    late = true;
+    if (this.pano === pano) this.pano = null;
+    return found;
   }
 
   /** What can be asked: playable pairs and, for learn mode, every item. Stops early, with nothing, once outdated. */
@@ -459,6 +614,7 @@ export class GameSession {
       await breathe();
       const ctx: Ctx = { ...await regionCtx(data, region, tier), config };
       for (const game of gamesFor(config, region.id)) {
+        if (game === 'streetview' && !this.deps.resolvePano) continue;
         await breathe();
         if (gen !== this.generation) return { pairs: [], items: [] };
         // City choice is the only option that changes which items there are.
@@ -551,13 +707,17 @@ export function learnDeck(ctx: Ctx, game: MinigameId, difficulty: Difficulty, ti
   const def = GAMES[game];
   if (def.items) {
     const items = def.items(ctx, difficulty);
-    return MAX_ITEMS_GAMES.includes(game) ? items.slice(0, MAX_ITEMS) : items;
+    return game === 'city-locate' && ctx.config.options.cities === 'big' ? items.slice(0, MAX_CITIES) : items;
   }
   const rng = createRng(hashString([ctx.region.id, game, difficulty, tier].join('/')));
-  const deck = new Set<string>();
-  for (let i = 0; i < DECK_SIZE * 4 && deck.size < DECK_SIZE; i++) {
-    const key = drawKey(def, ctx, rng, difficulty);
-    if (key !== null) deck.add(key);
+  if (def.every) return rng.shuffle(def.every(ctx, difficulty)).slice(0, DECK_SIZE);
+  // One question per place or pair as long as there are new ones to be found, then more about the same.
+  const deck = new Map<string, string>(), spare = new Set<string>();
+  for (let misses = 0; misses < 15 && deck.size < DECK_SIZE;) {
+    const key = def.draw!(ctx, rng, difficulty);
+    if (key === null) break;
+    const about = game === 'city-path' ? key.split('|').sort().join('|') : game === 'stat-match' ? key : key.split('|')[0]!;
+    if (!deck.has(about)) { deck.set(about, key); misses = 0; } else { misses++; if (game !== 'city-path') spare.add(key); }
   }
-  return [...deck];
+  return [...new Set([...deck.values(), ...spare])].slice(0, DECK_SIZE);
 }

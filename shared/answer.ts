@@ -13,7 +13,7 @@ export function parseAnswer(input: unknown): Answer | null {
     if (typeof input !== 'object' || input === null) return null;
     const a = input as Record<string, unknown>;
     switch (a.type) {
-      case 'skip': return { type: 'skip' };
+      case 'skip': return a.failed === true ? { type: 'skip', failed: true } : { type: 'skip' };
       case 'point': {
         if (!Array.isArray(a.at) || a.at.length !== 2) return null;
         const [lng, lat] = a.at as unknown[];

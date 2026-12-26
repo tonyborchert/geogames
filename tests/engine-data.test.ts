@@ -7,15 +7,18 @@ import { createRng } from '../shared/rng.ts';
 import { matchesEntity } from '../shared/text.ts';
 import { landmassOf } from '../shared/landmass.ts';
 import { shortestRoute } from '../shared/path.ts';
+import { byFame, obscurity } from '../shared/fame.ts';
+import { look, outlineTable, usable } from '../scripts/outlines.ts';
+import { OUTLINES } from '../shared/outlines.table.ts';
 import { buildCtx, GameSession, isPlayable, learnDeck } from '../shared/session.ts';
 import { drawKey, flagTwin, type Ctx, type Difficulty } from '../shared/games/common.ts';
 import { GAMES } from '../shared/games/index.ts';
 import { MINIGAME_IDS, type Answer, type AnswerMode, type MinigameId, type Tier } from '../shared/types.ts';
 import { playableTable } from '../scripts/build-playable.ts';
-import { quickDuel } from '../shared/config.ts';
-import { itemCount } from '../shared/playable.ts';
-import { PLAYABLE } from '../shared/playable.table.ts';
-import { config, players, rightAnswer } from './fixtures/engine.ts';
+import { DEFAULT_SURVIVAL, quickDuel } from '../shared/config.ts';
+import { itemCount, learnCount } from '../shared/playable.ts';
+import { LEARN, PLAYABLE } from '../shared/playable.table.ts';
+import { config, panos, players, rightAnswer } from './fixtures/engine.ts';
 import { landmasses, pieceAt, placesByCountry } from './fixtures/landmass.ts';
 
 const file = (p: string) => new URL(`../public/data/${p}`, import.meta.url);
@@ -57,7 +60,7 @@ describe.runIf(ready)('real data', () => {
       expect(deck).toEqual(learnDeck(base, game, difficulty, base.config.tier));
       for (const answerMode of (['type', 'choice', 'map'] as AnswerMode[])) {
         const ctx: Ctx = { ...base, config: { ...base.config, options: { ...base.config.options, answerMode } } };
-        if (answerMode !== 'type' && !['flag-name', 'territory-name', 'capital-name'].includes(game)) continue;
+        if (answerMode !== 'type' && !['flag-name', 'territory-name', 'outline-name', 'capital-name'].includes(game)) continue;
         for (let i = 0; i < (def.items ? Math.min(deck.length, 60) : 6); i++) {
           const t0 = performance.now();
           const key = def.items ? (deck.length <= 60 ? deck[i]! : rng.pick(def.items(ctx, difficulty))) : drawKey(def, ctx, rng, difficulty)!;
@@ -66,7 +69,7 @@ describe.runIf(ready)('real data', () => {
           const what = `${where} ${key}`;
           expect(round, what).not.toBeNull();
           const { question: q, solution, grade } = round!;
-          expect(JSON.stringify(q).replace('"territoryName":""', ''), what).not.toMatch(/undefined|NaN|:""/);
+          expect(JSON.stringify(q).replace('"territoryName":""', '').replace('"pano":""', ''), what).not.toMatch(/undefined|NaN|:""/);
           const right = rightAnswer(q, solution, ctx.allCities);
           expect(grade(right)?.score, `${what} ${JSON.stringify(right)}`).toBeCloseTo(1, 6);
           expect(grade(right)!.detail).toBeTruthy();
@@ -129,7 +132,7 @@ describe.runIf(ready)('real data', () => {
     // Loading and parsing files is not what this is about.
     await Promise.all([fresh.cities(), fresh.borders(), ...regions.filter(r => r.kind === 'country').map(r => fresh.sub(r.country!))]);
     const start = async () => {
-      const s = new GameSession(config({ mode: 'learn', tier: 3, difficulty: 3, regions: regions.map(r => r.id) }), players(1), { data: fresh, now: () => 0, seed: 1 });
+      const s = new GameSession(config({ mode: 'learn', tier: 3, difficulty: 3, regions: regions.map(r => r.id) }), players(1), { data: fresh, now: () => 0, seed: 1, resolvePano: panos });
       let worst = 0, last = performance.now(), blocks = 0;
       const timer = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; blocks++; }, 1);
       const t0 = performance.now();
@@ -148,16 +151,94 @@ describe.runIf(ready)('real data', () => {
     expect(second.total).toBeLessThan(first.total / 2);
   }, 60_000);
 
-  it('the table of what can be played is up to date', async () => {
+  it('the generated tables are up to date', async () => {
+    expect(await outlineTable(data), 'shared/outlines.table.ts does not fit the data any more. Run: npm run playable').toEqual(OUTLINES);
     const now = await playableTable(data);
-    const stale = Object.keys({ ...now, ...PLAYABLE }).filter(id => JSON.stringify(now[id]) !== JSON.stringify(PLAYABLE[id]));
-    expect(stale, 'shared/playable.table.ts does not fit the data any more. Run: npm run playable').toEqual([]);
+    for (const [fresh, table] of [[now.playable, PLAYABLE], [now.learn, LEARN]] as const) {
+      const stale = Object.keys({ ...fresh, ...table }).filter(id => JSON.stringify(fresh[id]) !== JSON.stringify(table[id]));
+      expect(stale, 'shared/playable.table.ts does not fit the data any more. Run: npm run playable').toEqual([]);
+    }
+  }, 60_000);
+
+  it('outlines: shapes one can know, no dots and no plain boxes', async () => {
+    const [easy, medium, hard] = OUTLINES.map(s => s.split(' ')) as [string[], string[], string[]];
+    const all = [...easy, ...medium, ...hard];
+    for (const id of ['ITA', 'NOR', 'GBR', 'JPN', 'IND', 'CHL', 'GRC', 'USA', 'US-FL', 'US-TX', 'US-MI']) expect(easy, id).toContain(id);
+    for (const id of ['VAT', 'MCO', 'NRU', 'MDV', 'KIR', 'TUV', 'FSM', 'US-WY', 'US-CO']) expect(all, id).not.toContain(id);
+    expect(new Set(all).size).toBe(all.length);
+    const square: GeoJSON.Geometry = { type: 'Polygon', coordinates: [[[0, 0], [0, 4], [4, 4], [4, 0], [0, 0]]] };
+    expect(usable(look(square))).toBe(false);
+  });
+
+  it('learning one place and one game: the count is exact, and made-up decks are neither tiny nor endless', async () => {
+    const { regions } = await data.world();
+    for (const { id } of regions) for (const game of MINIGAME_IDS) {
+      const n = learnCount(id, game, 1);
+      expect(n > 0, `${id} ${game}`).toBe(itemCount(id, game, 1) > 0);
+      if (!n) continue;
+      const s = new GameSession(config({ mode: 'learn', regions: [id], minigames: [game] }), players(1), { data, now: () => 0, seed: 1, resolvePano: panos });
+      await s.start();
+      expect(s.view().totalRounds, `${id} ${game}`).toBe(n);
+      if (!GAMES[game].items) expect(n).toBeLessThanOrEqual(25);
+    }
+    for (const game of ['streetview', 'line-city', 'country-path', 'city-path', 'stat-guess', 'stat-match'] as const) expect(learnCount('europe', game, 1), game).toBeGreaterThanOrEqual(20);
+  }, 60_000);
+
+  const survivors = async (seed: number, person: { skill: number; time: number } | 'guess', over = {}) => {
+    const { countries } = await data.world(), cities = await data.cities();
+    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!, known = new Set(countries.map(t => t.id));
+    const rng = createRng(seed * 7919);
+    let t = 0;
+    const s = new GameSession({ ...DEFAULT_SURVIVAL, ...over }, players(1), { data, now: () => t, seed });
+    await s.start();
+    const asked: { o: number; right: boolean }[] = [];
+    while (s.view().phase === 'question' && asked.length < 1000) {
+      const { question } = s.view(), { solution } = (s as unknown as { round: { solution: Parameters<typeof rightAnswer>[1] } }).round;
+      const id = 'id' in solution && known.has(solution.id) ? solution.id : cities.find(c => ('id' in solution && c.id === solution.id) || ('at' in solution && c.at === solution.at))!.id;
+      const o = obscurity(ctx, id);
+      const right = person === 'guess' ? rng.next() < 0.25 : rng.next() < 0.97 / (1 + Math.exp((o - person.skill) / 0.14));
+      t += 1000 * (person === 'guess' ? 0.7 : person.time) * (0.6 + 0.8 * rng.next()) * (right ? 1 : 0.8);
+      asked.push({ o, right });
+      s.submit('p1', right ? rightAnswer(question!, solution, cities) : { type: 'skip' }, question!.id);
+      s.tick();
+    }
+    return { seconds: t / 1000, asked };
+  };
+  const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]!;
+
+  it('survival is short and intense: weak players last about ¾ minute, average ones over 1, strong ones 2 to 3, and nobody for ever', async () => {
+    const people = { weak: { skill: 0.12, time: 5 }, average: { skill: 0.38, time: 4 }, strong: { skill: 0.85, time: 3 }, flawless: { skill: 99, time: 2.5 }, guess: 'guess' } as const;
+    const seconds: Record<string, number> = {}, late: number[] = [];
+    for (const [name, person] of Object.entries(people)) {
+      const games = [];
+      for (let seed = 1; seed <= 25; seed++) games.push(await survivors(seed, person, person === 'guess' ? { options: { ...DEFAULT_SURVIVAL.options, answerMode: 'choice' }, minigames: ['flag-name', 'territory-name', 'capital-name'] } : {}));
+      seconds[name] = Math.round(median(games.map(g => g.seconds)));
+      if (name === 'strong') for (const g of games) for (const a of g.asked.slice(20, 30)) late.push(a.right ? 1 : 0);
+    }
+    const lateRight = late.reduce((a, b) => a + b, 0) / late.length;
+    console.log('survival, median seconds', seconds, 'strong players right in questions 21-30:', lateRight.toFixed(2));
+    expect(seconds.weak).toBeGreaterThan(28); expect(seconds.weak).toBeLessThan(60);
+    expect(seconds.average).toBeGreaterThan(55); expect(seconds.average).toBeLessThan(110);
+    expect(seconds.strong).toBeGreaterThan(100); expect(seconds.strong).toBeLessThan(220);
+    expect(seconds.flawless).toBeLessThan(420);
+    expect(seconds.guess).toBeLessThan(30);
+  }, 60_000);
+
+  it('survival gets harder all the way', async () => {
+    const o: number[][] = Array.from({ length: 6 }, () => []);
+    for (let seed = 1; seed <= 60; seed++) (await survivors(seed, { skill: 99, time: 1 })).asked.slice(0, 48).forEach((a, i) => o[Math.floor(i / 8)]!.push(a.o));
+    const mean = o.map(x => x.reduce((a, b) => a + b, 0) / x.length);
+    console.log('survival, how little known by eights:', mean.map(x => x.toFixed(2)).join(' '));
+    expect(mean[0]).toBeLessThan(0.15);
+    for (let i = 1; i < 5; i++) expect(mean[i]).toBeGreaterThan(mean[i - 1]! + 0.03);
+    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!, rank = [...byFame(ctx, ctx.pool.map(t => t.id)).keys()];
+    expect(rank.indexOf('FRA')).toBeLessThan(25); expect(rank.indexOf('TKL')).toBeGreaterThan(200);
   }, 60_000);
 
   it('whatever the table offers starts, whatever it does not is an error', async () => {
     const { regions } = await data.world();
     for (const { id } of regions) for (const game of MINIGAME_IDS) for (const tier of [1, 2, 3] as const) for (const difficulty of [1, 3] as const) {
-      const s = new GameSession(config({ mode: 'versus', regions: [id], minigames: [game], tier, difficulty }), players(1), { data, now: () => 0, seed: 1 });
+      const s = new GameSession(config({ mode: 'versus', regions: [id], minigames: [game], tier, difficulty }), players(1), { data, now: () => 0, seed: 1, resolvePano: panos });
       await s.start();
       if (itemCount(id, game, tier)) expect(s.view().phase, `${id} ${game} ${tier} ${difficulty}`).toBe('question');
     }

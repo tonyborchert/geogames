@@ -8,15 +8,16 @@ const meta = (id: MinigameId, name: string, blurb: string, seconds: number, regi
   ({ id, name, blurb, seconds, regionKinds });
 
 export const MINIGAMES: Record<MinigameId, MinigameMeta> = {
-  'streetview': meta('streetview', 'Where am I?', 'You are dropped somewhere. Look around, then click the globe as close as you can.', 90),
-  'flag-name': meta('flag-name', 'Flags', 'See a flag, name the place it belongs to.', 20),
-  'territory-name': meta('territory-name', 'Name the shape', 'One place lights up on the globe. What is it called?', 20),
-  'capital-name': meta('capital-name', 'Capitals', 'A capital is marked. Name the city.', 25),
-  'city-locate': meta('city-locate', 'Pin the city', 'Read a city name and click as close to it as you can.', 25),
-  'line-city': meta('line-city', 'On the line', 'A line runs a quarter of the way around the Earth. Name a city as close to it as possible.', 45, WIDE),
-  'territory-click': meta('territory-click', 'Find it', 'Read a name and click the right place.', 15),
-  'country-path': meta('country-path', 'Border hop', 'Connect two places over land by naming as few in between as you can.', 120),
-  'city-path': meta('city-path', 'Shortest trip', 'Link two cities through neighbouring countries on the shortest route.', 120, WIDE),
-  'stat-guess': meta('stat-guess', 'Guess the figure', 'Population, area, income and more: how close can you get?', 30),
-  'stat-match': meta('stat-match', 'Match the stats', 'A table of figures without names. Which row is which place?', 75),
+  'streetview': meta('streetview', 'Where am I?', 'Find where you landed.', 90),
+  'flag-name': meta('flag-name', 'Flags', 'Name the flag.', 20),
+  'territory-name': meta('territory-name', 'Name the shape', 'Name the lit-up place.', 20),
+  'outline-name': meta('outline-name', 'Outline', 'Name the outline.', 25),
+  'capital-name': meta('capital-name', 'Capitals', 'Name the marked capital.', 25),
+  'city-locate': meta('city-locate', 'Pin the city', 'Click the city.', 25),
+  'line-city': meta('line-city', 'On the line', 'Name a city near the line.', 45, WIDE),
+  'territory-click': meta('territory-click', 'Find it', 'Click the place.', 15),
+  'country-path': meta('country-path', 'Border hop', 'Fewest places in between.', 120),
+  'city-path': meta('city-path', 'Shortest trip', 'Shortest way over land.', 120, WIDE),
+  'stat-guess': meta('stat-guess', 'Guess the figure', 'Get close to the number.', 30),
+  'stat-match': meta('stat-match', 'Match the stats', 'Match figures to places.', 75),
 };

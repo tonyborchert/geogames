@@ -1,7 +1,8 @@
 import type { City, LngLat } from '../types.ts';
 import { destination, distanceKm, nearestOnLine, offLineKm, QUARTER_KM, toVec, type Vec3 } from '../geo.ts';
 import { capitalOf, givesAway } from './names.ts';
-import { formatKm, gradePoint, scaleKm, type Ctx, type Difficulty, type GameDef, type Round } from './common.ts';
+import type { Rng } from '../rng.ts';
+import { formatKm, gradePoint, remember, scaleKm, type Ctx, type Difficulty, type GameDef, type Round } from './common.ts';
 
 /**
  * Cities worth asking about, biggest first: above a population floor and among the biggest `perCountry` of their country
@@ -56,32 +57,49 @@ export const cityLocate: GameDef = {
   },
 };
 
+/** Where Google's own cars have been, so that few lookups are wasted. Only a preference: regions without any of these still get their chance. */
+const COVERED = new Set((
+  'USA CAN MEX GTM CRI PAN DOM PRI VIR CUW BMU COL ECU PER BOL BRA PRY URY ARG CHL GRL ISL FRO NOR SWE FIN DNK EST LVA LTU POL DEU NLD BEL LUX FRA MCO '
+  + 'AND ESP PRT GIB GBR IRL IMN JEY CHE LIE AUT ITA SMR MLT SVN HRV BIH MNE SRB MKD ALB GRC BGR ROU HUN SVK CZE UKR RUS TUR CYP ISR PSE JOR QAT ARE OMN '
+  + 'KAZ KGZ MNG IND LKA BGD BTN THA KHM LAO VNM MYS SGP IDN PHL TWN HKG MAC JPN KOR AUS NZL GUM MNP ASM TUN SEN GHA NGA KEN UGA RWA NAM BWA ZAF SWZ LSO REU').split(' '));
+
 /** Key: city id, longitude, latitude. Drops land in and around towns, where there is something to see. */
 export const streetview: GameDef = {
   draw(ctx, rng, difficulty) {
-    const cities = bigCities(ctx.cities, { 1: 1e6, 2: 2e5, 3: 0 }[difficulty], difficulty === 3 ? 60 : perCountry(ctx, difficulty) * 2, 20);
+    const covered = remember(ctx, 'covered', () => { const list = ctx.cities.filter(c => COVERED.has(c.country)); return list.length >= 10 ? list : ctx.cities; });
+    const cities = bigCities(covered, { 1: 1e6, 2: 2e5, 3: 0 }[difficulty], difficulty === 3 ? 60 : perCountry(ctx, difficulty) * 2, 20);
     if (!cities.length) return null;
     const c = rng.pick(cities);
-    const [lng, lat] = destination(c.at, rng.next() * 360, rng.next() * { 1: 2, 2: 4, 3: 6 }[difficulty]);
-    return `${c.id}|${lng.toFixed(5)}|${lat.toFixed(5)}`;
+    return spotNear(c, rng, { 1: 2, 2: 4, 3: 6 }[difficulty]);
   },
+  // Not ready to be asked: the session puts the real scene in with atPano.
   make(ctx, key) {
     const [id, lng, lat] = key.split('|');
     const c = ctx.cityById.get(id!);
-    return c ? drop(ctx, c, [Number(lng), Number(lat)]) : null;
+    return c ? drop(ctx, c, [Number(lng), Number(lat)], '') : null;
   },
 };
 
-function drop(ctx: Ctx, near: City, at: LngLat, pano?: string): Round {
+function spotNear(c: City, rng: Rng, km: number): string {
+  const [lng, lat] = destination(c.at, rng.next() * 360, rng.next() * km);
+  return `${c.id}|${lng.toFixed(5)}|${lat.toFixed(5)}`;
+}
+/** Another spot in the same town. */
+export function moveNearby(ctx: Ctx, key: string, rng: Rng): string {
+  const c = ctx.cityById.get(key.split('|')[0]!);
+  return c ? spotNear(c, rng, 3) : key;
+}
+
+function drop(ctx: Ctx, near: City, at: LngLat, pano: string): Round {
   const label = [near.name, placeOf(ctx, near)].filter(Boolean).join(', ');
   return {
-    question: { game: 'streetview', at, ...(pano && { pano }) },
+    question: { game: 'streetview', at, pano },
     solution: { type: 'point', at, label },
     label,
     grade: a => gradePoint(a, at, scaleKm(ctx, 1500)),
   };
 }
-/** The same drop, moved to a real Street View panorama. */
+/** The drop at a real Street View scene. */
 export function atPano(ctx: Ctx, key: string, pano: { pano: string; at: LngLat }): Round | null {
   const c = ctx.cityById.get(key.split('|')[0]!);
   return c ? drop(ctx, c, pano.at, pano.pano) : null;

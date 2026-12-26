@@ -8,14 +8,14 @@ Runs on GitHub Pages alone; online play appears only when a game server answers.
 ## Modes
 | Mode | Clock | Ends | Together |
 |---|---|---|---|
-| survival | per-question timer, energy drains | energy reaches 0 | team shares energy; best answer of the round counts |
+| survival | one energy bar | energy reaches 0 | team shares energy; the first right answer moves on |
 | casual | none | when the player finishes it | same |
 | versus | per-question timer (or none) | after `rounds` | everyone answers the same question, highest total wins |
 | learn | none | never by failure: every item is asked, misses come back until mastered | same |
 
 Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rounds, one minigame.
 
-**Survival.** Energy 100, max 100. Drain starts at 1.2/s and grows 4 % per round, up to 5/s. Games longer than 25 s drain proportionally slower (times 25 / default seconds). After a round: `+24*score` when correct (score >= 0.5), `-8` when not. Tuned by simulation (in `tests/engine.test.ts`) so that a weak, average and strong player last about 8, 20 and 40+ rounds. Energy <= 0 ends the game. Difficulty ramps: every 6 rounds the effective difficulty goes up by one (max 3); the tier stays at the configured one. Energy drains only during 'question'.
+**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `RAMP` in `shared/session.ts`: a full bar lasts 20 s at first, 10 s by about question 34, and keeps getting faster; places reach their hardest at question 30. Simulated players last roughly 40 s (weak), 70 s (average) and 2 min (strong).
 
 **Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95. Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances; online a 12 s auto-advance backs that up.
 
@@ -32,7 +32,7 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 ## Minigames
 | id | What happens | Score (0..1) |
 |---|---|---|
-| streetview | Google Street View if a key is configured, otherwise a satellite drop; click the globe | `exp(-km/s)`, s = 1500 world, scaled by region size |
+| streetview | a Google Street View scene to look around in; place a pin on the globe | `exp(-km/s)`, s = 1500 world, scaled by region size |
 | flag-name | flag → name (type, 4 choices, or click on the map) | 1 / 0 |
 | territory-name | highlighted shape → name | 1 / 0 |
 | outline-name | the bare outline of a place, nothing around it → name | 1 / 0 |

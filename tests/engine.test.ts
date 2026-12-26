@@ -3,13 +3,14 @@ import { createLocalGame } from '../src/net/local.ts';
 import { GameData } from '../shared/data.ts';
 import { MINIGAMES } from '../shared/minigames.ts';
 import { createRng } from '../shared/rng.ts';
+import { DEFAULT_SURVIVAL, decodeConfig, encodeConfig } from '../shared/config.ts';
 import { ENERGY, GameSession, type SessionDeps } from '../shared/session.ts';
 import { MINIGAME_IDS, type Answer, type GameConfig, type GameMode, type MinigameId, type SessionView } from '../shared/types.ts';
-import { clock, config, FILES, fixtureData, players, secret, solve } from './fixtures/engine.ts';
+import { clock, config, FILES, fixtureData, panos, players, secret, solve } from './fixtures/engine.ts';
 
 async function game(over: Partial<GameConfig> = {}, n = 1, deps: Partial<SessionDeps> = {}) {
   const time = clock();
-  const s = new GameSession(config(over), players(n), { data: fixtureData(), now: time.now, seed: 7, ...deps });
+  const s = new GameSession(config(over), players(n), { data: fixtureData(), now: time.now, seed: 7, resolvePano: panos, ...deps });
   await s.start();
   return { s, time };
 }
@@ -67,9 +68,9 @@ describe('round flow', () => {
       const { s, time } = await game({ ...flags, mode, timeLimit: 10 }, 2);
       let heard = s.view().phase;
       s.onChange = () => { heard = s.view().phase; };
-      time.add(10001);
+      time.add(mode === 'survival' ? 20001 : 10001);
       act(s);
-      expect(s.view().phase, name).toBe(name === 'finish' ? 'finished' : 'reveal');
+      expect(s.view().phase, name).toBe(name === 'finish' || mode === 'survival' ? 'finished' : 'reveal');
       expect(heard, name).toBe(s.view().phase);
     }
   });
@@ -205,61 +206,118 @@ describe('leaving for good', () => {
 });
 
 describe('survival', () => {
-  it('drains only during questions and pays for answers', async () => {
-    const { s, time } = await game({ ...flags, mode: 'survival', timeLimit: null }, 2);
-    const spent = 20 * ENERGY.drain;
-    time.add(20000);
-    expect(s.view().energy).toMatchObject({ value: 100 - spent, drainPerSec: ENERGY.drain });
-    s.submit('p1', { type: 'text', text: 'Atlantis' }); s.submit('p2', skip);
-    const low = 100 - spent - ENERGY.loss;
-    expect(s.view().energy).toMatchObject({ value: low, lastDelta: -ENERGY.loss });
-    time.add(60000); s.tick();
-    expect(s.view().energy!.value).toBe(low);
-    s.next('p1'); s.next('p2');
-    expect(s.view().energy!.drainPerSec).toBeCloseTo(ENERGY.drain * ENERGY.growth);
+  const run = (over: Partial<GameConfig> = {}, n = 1, deps: Partial<SessionDeps> = {}) => game({ ...flags, mode: 'survival', ...over }, n, deps);
+  const energy = (s: GameSession) => s.view().energy!;
+  const wrong: Answer = { type: 'text', text: 'Atlantis' };
+
+  it('goes straight on, without a reveal and without a time limit', async () => {
+    const { s, time } = await run({ timeLimit: 3 }), phases = new Set<string>();
+    s.onChange = () => { phases.add(s.view().phase); };
+    expect(s.view()).toMatchObject({ round: 1, msLeft: null, energy: { value: 100, max: 100, drainPerSec: ENERGY.drain, boost: { level: 0, factor: 1, progress: 0 } } });
+    expect(s.view().last).toBeUndefined();
+    time.add(4000);
+    const first = s.questionId()!;
+    s.submit('p1', wrong, first);
+    const v = s.view();
+    expect(v).toMatchObject({ phase: 'question', round: 2, last: { questionId: first, score: 0, correct: false, delta: -ENERGY.loss } });
+    expect(v.energy).toMatchObject({ value: 100 - 4 * ENERGY.drain - ENERGY.loss, lastDelta: -ENERGY.loss });
+    expect(v.energy!.drainPerSec).toBeGreaterThan(ENERGY.drain);
+    expect(v.reveal).toBeUndefined(); expect(v.history).toBeUndefined();
+    s.submit('p1', solve(s), first); // pressed twice
+    expect(s.view()).toMatchObject({ round: 2, players: [{ answered: false }] });
+    expect([...phases]).toEqual(['question']);
+  });
+
+  it('a right answer wins energy, never more than fits', async () => {
+    const { s, time } = await run();
     s.submit('p1', solve(s));
-    expect(s.view().energy).toMatchObject({ value: low + ENERGY.gain, lastDelta: ENERGY.gain });
-    for (let i = 0; i < 3; i++) { s.next('p1'); s.next('p2'); s.submit('p2', solve(s)); }
-    expect(s.view().energy!.value).toBe(100);
+    expect(energy(s)).toMatchObject({ value: 100, lastDelta: 0 });
+    expect(s.view().last!.delta).toBe(0);
+    time.add(8000);
+    const before = energy(s).value;
+    s.submit('p1', solve(s));
+    expect(energy(s).value).toBeGreaterThan(before + 20);
+    expect(s.view().last!.delta).toBeCloseTo(energy(s).value - before);
   });
-  it('drains slower in games that take longer', async () => {
-    const { s } = await game({ ...flags, mode: 'survival', minigames: ['country-path'], timeLimit: null });
-    expect(s.view().energy!.drainPerSec).toBeCloseTo((ENERGY.drain * 25) / 120);
+
+  it('a row of right answers boosts, a miss or a skip ends it', async () => {
+    const { s } = await run();
+    const seen: [number, number, number][] = [];
+    for (let i = 0; i < 9; i++) { const { boost } = energy(s); seen.push([boost.level, boost.factor, boost.progress]); s.submit('p1', solve(s)); }
+    expect(seen.map(x => x[1])).toEqual([1, 1, 1, 1.25, 1.25, 1.5, 1.5, 1.5, 2]);
+    expect(seen.map(x => x[0])).toEqual([0, 0, 0, 1, 1, 2, 2, 2, 3]);
+    expect(seen[1]![2]).toBeCloseTo(1 / 3); expect(seen[4]![2]).toBeCloseTo(0.5); expect(seen[8]![2]).toBe(1);
+    s.submit('p1', skip);
+    expect(energy(s).boost).toEqual({ level: 0, factor: 1, progress: 0 });
+    expect(energy(s).lastDelta).toBe(-ENERGY.loss);
+    expect(energy(s).value).toBeGreaterThan(70); // two misses never end a full bar
   });
-  it('ends when drained, showing the answer first', async () => {
-    const { s, time } = await game({ ...flags, mode: 'survival', timeLimit: null });
-    time.add(100001); s.tick();
-    expect(s.view()).toMatchObject({ phase: 'reveal', energy: { value: 0 } });
-    s.next('p1');
-    expect(s.view().phase).toBe('finished');
-  });
-  it('a late tick costs no more than the time limit', async () => {
-    const { s, time } = await game({ ...flags, mode: 'survival', timeLimit: 10 });
-    time.add(500000); s.tick();
-    expect(s.view().energy!.value).toBeCloseTo(100 - 10 * ENERGY.drain - ENERGY.loss);
-  });
-  it('lasts about 8, 20 and 40+ rounds for a weak, an average and a strong player', async () => {
-    // right: chance of a right answer, falling by `harder` with each step of difficulty; time: share of the time limit used.
-    const people = { weak: { right: 0.5, harder: 0.05, time: 0.65 }, average: { right: 0.75, harder: 0.05, time: 0.42 }, strong: { right: 0.95, harder: 0.03, time: 0.22 } };
-    const median: Record<string, number> = {};
-    for (const [name, p] of Object.entries(people)) {
-      const lengths: number[] = [];
-      for (let seed = 1; seed <= 60; seed++) {
-        const rng = createRng(seed * 7919), { s, time } = await game({ mode: 'survival', tier: 3 }, 1, { seed });
-        while (s.view().phase !== 'finished' && s.view().round < 200) {
-          const { question, round } = s.view();
-          time.add(MINIGAMES[question!.game].seconds * 1000 * Math.min(1, Math.max(0.08, p.time * (0.5 + rng.next()))));
-          s.submit('p1', rng.next() < p.right - p.harder * Math.min(2, Math.floor(round / 6)) ? solve(s) : skip);
-          s.tick(); s.next('p1');
-        }
-        lengths.push(s.view().round);
-      }
-      median[name] = lengths.sort((a, b) => a - b)[30]!;
+
+  it('the boost multiplies what is won', async () => {
+    for (const row of [0, 2, 3, 5]) {
+      const { s, time } = await run();
+      for (let i = 0; i < row; i++) s.submit('p1', solve(s));
+      const { factor } = energy(s).boost;
+      time.add(1000 * 40 / energy(s).drainPerSec);
+      s.submit('p1', solve(s));
+      expect(s.view().last!.delta).toBeCloseTo(Math.min(40, factor * (ENERGY.gain + ENERGY.refill * 40)));
     }
-    console.log('survival, median rounds', median);
-    expect(median.weak).toBeGreaterThanOrEqual(6); expect(median.weak).toBeLessThanOrEqual(10);
-    expect(median.average).toBeGreaterThanOrEqual(16); expect(median.average).toBeLessThanOrEqual(25);
-    expect(median.strong).toBeGreaterThanOrEqual(40); expect(median.strong).toBeLessThanOrEqual(70);
+  });
+
+  it('ends the moment it is empty, with every question in the review', async () => {
+    const { s, time } = await run();
+    const asked = [s.view().question];
+    s.submit('p1', solve(s)); asked.push(s.view().question);
+    s.submit('p1', skip); asked.push(s.view().question);
+    time.add(500_000); s.tick();
+    const v = s.view();
+    expect(v).toMatchObject({ phase: 'finished', round: 3, energy: { value: 0 }, players: [{ correct: 1, score: 1000 }] });
+    expect(v.history!.map(h => h.question)).toEqual(asked);
+    expect(v.history!.map(h => h.reveal.results.p1!.correct)).toEqual([true, false, false]);
+    expect(v.history!.map(h => h.reveal.results.p1!.detail)).toEqual([expect.any(String), 'Skipped', 'No answer']);
+    expect(v.history!.every(h => h.reveal.solution.type === 'territory')).toBe(true);
+    s.submit('p1', skip); s.next('p1'); s.tick();
+    expect(s.view().history).toHaveLength(3);
+  });
+  it('a miss can end it too, and so can stopping', async () => {
+    const { s, time } = await run();
+    time.add(1000 * (100 - ENERGY.loss + 1) / ENERGY.drain);
+    s.submit('p1', wrong);
+    expect(s.view()).toMatchObject({ phase: 'finished', energy: { value: 0 } });
+    expect(s.view().last!.delta).toBeCloseTo(-(ENERGY.loss - 1));
+    expect(s.view().history).toHaveLength(1);
+    const b = (await run()).s;
+    b.submit('p1', solve(b)); b.finish();
+    expect(b.view().history).toHaveLength(2);
+    expect(b.view().energy!.value).toBe(100);
+  });
+
+  it('teams: the first right answer moves on, otherwise when all here have answered', async () => {
+    const { s } = await run({}, 3);
+    s.submit('p1', wrong);
+    expect(s.view()).toMatchObject({ round: 1, players: [{ answered: true }, { answered: false }, { answered: false }] });
+    s.submit('p2', solve(s));
+    expect(s.view()).toMatchObject({ round: 2, streak: 1, last: { correct: true } });
+    s.submit('p1', wrong); s.submit('p2', skip);
+    s.setConnected('p3', false);
+    expect(s.view()).toMatchObject({ round: 3, streak: 0, last: { correct: false } });
+  });
+
+  it('drains slower in games that take longer', async () => {
+    const { s } = await run({ minigames: ['country-path'] });
+    expect(energy(s).drainPerSec).toBeCloseTo((ENERGY.drain * 25) / 120);
+  });
+
+  it('keeps no more than 500 questions', async () => {
+    const { s } = await run({ minigames: ['flag-name', 'streetview'] });
+    for (let i = 0; i < 700; i++) { s.submit('p1', solve(s)); await null; await null; await null; await null; while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0)); }
+    expect(s.view().round).toBe(701);
+    s.finish();
+    expect(s.view().history).toHaveLength(500);
+  });
+
+  it('the default setup survives being shared', () => {
+    expect(decodeConfig(encodeConfig(DEFAULT_SURVIVAL))).toEqual(DEFAULT_SURVIVAL);
   });
 });
 
@@ -287,6 +345,23 @@ describe('learn', () => {
     expect(v.learn).toMatchObject({ mastered: total, total });
     expect(tries.size).toBe(total);
     expect(v.learn!.missed.length).toBeGreaterThan(5);
+  });
+  it.each(MINIGAME_IDS)('one place, one game: %s', async g => {
+    const learn: Partial<GameConfig> = { mode: 'learn', minigames: [g] };
+    const { s } = await game(learn), total = s.view().totalRounds!;
+    expect(total).toBeGreaterThan(1);
+    for (let n = 0; s.view().phase !== 'finished' && n < 200; n++) {
+      expect(s.view()).toMatchObject({ phase: 'question', msLeft: null, question: { game: g } });
+      s.submit('p1', n === 0 ? skip : solve(s)); s.next('p1');
+      while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0));
+    }
+    expect(s.view().learn).toMatchObject({ mastered: total, total, missed: [expect.any(String)] });
+    expect(s.masteredKeys()).toHaveLength(total);
+    expect(s.masteredKeys().every(k => k.startsWith(`${g}:`))).toBe(true);
+    // What is known in one game says nothing about another.
+    const other = MINIGAME_IDS.find(x => x !== g)!;
+    expect((await game({ ...learn, minigames: [other] }, 1, { mastered: s.masteredKeys() })).s.view().learn!.mastered).toBe(0);
+    expect((await game(learn, 1, { mastered: s.masteredKeys() })).s.view().phase).toBe('finished');
   });
   it('the last item repeats rather than ending unmastered', async () => {
     const { s } = await game({ mode: 'learn', ...flags });
@@ -351,7 +426,7 @@ describe('loading and errors', () => {
   });
   it('finishing at any point of a long start stays finished', async () => {
     for (let wait = 0; wait < 30; wait++) {
-      const s = new GameSession(config({ mode: 'learn' }), players(1), { data: fixtureData(), now: () => 0, seed: 1 });
+      const s = new GameSession(config({ mode: 'learn' }), players(1), { data: fixtureData(), now: () => 0, seed: 1, resolvePano: panos });
       const started = s.start();
       for (let i = 0; i < wait; i++) await null;
       s.finish();
@@ -379,17 +454,107 @@ describe('street view', () => {
     s.submit('p1', { type: 'point', at: [1, 2] });
     expect(s.view().reveal!.results.p1!.score).toBe(1);
   });
-  it('falls back to satellite when there is none, it fails or it hangs', async () => {
-    for (const resolvePano of [async () => null, async () => { throw new Error('quota'); }]) {
-      const { s } = await game(sv, 1, { resolvePano });
-      expect(s.view().phase).toBe('question');
-      expect(s.view().question).not.toHaveProperty('pano');
+  const none = async () => null, scene = (s: GameSession) => s.view().question?.game === 'streetview';
+  const failed: Answer = { type: 'skip', failed: true };
+  const settled = async (s: GameSession) => { while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0)); };
+
+  it('without a key it is left out, and an error only when nothing else was chosen', async () => {
+    const { s } = await game({ ...sv, minigames: ['streetview', 'flag-name'] }, 1, { resolvePano: undefined });
+    for (let i = 0; i < 20; i++) { expect(s.view().question!.game).toBe('flag-name'); s.submit('p1', skip); s.next('p1'); }
+    expect((await game(sv, 1, { resolvePano: undefined })).s.view()).toMatchObject({ phase: 'error', error: expect.stringContaining('not available') });
+  });
+  it('tries other places, then another game, then gives up', async () => {
+    let calls = 0;
+    const { s: lucky } = await game(sv, 1, { resolvePano: async at => (++calls < 3 ? null : { pano: 'third', at }) });
+    expect(lucky.view().question).toMatchObject({ game: 'streetview', pano: 'third' });
+    for (const resolvePano of [none, async () => { throw new Error('quota'); }]) {
+      const both = (await game({ ...sv, minigames: ['streetview', 'flag-name'] }, 1, { resolvePano })).s;
+      for (let i = 0; i < 20; i++) { await settled(both); expect(both.view().question!.game).toBe('flag-name'); both.submit('p1', skip); both.next('p1'); }
+      expect((await game(sv, 1, { resolvePano })).s.view()).toMatchObject({ phase: 'error', error: expect.stringContaining('No Street View') });
     }
+  });
+  it('stops looking after repeated trouble, so that no quota is wasted', async () => {
+    const resolvePano = vi.fn(none);
+    const { s } = await game({ ...sv, minigames: ['streetview', 'flag-name'] }, 1, { resolvePano });
+    for (let i = 0; i < 60; i++) { await settled(s); s.submit('p1', skip); s.next('p1'); }
+    expect(resolvePano).toHaveBeenCalledTimes(12);
+  });
+  it('a lookup that hangs is given up', async () => {
     const time = clock();
-    const s = new GameSession(config(sv), players(1), { data: fixtureData(), now: time.now, seed: 1, resolvePano: () => new Promise(() => {}) });
-    const started = s.start();
-    await vi.waitFor(() => { time.add(3000); s.tick(); expect(s.view().phase).toBe('question'); });
-    await started;
+    const s = new GameSession(config({ ...sv, minigames: ['streetview', 'flag-name'], regions: ['world'] }), players(1), { data: fixtureData(), now: time.now, seed: 1, resolvePano: () => new Promise(() => {}) });
+    void s.start();
+    for (let i = 0; i < 20; i++) {
+      await vi.waitFor(() => { time.add(3000); s.tick(); expect(s.view().phase).toBe('question'); });
+      expect(scene(s)).toBe(false);
+      s.submit('p1', skip); s.next('p1');
+    }
+  });
+  it('survival looks up the next scene during the current question', async () => {
+    let release = () => {};
+    const resolvePano = vi.fn((at: [number, number]) => new Promise<{ pano: string; at: [number, number] }>(r => { release = () => r({ pano: 'x', at }); }));
+    const time = clock(), s = new GameSession(config({ ...sv, mode: 'survival' }), players(1), { data: fixtureData(), now: time.now, seed: 1, resolvePano });
+    void s.start();
+    await vi.waitFor(() => expect(resolvePano).toHaveBeenCalledTimes(1));
+    release();
+    await vi.waitFor(() => expect(s.view().phase).toBe('question'));
+    expect(resolvePano).toHaveBeenCalledTimes(2);
+    release(); await new Promise(r => setTimeout(r, 0));
+    s.submit('p1', skip);
+    expect(s.view()).toMatchObject({ phase: 'question', round: 2 });
+    // Not ready yet: waiting costs nothing.
+    s.submit('p1', skip);
+    const before = s.view().energy!.value;
+    expect(s.view().phase).toBe('loading');
+    time.add(5000);
+    expect(s.view().energy!.value).toBe(before);
+    release();
+    await vi.waitFor(() => expect(s.view()).toMatchObject({ phase: 'question', round: 3 }));
+    expect(s.view().energy!.value).toBe(before);
+  });
+
+  it('a scene that did not load does not count', async () => {
+    for (const mode of ['survival', 'casual', 'versus', 'learn'] as const) {
+      const { s } = await game({ ...sv, mode }, 2);
+      s.submit('p1', solve(s)); if (mode === 'versus') s.submit('p2', solve(s));
+      s.next('p1'); s.next('p2'); await settled(s);
+      const before = s.view(), id = s.questionId();
+      expect(before).toMatchObject({ phase: 'question', round: 2 });
+      s.submit('p1', failed); s.submit('p2', failed);
+      await settled(s);
+      const v = s.view();
+      expect(v, mode).toMatchObject({ phase: 'question', round: 2, streak: before.streak });
+      expect(s.questionId()).not.toBe(id);
+      expect(v.players.map(p => p.score)).toEqual(before.players.map(p => p.score));
+      expect(v.energy).toEqual(before.energy); expect(v.last).toEqual(before.last); expect(v.learn).toEqual(before.learn);
+      s.finish();
+      if (mode === 'survival') expect(s.view().history).toHaveLength(2);
+    }
+  });
+  it('in a duel the others are scored', async () => {
+    const { s } = await game({ ...sv, mode: 'versus' }, 2);
+    s.submit('p1', failed); s.submit('p2', solve(s));
+    expect(s.view()).toMatchObject({ phase: 'reveal', reveal: { results: { p1: { detail: 'Did not load', answer: { failed: true } }, p2: { score: 1 } } } });
+  });
+  it('failing is believed three times per player, and never for other games', async () => {
+    const { s } = await game({ ...sv, mode: 'versus' }, 2);
+    for (let i = 0; i < 5; i++) {
+      s.submit('p1', failed); s.submit('p2', solve(s));
+      expect(s.view().reveal!.results.p1!.detail).toBe(i < 3 ? 'Did not load' : 'Skipped');
+      s.next('p1'); s.next('p2'); await settled(s);
+    }
+    const f = (await game({ ...flags, mode: 'casual' })).s;
+    f.submit('p1', failed);
+    expect(f.view().reveal!.results.p1).toMatchObject({ detail: 'Skipped', answer: { type: 'skip' } });
+    expect(f.view().reveal!.results.p1!.answer).not.toHaveProperty('failed');
+  });
+  it('when it keeps failing for everyone it is not asked again', async () => {
+    const mixed = (await game({ ...sv, mode: 'survival', minigames: ['streetview', 'flag-name'] })).s;
+    let failures = 0;
+    for (let i = 0; i < 60 && mixed.view().phase !== 'finished'; i++) { await settled(mixed); if (scene(mixed)) failures++; mixed.submit('p1', scene(mixed) ? failed : solve(mixed)); }
+    expect(failures).toBe(3);
+    const only = (await game(sv)).s;
+    for (let i = 0; i < 3; i++) { only.submit('p1', failed); await settled(only); }
+    expect(only.view()).toMatchObject({ phase: 'error', error: expect.stringContaining('No Street View') });
   });
   it('an old lookup never replaces a newer state', async () => {
     let answer: (x: { pano: string; at: [number, number] }) => void = () => {};
@@ -473,7 +638,7 @@ describe('full games', () => {
   it.each(modes)('%s, seeded bots', async mode => {
     for (let seed = 1; seed <= 6; seed++) {
       const time = clock();
-      const s = new GameSession(config({ mode, regions: ['world', 'DEU'], rounds: 12, difficulty: ((seed % 3) + 1) as 1 | 2 | 3 }), players(3), { data: fixtureData(), now: time.now, seed });
+      const s = new GameSession(config({ mode, regions: ['world', 'DEU'], rounds: 12, difficulty: ((seed % 3) + 1) as 1 | 2 | 3 }), players(3), { data: fixtureData(), now: time.now, seed, resolvePano: panos });
       let r = seed * 7919;
       const rand = () => (r = (r * 48271) % 2147483647) / 2147483647;
       const check = (v: SessionView) => {
@@ -485,6 +650,7 @@ describe('full games', () => {
       for (let i = 0; i < 20000 && s.view().phase !== 'finished'; i++) {
         const v = s.view();
         check(v);
+        if (v.phase === 'loading') { await new Promise(r => setTimeout(r, 0)); continue; }
         expect(v.phase).not.toBe('error');
         time.add(200 + rand() * 2000); s.tick();
         const id = `p${1 + Math.floor(rand() * 3)}`;

@@ -1,0 +1,55 @@
+import { expect, it } from 'vitest';
+import type { Answer } from '../shared/types';
+import { cfg, Client, duo, right, serve, sleep } from './fixtures/server';
+
+const wrong: Answer = { type: 'text', text: 'zzzzzz' };
+
+it('survival online: straight on, late answers are dropped, the review comes only at the end', async () => {
+  const { port } = await serve();
+  const [a, b] = await duo(port, cfg({ mode: 'survival', timeLimit: 3 }));
+  a.send({ t: 'start' });
+  await Promise.all([a.phase('question', 1), b.phase('question', 1)]);
+  expect(a.view).toMatchObject({ msLeft: null, energy: { max: 100, boost: { factor: 1 } } });
+  const first = a.view!.question!.id;
+  // Both press at once: the first right answer moves on, the other one belongs to a question that is over.
+  a.answer(right(a)); b.send({ t: 'answer', questionId: first, answer: wrong });
+  await Promise.all([a.phase('question', 2), b.phase('question', 2)]);
+  await sleep(300);
+  expect(b.view).toMatchObject({ round: 2, streak: 1, last: { questionId: first, correct: true }, players: [{ answered: false }, { answered: false }] });
+  a.answer(wrong);
+  await b.until(() => b.view!.players[0]!.answered);
+  expect(b.view!.round).toBe(2);
+  b.send({ t: 'next' }); // means nothing here
+  b.answer(wrong);
+  await a.phase('question', 3);
+  expect(a.view!.last).toMatchObject({ correct: false });
+  expect(a.view!.last!.delta).toBeLessThan(0);
+  expect(a.raw.join('')).not.toContain('"history"');
+  expect(a.raw.join('')).not.toContain('"solution"');
+  expect(a.log.some((m) => m.t === 'view' && m.view?.phase === 'reveal')).toBe(false);
+  // A few more misses, then nobody answers any more: the server notices by itself that the energy is gone.
+  await b.phase('question', 3);
+  for (let i = 0; i < 4 && a.view!.phase === 'question'; i++) {
+    const { round } = a.view!;
+    a.answer(wrong); b.answer(wrong);
+    await Promise.all([a, b].map((c) => c.until(() => c.view!.phase === 'finished' || c.view!.round > round)));
+  }
+  await Promise.all([a, b].map((c) => c.until(() => c.view?.phase === 'finished', 20_000)));
+  expect(b.view!.energy!.value).toBe(0);
+  expect(b.view!.history).toHaveLength(b.view!.round);
+  expect(b.view!.history![0]!.reveal.results[a.me]).toMatchObject({ correct: true });
+  const late = await Client.join(port, 'Cleo', { room: a.room.code });
+  await late.phase('finished');
+  a.send({ t: 'start' });
+  await b.phase('question', 1);
+  expect(b.view!.history).toBeUndefined();
+}, 30_000);
+
+it('without a key nobody is asked where they are', async () => {
+  const { port } = await serve();
+  const [a, b] = await duo(port, cfg({ mode: 'casual', minigames: ['streetview'] }));
+  a.send({ t: 'start' });
+  await b.phase('error');
+  expect(b.view!.error).toContain('Street View');
+  b.send({ t: 'ping' });
+});
