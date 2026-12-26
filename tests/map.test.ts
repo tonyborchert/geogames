@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { GameData } from '@shared/data';
-import { destination, distanceKm, offLineKm, QUARTER_KM } from '@shared/geo';
+import { destination, distanceKm, offLineKm, QUARTER_KM, sectorScore } from '@shared/geo';
 import type { LngLat, Territory } from '@shared/types';
-import { lineParts, unwrap, zoneQuads } from '../src/map/bands.ts';
+import { lineParts, partOf, unwrap } from '../src/map/bands.ts';
+import { fanMesh } from '../src/map/fan.ts';
 import { hitItem, hitTerritory, seamLines, SEEN_PX, type HitItem } from '../src/map/hit.ts';
-import { mainShape } from '../src/map/outline.ts';
-import { degPerPx, fitView, globeView, ortho, radiusPx, regionView, silhouette } from '../src/map/view.ts';
+import { islandAt, mainShape, partOfShape, spread } from '../src/map/outline.ts';
+import { degPerPx, fitView, globeView, ortho, placeView, radiusPx, regionView, silhouette } from '../src/map/view.ts';
 import { parseNumber } from '../src/minigames/number.ts';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
@@ -148,15 +149,29 @@ describe('camera', () => {
 });
 
 describe('line geometry', () => {
-  const bands = [{ km: 50 }, { km: 150 }, { km: 400 }, { km: 1000 }];
-  it.each([[[10, 50], 80], [[175, -20], 60], [[25, 60], 5]] as [LngLat, number][])('zones around %j at %d° match the scoring distance', (origin, bearing) => {
-    const quads = zoneQuads({ origin, bearing, lengthKm: QUARTER_KM, bands });
-    for (const q of quads) {
-      const ring = q.geometry.coordinates[0] as LngLat[], outer = bands[q.properties.band]!.km, inner = bands[q.properties.band - 1]?.km ?? 0;
-      for (const p of ring) { const d = offLineKm(origin, bearing, QUARTER_KM, p); expect(d).toBeLessThan(outer + 15); expect(d).toBeGreaterThan(inner - 15); }
-      for (let i = 1; i < ring.length; i++) expect(Math.abs(ring[i]![0] - ring[i - 1]![0])).toBeLessThanOrEqual(180);
+  it.each([[[10, 50], 80, 45], [[175, -20], 60, 25], [[25, 60], 5, 45], [[-70, -50], 200, 30]] as [LngLat, number, number][])('the fan from %j at %d° covers the sector and a little edge, over the pole and 180° too', (origin, bearing, halfAngle) => {
+    const { points, order } = fanMesh({ origin, bearing, lengthKm: QUARTER_KM, halfAngle }), at = (i: number) => [...points.slice(i * 5, i * 5 + 5)] as [number, number, number, number, number];
+    expect(order.reduce((a, b) => Math.max(a, b))).toBe(points.length / 5 - 1);
+    expect([...points].every(Number.isFinite)).toBe(true);
+    let widest = 0, farthest = 0;
+    for (let i = 0; i < points.length / 5; i += 5) {
+      const [mx, my, x, y, z] = at(i), lat = Math.asin(z) * 180 / Math.PI, lng = Math.atan2(y, x) * 180 / Math.PI, p: LngLat = [lng, lat], km = distanceKm(origin, p);
+      if (Math.abs(lat) < 89) { // both ways of saying where a corner lies agree
+        expect(Math.abs((((mx * 360 - 180 - lng) % 360) + 540) % 360 - 180)).toBeLessThan(0.01);
+        expect((2 * Math.atan(Math.exp(Math.PI * (1 - 2 * my))) * 180) / Math.PI - 90).toBeCloseTo(lat, 1);
+      }
+      farthest = Math.max(farthest, km);
+      if (km > 500 && km < 9500) widest = Math.max(widest, sectorScore({ origin, bearing, lengthKm: 2e4, minKmFromOrigin: 0, halfAngle }, p).angle);
     }
-    expect(new Set(quads.map((q) => q.properties.band)).size).toBe(4);
+    expect(widest).toBeGreaterThan(halfAngle); expect(widest).toBeLessThan(halfAngle + 3);
+    expect(farthest).toBeGreaterThan(QUARTER_KM); expect(farthest).toBeLessThan(QUARTER_KM + 300);
+  });
+  it('cuts a growing line by its length, not by its points', () => {
+    const coast: LngLat[] = [[0, 0], ...Array.from({ length: 50 }, (_, i): LngLat => [0.01 * (i + 1), 0]), [10.5, 0]];
+    expect(partOf(coast, 0.5).at(-1)![0]).toBeCloseTo(5.25, 2);
+    expect(partOf(coast, 0)).toEqual([]);
+    expect(partOf(coast, 1)).toBe(coast);
+    expect(partOf([[179, 0], [-179, 0]], 0.5).at(-1)![0]).toBeCloseTo(180, 5);
   });
   it('keeps lines continuous and cuts them at the poles', () => {
     expect(unwrap([[179, 0], [-179, 0], [-177, 0]])).toEqual([[179, 0], [181, 0], [183, 0]]);
@@ -172,4 +187,32 @@ it('finds the cut at 180° in an outline and nothing else', () => {
   const cut: GeoJSON.Geometry = { type: 'Polygon', coordinates: [[[170, 60], [180, 61], [180, 65], [180, 68], [170, 70], [170, 60]]] };
   expect(seamLines(cut)).toEqual([[[180, 61], [180, 65], [180, 68]]]);
   expect(seamLines({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] })).toEqual([]);
+});
+
+describe('close-ups', () => {
+  const shapes = (file: string) => { const topo = JSON.parse(readFileSync(`public/data/geo/${file}.topo.json`, 'utf8')) as Topology; return Object.values(topo.objects).flatMap((o) => feature(topo, o as GeometryCollection).features).map((f) => [String(f.id), f.geometry] as const); };
+  const all = new Map([...shapes('world'), ...shapes('small')]);
+  const countries = (JSON.parse(readFileSync('public/data/world.json', 'utf8')) as { countries: Territory[] }).countries.filter((t) => all.has(t.id));
+  it.each([['desktop', 1180, 640, 800, 60, 36], ['phone', 366, 560, 844, 48, 26]] as const)('show every country, however small, without any ring: %s', (_, w, h, H, least, island) => {
+    const small = countries.flatMap((t) => {
+      const main = mainShape(all.get(t.id)!), v = placeView(main.points, main.largest, w, h, H, t.areaKm2 > 5000 ? 1 : t.neighbors.length ? 1.2 : 3.5, 0.5), px = (p: LngLat[]) => spread(p) / degPerPx(v.zoom, v.center[1]);
+      return v.zoom > 12.2 || px(main.points) < least || px(main.largest) < island ? [`${t.id} ${px(main.points).toFixed()} ${px(main.largest).toFixed()} at zoom ${v.zoom.toFixed(1)}`] : [];
+    });
+    expect(small).toEqual([]);
+    expect(readFileSync('src/map/globe.ts', 'utf8')).not.toContain("type: 'circle'");
+  });
+  it('go to the island of the capital, and leave a far-off wrong answer out when the right one would vanish', () => {
+    const kiribati = all.get('KIR')!, tarawa: LngLat = [172.98, 1.33], main = mainShape(kiribati), island = islandAt(kiribati, tarawa);
+    const v = placeView([...main.points, tarawa], island, 1180, 640, 800, 3.5, 0.45);
+    expect(distanceKm(v.center, tarawa)).toBeLessThan(60);
+    const malta = mainShape(all.get('MLT')!), wide = placeView(malta.points, malta.largest, 1180, 640, 800, 3.5, 0.5, [[-55, -10]]), near = placeView(malta.points, malta.largest, 1180, 640, 800, 3.5, 0.5, [[14, 37.5]]);
+    expect(distanceKm(wide.center, [14.4, 35.9])).toBeLessThan(50);
+    expect(wide.zoom).toBeGreaterThan(near.zoom - 0.5);
+  });
+  it('split a country into the parts that hang together', () => {
+    const russia = all.get('RUS')!, isKaliningrad = ([x, y]: LngLat) => x > 19 && x < 23 && y < 56;
+    const inside = partOfShape(russia, isKaliningrad), rest = partOfShape(russia, (at) => !isKaliningrad(at));
+    expect(inside.coordinates.length).toBeGreaterThan(0);
+    expect(inside.coordinates.length + rest.coordinates.length).toBe((russia as GeoJSON.MultiPolygon).coordinates.length);
+  });
 });

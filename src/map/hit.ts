@@ -9,7 +9,7 @@ export interface HitOptions { degPerPx: number; touch: boolean; /** Whether outl
  */
 export interface Hit { id: string | null; zoomBy: number; far?: boolean }
 
-/** Below this on-screen size a highlighted territory gets a ring, or nobody would notice it. */
+/** Below this on-screen size a place is hard to hit. */
 export const TINY_PX = 14;
 export const sizeDeg = (t: Pick<Territory, 'areaKm2'>) => Math.sqrt(Math.max(t.areaKm2, 0.01)) / 111.2;
 
@@ -35,7 +35,7 @@ export const SEEN_PX = 4;
 const wrap = (d: number) => ((d + 540) % 360 + 360) % 360 - 180;
 const planar = (a: LngLat, b: LngLat) => Math.hypot(wrap(a[0] - b[0]) * Math.cos(a[1] * Math.PI / 180), a[1] - b[1]);
 
-function contains(item: HitItem, [px, py]: LngLat): boolean {
+export function contains(item: HitItem, [px, py]: LngLat): boolean {
   let inside = false; // even-odd over all rings, so holes work
   for (let k = 0; k < item.rings.length; k++) {
     const b = item.boxes[k]!, x = px < b[0] ? px + 360 : px > b[2] ? px - 360 : px;

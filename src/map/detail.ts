@@ -1,3 +1,4 @@
+import { landmassOf } from '@shared/landmass';
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification, Map as GLMap } from 'maplibre-gl';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
@@ -6,7 +7,7 @@ import type { LngLat } from '@shared/types';
 export type Box = [number, number, number, number];
 interface Entry { file: string; bbox: Box }
 interface Index { levels: { minZoom: number; cells: Entry[] }[] }
-interface Cell extends Entry { level: number; state: 'loading' | 'tiling' | 'ready' | 'failed'; on: boolean; used: number; shapes: Map<string, LngLat[][]> }
+interface Cell extends Entry { level: number; state: 'loading' | 'tiling' | 'ready' | 'failed'; on: boolean; used: number; shapes: Map<string, LngLat[][]>; /** The outlines of each territory, by number. */ edges: Map<string, string[]> }
 /** `lines` colours the outlines, `only` limits them to some territories, `shelf` is the shallow water along the coast. */
 export interface DetailPaint { sea: string; land: string | ExpressionSpecification; lines: string | ExpressionSpecification; only: ExpressionSpecification | null; shelf: string | null }
 
@@ -93,7 +94,7 @@ export class Detail {
   }
 
   private async fetchCell(e: Entry, level: number): Promise<void> {
-    const cell: Cell = { ...e, level, state: 'loading', on: false, used: this.clock, shapes: new Map() };
+    const cell: Cell = { ...e, level, state: 'loading', on: false, used: this.clock, shapes: new Map(), edges: new Map() };
     this.cells.set(e.file, cell);
     this.busy++;
     try {
@@ -106,10 +107,17 @@ export class Detail {
       for (const f of feature(topo, topo.objects.territories as GeometryCollection).features) {
         const g = f.geometry, id = String(f.id);
         if (g.type !== 'Polygon' && g.type !== 'MultiPolygon') continue;
-        features.push({ type: 'Feature', properties: { kind: 'land', id }, geometry: g });
+        // Separate parts of a country can be painted on their own.
+        const parts = new Map<string, LngLat[][][]>();
+        for (const p of (g.type === 'Polygon' ? [g.coordinates] : g.coordinates) as LngLat[][][]) { const part = landmassOf(id, p[0]![0]!); parts.set(part, [...(parts.get(part) ?? []), p]); }
+        for (const [part, coordinates] of parts) features.push({ type: 'Feature', properties: { kind: 'land', id, part }, geometry: { type: 'MultiPolygon', coordinates } });
         cell.shapes.set(id, (g.type === 'Polygon' ? g.coordinates : g.coordinates.flat()) as LngLat[][]);
       }
-      for (const f of feature(topo, topo.objects.lines as GeometryCollection).features) features.push({ type: 'Feature', properties: { b: '', ...f.properties, kind: 'line' }, geometry: f.geometry });
+      feature(topo, topo.objects.lines as GeometryCollection).features.forEach((f, i) => {
+        const p = f.properties as { a: string; b?: string }, id = `line${i}`;
+        features.push({ type: 'Feature', properties: { b: '', ...p, kind: 'line', id }, geometry: f.geometry });
+        for (const side of [p.a, p.b]) if (side) cell.edges.set(side, [...(cell.edges.get(side) ?? []), id]);
+      });
       this.add(cell, { type: 'FeatureCollection', features });
       this.cost = performance.now() - began;
     } catch {
@@ -124,13 +132,13 @@ export class Detail {
     const m = this.map, source = c.file, minzoom = this.index!.levels[0]!.minZoom, still = { duration: 0, delay: 0 };
     c.state = 'tiling';
     m.addSource(source, { type: 'geojson', data, maxzoom: 14, tolerance: 0, promoteId: 'id' });
-    // Invisible but not hidden: hidden layers would not load their tiles.
-    const fill = (p: string): LayerSpecification => ({ id: `${source}:${p}`, type: 'fill', source, minzoom, filter: kind(p), paint: { 'fill-antialias': false, 'fill-opacity': 0, 'fill-opacity-transition': still } });
-    const line = (p: string, width: number): LayerSpecification => ({ id: `${source}:${p}`, type: 'line', source, minzoom, filter: ['all', kind('line'), ['==', ['get', 'b'], '']], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-width': width, 'line-opacity': 0, 'line-opacity-transition': still } });
+    // Invisible but not hidden: hidden layers would not load their tiles. Without `still` a colour would come out of black.
+    const fill = (p: string): LayerSpecification => ({ id: `${source}:${p}`, type: 'fill', source, minzoom, filter: kind(p), paint: { 'fill-antialias': false, 'fill-opacity': 0, 'fill-opacity-transition': still, 'fill-color-transition': still } });
+    const line = (p: string, width: number | ExpressionSpecification): LayerSpecification => ({ id: `${source}:${p}`, type: 'line', source, minzoom, filter: ['all', kind('line'), ['==', ['get', 'b'], '']], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-width': width, 'line-opacity': 0, 'line-opacity-transition': still, 'line-color-transition': still } });
     m.addLayer(fill('sea'), 'fine-sea');
     m.addLayer(line('shelf', 9), 'fine-shelf');
     m.addLayer(fill('land'), 'fine-land');
-    m.addLayer(line('line', 1.8), 'fine-line');
+    m.addLayer(line('line', ['case', ['boolean', ['feature-state', 'hover'], false], 3.4, 1.8]), 'fine-line');
     this.colour(c);
   }
 
@@ -179,8 +187,12 @@ export class Detail {
     if (p.shelf) m.setPaintProperty(`${c.file}:shelf`, 'line-color', p.shelf);
   }
 
-  hover(id: string, hover: boolean): void {
-    for (const c of this.cells.values()) if (c.shapes.has(id) && this.map.getSource(c.file)) this.map.setFeatureState({ source: c.file, id }, { hover });
+  /** The place under the pointer: its colour, and its edge a little stronger. */
+  touch(id: string, hover: boolean, press: boolean): void {
+    for (const c of this.cells.values()) if (c.on && c.shapes.has(id) && this.map.getSource(c.file)) {
+      this.map.setFeatureState({ source: c.file, id }, { hover, press });
+      for (const edge of c.edges.get(id) ?? []) this.map.setFeatureState({ source: c.file, id: edge }, { hover });
+    }
   }
 
   /** The outlines on screen around a point, or null where only the coarse map is. */

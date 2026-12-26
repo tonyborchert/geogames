@@ -1,181 +1,154 @@
-import { useEffect, useMemo, useState } from 'react';
-import { destination, distanceKm, greatCircle } from '@shared/geo';
-import { connection, shortestRoute } from '@shared/path';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { destination, distanceKm, greatCircle, sectorScore } from '@shared/geo';
+import { countryOf, partNeighbors, partsOf } from '@shared/landmass';
+import { shortestRoute, type Route } from '@shared/land';
+import { connection, fewestSteps, stepsFrom } from '@shared/path';
 import type { City, LngLat, Territory } from '@shared/types';
-import { sizeDeg } from '../map/hit.ts';
-import { bboxPoints, closeUp } from '../map/view.ts';
-import { ZONE_OPACITY, type Mark } from '../map/globe.ts';
-import { Card, cityHint, Combo, fmtKm, lookAt, Swatch, useAsync, useDraft, useKey, usePlay, useRegionScene, useScene, type Q } from './kit.tsx';
+import { closeUp } from '../map/view.ts';
+import { partOf } from '../map/bands.ts';
+import { fanEdge } from '../map/fan.ts';
+import { VERDICT_PAINT, type Mark } from '../map/globe.ts';
+import { verdictOf } from '../ui/Verdict.tsx';
+import { Card, cityHint, Combo, fmtKm, lookAt, nameOf, placed, refuse, Swatch, useAsync, useDraft, usePlay, useRegionScene, useScene, type Q } from './kit.tsx';
+import { play } from '../ui/feel.ts';
 
 export function LineCity({ q }: { q: Q<'line-city'> }) {
   const { reveal, locked, submit, view, assets: { data, byId } } = usePlay();
   const cities = useAsync(() => data.cities(), [data]);
-  const [pick, setPick] = useState<City | null>(null), [typing, setTyping] = useState<City | null>(null);
-  const line = useMemo(() => {
-    const at = (km: number) => destination(q.origin, q.bearing, km);
-    return greatCircle(q.origin, at(q.lengthKm / 2), 48).concat(greatCircle(at(q.lengthKm / 2), at(q.lengthKm), 48).slice(1));
-  }, [q]);
-  const base = useRegionScene('q', q);
+  const [typing, setTyping] = useState<City | null>(null);
+  const base = useRegionScene('q', q), many = view.players.length > 1;
   const example = reveal?.solution.type === 'line' ? reveal.solution.example : undefined;
-  const results = reveal ? view.players.flatMap((p) => { const r = reveal.results[p.id]; return r?.answer.type === 'city' ? [{ p, r, city: cities.value?.find((c) => r.answer.type === 'city' && c.id === r.answer.id) }] : []; }) : [];
-  const picks = results.flatMap(({ p, r, city }) => { const at = r.at ?? city?.at; return at ? [{ p, r, at, name: city?.name }] : []; });
+  const picks = reveal ? view.players.flatMap((p) => {
+    const r = reveal.results[p.id], id = r?.answer.type === 'city' && r.answer.id, city = cities.value?.find((c) => c.id === id), at = r?.at ?? city?.at;
+    return id && r && at ? [{ p, r, at, name: city?.name }] : [];
+  }) : [];
+  const degrees = (at: LngLat) => { const { angle } = sectorScore(q, at); return `${angle < 1 ? '<1' : Math.round(angle)}°`; };
+  const tooNear = (c: City) => distanceKm(c.at, q.origin) < q.minKmFromOrigin;
+  const [ring, setRing] = useState(false);
   useScene({
-    ...base, members: undefined,
-    zones: { origin: q.origin, bearing: q.bearing, lengthKm: q.lengthKm, bands: q.bands },
-    lines: [{ id: 'line', points: line, color: '--map-highlight' }, ...picks.flatMap(({ p, r }) => (r.line ? [{ id: p.id, points: r.line, color: p.color, grow: true }] : []))],
-    marks: [
-      { id: 'origin', kind: 'city', at: q.origin, label: q.originName, color: '--map-label-bg' },
-      ...(example ? [{ id: 'example', kind: 'target', at: example.at, label: `${example.name}, ${fmtKm(example.offLineKm)} off`, color: '--good' } satisfies Mark] : []),
-      ...picks.map(({ p, at, name }): Mark => ({ id: `pin-${p.id}`, kind: 'pin', at, color: p.color, label: name ?? p.name })),
+    ...base, base: 'calm', members: undefined, fan: q,
+    lines: [
+      ...(ring && !reveal ? [{ id: 'near', points: ringRound(q.origin, q.minKmFromOrigin), color: '--bad', fine: 2.4 }] : []),
+      ...(example ? [{ id: 'best', points: greatCircle(q.origin, example.at, 64), color: '--good', grow: true }] : []),
+      ...picks.map(({ p, r, at }) => ({ id: p.id, points: greatCircle(q.origin, at, 64), color: many ? p.color : VERDICT_PAINT[verdictOf(r)], grow: true })),
     ],
-    camera: reveal && picks.length ? lookAt(q, 'r', [...line, ...picks.map((x) => x.at)], 12) : lookAt(q, 'q', line, 12),
+    marks: [
+      // Both with their angle, so that one sees at once how much better it could have been.
+      { id: 'origin', kind: 'origin', at: q.origin, label: q.originName },
+      ...(example ? [{ id: 'example', kind: 'target', at: example.at, label: `${example.name}, ${degrees(example.at)}`, color: '--good' } satisfies Mark] : []),
+      ...picks.map(({ p, r, at, name }): Mark => ({ id: `pin-${p.id}`, kind: 'pin', at, color: many ? p.color : VERDICT_PAINT[verdictOf(r)], label: example && distanceKm(at, example.at) < 5 ? '' : `${name ?? p.name}, ${degrees(at)}`, verdict: verdictOf(r) })),
+    ],
+    camera: lookAt(q, 'q', fanEdge(q), 12),
   });
-  const tooNear = pick && distanceKm(pick.at, q.origin) < q.minKmFromOrigin;
-  const last = typing ?? pick; // when time runs out, take what is half typed
-  useDraft(last && distanceKm(last.at, q.origin) >= q.minKmFromOrigin ? { type: 'city', id: last.id } : null);
-  const send = () => { if (pick && !tooNear && !locked) submit({ type: 'city', id: pick.id }); };
-  useKey(locked || !pick ? null : (e) => e.key === 'Enter' && (send(), true));
-  return (
-    <Card title="Which city is on this line?" note={`From ${q.originName}`}>
-      {!reveal && (cities.failed ? <p className="gg-note">City list did not load. <button type="button" className="btn" onClick={cities.retry}>Try again</button></p> : <>
-        {!locked && <Combo items={cities.value ?? []} label={cities.value ? 'Type a city' : 'Loading cities…'} hint={cityHint(byId)} onPick={setPick} onActive={setTyping} onEmptyEnter={send} />}
-        {pick && <div className="gg-picked"><span><b>{pick.name}</b>, {byId.get(pick.country)?.name ?? pick.country}</span>
-          {!locked && <button type="button" className="btn primary" disabled={!!tooNear} onClick={send}>Confirm <kbd>Enter</kbd></button>}</div>}
-        {tooNear && <p className="gg-note bad">At least {fmtKm(q.minKmFromOrigin)} away</p>}
-      </>)}
-      <ul className="gg-bands" aria-label="Points by distance from the line">
-        {q.bands.map((b, i) => <li key={b.km}><i style={{ opacity: ZONE_OPACITY[i] }} /><span>{b.km.toLocaleString('en-US')} km</span><b>{Math.round(b.score * 100)}%</b></li>)}
-      </ul>
-    </Card>
-  );
+  const found = example && cities.value?.find((c) => c.name === example.name && distanceKm(c.at, example.at) < 5), home = found && byId.get(found.country)?.name;
+  useDraft(typing && !tooNear(typing) ? { type: 'city', id: typing.id } : null); // when time runs out, take what is half typed
+  const send = (c: City | null) => { const near = !!c && tooNear(c); setRing(near); return !!c && !near && submit({ type: 'city', id: c.id }); };
+  // Of two places with one name the better known one, and among equals the one that lies better.
+  const weight = (c: City) => c.pop * (c.capitalOf.includes(c.country) ? 4 : 1), score = (c: City) => sectorScore(q, c.at).score;
+  const prefer = (a: City, b: City) => { const [x, y] = [weight(a), weight(b)]; return Math.max(x, y) > 2 * Math.min(x, y) ? y - x : score(b) - score(a) || y - x; };
+  return <Card ask={<>City on this line?<span className="sr-only"> From {q.originName}</span></>} solution={example && placed(example.name, home)} answer={{ ready: !!typing, typed: true, send: () => { if (!send(typing)) refuse(); } }}
+    note={cities.failed && <>Cities did not load <button type="button" className="btn" onClick={cities.retry}>Try again</button></>}
+    input={<Combo items={cities.value ?? []} label="Name a city" hint={cityHint(byId)} prefer={prefer} onPick={send} onActive={setTyping} disabled={locked} />} />;
 }
 
-// ───────────────────────── Paths ─────────────────────────
+/** Nearer than this no city counts. */
+const ringRound = (at: LngLat, km: number) => Array.from({ length: 73 }, (_, i) => destination(at, i * 5, km));
 
 const SIDE = { from: '--path-start', to: '--path-end', none: '--path-none' } as const;
-const SIDE_TEXT = { from: 'linked to the start', to: 'linked to the end', none: 'not linked yet' } as const;
+const Ends = ({ from, to }: { from: string; to: string }) => <><span className="gg-end"><Swatch color={SIDE.from} /><span>{from}</span></span> <span className="gg-to">to</span> <span className="gg-end"><Swatch color={SIDE.to} /><span>{to}</span></span></>;
 
-function usePathEntry(from: string, to: string) {
-  const { assets: { byId } } = usePlay();
+interface TripProps {
+  q: Q<'country-path'> | Q<'city-path'>;
+  from: string; to: string;
+  cities?: { from: { name: string; at: LngLat }; to: { name: string; at: LngLat } };
+  /** Where the way itself counts: the shortest one through the named places, null while there is none. */
+  wayOf?(ids: string[]): Route | null;
+  note?: ReactNode;
+}
+
+/**
+ * Border hop and Short trip: an empty globe with nothing but the two ends on it. Every place named in between shows up, takes the
+ * colour of the end it hangs together with, and the one that joins both ends is the answer.
+ */
+function Trip({ q, from, to, cities, wayOf, note }: TripProps) {
+  const { reveal, locked, submit, view, meId, globe, assets: { all, byId, region } } = usePlay();
   const [ids, setIds] = useState<string[]>([]);
-  const [message, setMessage] = useState('');
-  const link = useMemo(() => connection(ids, from, to, (id) => byId.get(id)?.neighbors ?? []), [ids, from, to, byId]);
+  const [again, setAgain] = useState('');
+  // Parts of a country that lie apart (Kaliningrad) are linked only by what touches them, so links and colours go by part.
+  const next = (id: string) => byId.get(id)?.neighbors ?? [], touching = (part: string) => partNeighbors(part, next), nameIt = (id: string) => byId.get(id)?.name ?? id;
+  const joined = (list: string[]) => connection(list, from, to, next);
+  const link = joined(ids), way = useMemo(() => (link.connected && wayOf ? wayOf(ids) : null), [ids, link.connected, wayOf]);
+  const done = link.connected && ids.length > 0 && (!wayOf || !!way);
+  useEffect(() => { if (done && !locked) submit({ type: 'path', ids }); }, [done, ids, locked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const waiting = done && !reveal && view.players.some((p) => p.id !== meId && p.connected && !p.answered);
+  useEffect(() => { if (waiting) play('right'); }, [waiting]);
+
   const add = (t: Territory) => {
-    if (t.id === from || t.id === to || ids.includes(t.id)) return setMessage(`${t.name} is already there`);
-    setMessage('');
+    if (t.id === from || t.id === to || ids.includes(t.id)) { setAgain(`${t.name} is already there`); return globe?.nudge(t.id); }
+    setAgain('');
     setIds([...ids, t.id]);
   };
-  return { ids, link, message, add, remove: (id: string) => { setMessage(''); setIds(ids.filter((x) => x !== id)); }, undo: () => { setMessage(''); setIds(ids.slice(0, -1)); } };
-}
-/** Whether a named place hangs together with one of the ends. */
-function useLinked(ids: string[], from: string, to: string): (id: string) => boolean {
-  const { assets: { byId } } = usePlay();
-  const link = connection(ids, from, to, (id) => byId.get(id)?.neighbors ?? []);
-  return (id) => link.colorOf(id) !== 'none';
-}
-type Entry = ReturnType<typeof usePathEntry>;
+  const remove = (id: string | undefined) => { if (id && ids.includes(id) && !locked) setIds(ids.filter((x) => x !== id)); };
 
-function PathControls({ entry, onEnter, children }: { entry: Entry; onEnter?(): void; children?: React.ReactNode }) {
-  const { assets: { all, byId, region }, locked } = usePlay();
-  const { ids, link, message, add, remove, undo } = entry;
-  return <>
-    {!locked && <Combo items={all} label={`Type a ${region.unit}`} onPick={add} onEmptyEnter={onEnter} onEmptyBackspace={undo} />}
-    {message && <p className="gg-note" role="status">{message}</p>}
-    {ids.length > 0 && (
-      <ul className="gg-chips" aria-label="Named so far">
-        {ids.map((id) => { const side = link.colorOf(id), name = byId.get(id)?.name ?? id; return (
-          <li key={id} className={side}><Swatch color={SIDE[side]} /><span>{name}<span className="sr-only">, {SIDE_TEXT[side]}</span></span>
-            {!locked && <button type="button" aria-label={`Remove ${name}`} onClick={() => remove(id)}>×</button>}</li>
-        ); })}
-      </ul>
-    )}
-    {children}
-  </>;
-}
-const Ends = ({ from, to }: { from: string; to: string }) => <><span className="gg-end"><Swatch color={SIDE.from} /><span>{from}</span></span> <span className="gg-to">to</span> <span className="gg-end"><Swatch color={SIDE.to} /><span>{to}</span></span></>;
-const nameMarks = (ids: string[], byId: Map<string, Territory>, color: (id: string) => string): Mark[] => ids.flatMap((id) => { const t = byId.get(id); return t ? [{ id: `n-${id}`, kind: 'label' as const, at: t.center, label: t.name, color: color(id), size: sizeDeg(t) }] : []; });
-/** The middle of a giant says nothing about where the route runs: Russia may be only Kaliningrad. */
-const centres = (ids: string[], byId: Map<string, Territory>): LngLat[] => ids.flatMap((id) => { const t = byId.get(id); return t && t.areaKm2 < 2e6 ? [t.center] : []; });
-const list = (ids: string[], byId: Map<string, Territory>) => (ids.length ? ids.map((id) => byId.get(id)?.name ?? id).join(', ') : 'nothing in between');
+  const solution = reveal?.solution.type === 'path' ? reveal.solution : null;
+  const best = solution?.ids.filter((id) => id !== from && id !== to) ?? null;
+  const result = reveal?.results[meId], mine = result?.answer.type === 'path' ? result.answer.ids : ids, whole = joined(mine);
+  const chain = useMemo(() => {
+    const inside = new Set([...mine, from, to]);
+    return whole.connected && (reveal ? result && verdictOf(result) !== 'miss' : done) ? fewestSteps(from, to, (id) => next(id).filter((n) => inside.has(n))) ?? undefined : undefined;
+  }, [mine.join(), whole.connected, !!reveal, done]); // eslint-disable-line react-hooks/exhaustive-deps
+  // On the way out from the newest place, so that its colour spreads from there.
+  const near = stepsFrom(ids.slice(-1).flatMap(partsOf), (part) => touching(part).filter((n) => ids.includes(countryOf(n))));
+  const shown = best ? [...best, ...mine.filter((id) => !best.includes(id))] : ids, right = useMemo(() => joined(best ?? []), [best?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const partsIn = (list: string[]) => list.flatMap(partsOf), linked = (part: string) => (best ? (best.includes(countryOf(part)) ? right : whole) : link).colorOf(part) !== 'none';
+  const parts = best ? partsIn(shown) : partsIn(shown).sort((a, b) => (near.get(a) ?? 99) - (near.get(b) ?? 99)), endParts = [from, ...partsOf(from).slice(1), to, ...partsOf(to).slice(1)];
+  const tint = (part: string) => (part === from ? SIDE.from : part === to ? SIDE.to : !best ? SIDE[link.colorOf(part)] : right.colorOf(part) === 'none' ? SIDE.none : countryOf(part) === from ? SIDE.from : countryOf(part) === to ? SIDE.to : best.includes(countryOf(part)) ? '--good' : SIDE.none);
 
-export function CountryPath({ q }: { q: Q<'country-path'> }) {
-  const { reveal, locked, submit, meId, assets: { byId, region } } = usePlay();
-  const entry = usePathEntry(q.from, q.to);
-  const { ids, link } = entry;
-  const a = byId.get(q.from), b = byId.get(q.to);
+  // The shortest way is the strongest line. The others run thinner on top of it, never beside it, or they would run through the sea.
+  const line = solution?.line, same = (l?: LngLat[]) => !!l && !!line && Math.abs(lengthOf(l) / lengthOf(line) - 1) < 0.002;
+  const own = result && verdictOf(result) !== 'miss' ? verdictOf(result) : undefined, gold = own === 'perfect' && (!line || same(result?.line));
+  const others = reveal ? view.players.flatMap((p) => { const l = reveal.results[p.id]?.line; return l && !same(l) ? [{ p, l }] : []; }) : way ? [{ p: view.players.find((p) => p.id === meId)!, l: way.line }] : [];
+  const middle = line && partOf(line, 0.5).at(-1);
+
+  const ends = [byId.get(from), byId.get(to)].filter((t) => !!t);
+  // In view: whatever is linked and every main part. The rest only if it lies near, or Alaska would make a way through Mexico tiny.
+  const lands = [...endParts, ...parts].map((id) => ({ id, far: !linked(id) && (id.includes('/') || !!best) }));
   const base = useRegionScene('q', q);
-  useEffect(() => { if (link.connected && ids.length && !locked) submit({ type: 'path', ids }); }, [link.connected, ids, locked]); // eslint-disable-line react-hooks/exhaustive-deps
-  const best = reveal?.solution.type === 'path' ? reveal.solution.ids.filter((id) => id !== q.from && id !== q.to) : null;
-  const answer = reveal?.results[meId]?.answer, mine = answer?.type === 'path' ? answer.ids : ids;
-  const extra = best ? mine.filter((id) => !best.includes(id)) : [];
-  const shown = best ? [...extra, ...best] : ids;
-  const tint = (id: string) => (id === q.from ? SIDE.from : id === q.to ? SIDE.to : !best ? SIDE[link.colorOf(id)] : best.includes(id) ? '--good' : SIDE.none);
-  const linked = useLinked(mine, q.from, q.to);
-  const framed = shown.filter((id) => best?.includes(id) || linked(id)); // a stray guess far away must not zoom the globe out
-  const ends = [a, b].filter((t) => !!t);
   useScene({
-    ...base, base: 'blank', members: undefined,
-    fills: [...shown, q.from, q.to].map((id) => ({ id, color: tint(id) })),
-    glow: best ? [q.from, ...best, q.to] : ids.slice(-1),
-    marks: nameMarks([q.from, q.to, ...shown], byId, tint),
-    camera: ends.length ? lookAt(q, reveal ? 'r' : 'q', [...ends.flatMap((t) => [t.center, ...bboxPoints(t.bbox)]), ...centres(framed, byId)], closeUp(region, 14)) : base.camera,
-  });
-  return (
-    <Card title={<Ends from={a?.name ?? q.from} to={b?.name ?? q.to} />}
-      note={best ? list(best, byId) : `Link them with ${q.optimal} ${q.optimal === 1 ? region.unit : region.unitPlural}`}
-      answerText={(x) => (x.type === 'path' && x.ids.some((id) => !best?.includes(id)) ? list(x.ids, byId) : null)}>
-      {!reveal && <PathControls entry={entry} />}
-    </Card>
-  );
+    ...base, base: 'blank', members: undefined, flow: true, chain, shine: gold ? '--gold' : undefined,
+    pointer: 'pick', picks: locked ? [] : ids,
+    fills: [...(best ? [] : endParts), ...parts, ...(best ? endParts : [])].map((id) => ({ id, color: tint(id) })),
+    lines: [
+      ...(line ? [{ id: 'best', points: line, color: gold ? '--gold' : '--map-label-bg', under: 6.5, grow: true }] : []),
+      ...others.map(({ p, l }, i) => ({ id: p.id, points: l, color: p.color, grow: true, offset: others.length > 1 ? (i - (others.length - 1) / 2) * 2.5 : 0 })),
+    ],
+    marks: [
+      ...(cities ? [{ id: 'from', kind: 'city', at: cities.from.at, label: cities.from.name, color: SIDE.from, verdict: own } satisfies Mark, { id: 'to', kind: 'city', at: cities.to.at, label: cities.to.name, color: SIDE.to, verdict: own } satisfies Mark] : []),
+      ...(middle ? [{ id: 'length', kind: 'label', at: middle, label: fmtKm(solution!.lengthKm ?? lengthOf(line!)), color: gold ? '--gold' : '--good', after: true } satisfies Mark] : []),
+      ...[...(cities ? [] : [from, to]), ...shown].flatMap((id) => {
+        const t = byId.get(id), name = t && { ...nameOf(t, tint(id)), verdict: id === from || id === to ? own : undefined };
+        return name ? [name, ...partsOf(id).slice(1).filter(linked).map((part) => ({ ...name, id: `n-${part}`, color: tint(part), of: part, instead: name.id }))] : [];
+      }),
+    ],
+    camera: ends.length ? { ...lookAt(q, reveal ? 'r' : 'q', [
+      ...(cities ? [cities.from.at, cities.to.at] : ends.filter((t) => t.areaKm2 < 1.2e7).map((t) => t.center)), ...(line ?? []), ...others.flatMap((o) => o.l),
+    ], closeUp(region, 2.5)), lands, share: 0.9 } : base.camera,
+  }, locked ? undefined : (c) => remove(c.hit()?.id ?? undefined));
+
+  return <Card ask={<Ends from={cities?.from.name ?? nameIt(from)} to={cities?.to.name ?? nameIt(to)} />} solution={best?.map(nameIt).join(', ')} note={note || (link.connected && !done && 'No way by land')}
+    input={<>
+      <Combo items={all} label={`Name a ${region.unit}`} onPick={add} onEmptyBackspace={() => remove(ids.at(-1))} disabled={locked} />
+      <p className="sr-only" role="status">{again || ids.map(nameIt).join(', ')}</p>
+    </>} />;
 }
+const lengthOf = (line: LngLat[]) => line.reduce((km, p, i) => km + (i ? distanceKm(line[i - 1]!, p) : 0), 0);
+
+export const CountryPath = ({ q }: { q: Q<'country-path'> }) => <Trip q={q} from={q.from} to={q.to} />;
 
 export function CityPath({ q }: { q: Q<'city-path'> }) {
-  const { reveal, locked, submit, view, meId, assets: { data, byId, region } } = usePlay();
-  const entry = usePathEntry(q.from.country, q.to.country);
-  const { ids, link } = entry;
-  const borders = useAsync(() => data.borders(), [data]);
-  const same = q.from.country === q.to.country;
-  const route = useMemo(() => (borders.value && (link.connected || same) ? shortestRoute(q.from, q.to, borders.value, ids) : null), [borders.value, ids, link.connected, q]); // eslint-disable-line react-hooks/exhaustive-deps
-  const best = reveal?.solution.type === 'path' ? reveal.solution : null;
-  const base = useRegionScene('q', q);
-  useDraft(route ? { type: 'path', ids } : null);
-  const send = () => { if (route && !locked) submit({ type: 'path', ids }); };
-  const results = reveal ? view.players.flatMap((p) => { const r = reveal.results[p.id]; return r?.line ? [{ p, line: r.line }] : []; }) : [];
-  // Everyone's way runs side by side on top of the broad best one.
-  const step = results.length > 4 ? 3 : 5;
-  const bestIds = best?.ids.filter((id) => id !== q.from.country && id !== q.to.country) ?? [];
-  const answer = reveal?.results[meId]?.answer, mine = answer?.type === 'path' ? answer.ids : ids;
-  const shown = best ? [...new Set([...mine, ...bestIds])] : ids;
-  const tint = (id: string) => (id === q.from.country ? SIDE.from : id === q.to.country ? SIDE.to : !best ? SIDE[link.colorOf(id)] : bestIds.includes(id) ? '--good' : SIDE.none);
-  const linked = useLinked(mine, q.from.country, q.to.country);
-  const framed = shown.filter((id) => bestIds.includes(id) || linked(id));
-  const straight = useMemo((): LngLat[] => greatCircle(q.from.at, q.to.at, 24), [q]);
-  useKey(locked || !route ? null : (e) => e.key === 'Enter' && (send(), true));
-  useScene({
-    ...base, members: undefined,
-    fills: [...shown, q.from.country, q.to.country].map((id) => ({ id, color: tint(id) })),
-    glow: best ? [] : ids.slice(-1),
-    lines: best
-      ? [...(best.line ? [{ id: 'best', points: best.line, color: '--map-label-bg', under: 5 + step * results.length }] : []), ...results.map(({ p, line }, i) => ({ id: p.id, points: line, color: p.color, grow: true, offset: (i - (results.length - 1) / 2) * step }))]
-      : route ? [{ id: 'mine', points: route.line, color: '--map-label-bg', grow: true }] : [],
-    marks: [
-      { id: 'from', kind: 'city', at: q.from.at, label: q.from.name, color: SIDE.from }, { id: 'to', kind: 'city', at: q.to.at, label: q.to.name, color: SIDE.to },
-      ...nameMarks(shown, byId, tint),
-    ],
-    camera: lookAt(q, reveal ? 'r' : 'q', [...straight, ...centres(framed, byId), ...(best?.line ?? route?.line ?? []), ...results.flatMap((r) => r.line)], closeUp(region, 8)),
-  });
-  return (
-    <Card title={<Ends from={q.from.name} to={q.to.name} />}
-      note={best ? <>{best.lengthKm !== undefined && `${fmtKm(best.lengthKm)}: `}{list(bestIds, byId)}</> : 'Shortest way through which countries?'}
->
-      {!reveal && (borders.failed ? <p className="gg-note">Borders did not load. <button type="button" className="btn" onClick={borders.retry}>Try again</button></p> :
-        <PathControls entry={entry} onEnter={send}>
-          <div className="gg-picked"><span>{route ? <b className="num">{fmtKm(route.lengthKm)}</b> : link.connected ? 'Only a cut-off part touches. Try another way.' : 'Not linked yet'}</span>
-            {!locked && <button type="button" className="btn primary" disabled={!route} onClick={send}>Done <kbd>Enter</kbd></button>}</div>
-        </PathControls>)}
-      {best && (
-        <ul className="gg-key"><li><i className="wide" />Shortest</li>{view.players.length < 2 && results.map(({ p }) => <li key={p.id}><i style={{ '--mark': p.color } as React.CSSProperties} />Yours</li>)}</ul>
-      )}
-    </Card>
-  );
+  const { assets: { data } } = usePlay();
+  const land = useAsync(() => data.land(), [data]);
+  const wayOf = useCallback((ids: string[]) => (land.value ? shortestRoute(q.from, q.to, land.value, ids) : null), [land.value, q]);
+  return <Trip q={q} from={q.from.country} to={q.to.country} cities={q} wayOf={wayOf}
+    note={land.failed && <>Map did not load <button type="button" className="btn" onClick={land.retry}>Try again</button></>} />;
 }

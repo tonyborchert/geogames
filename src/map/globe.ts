@@ -1,38 +1,66 @@
+import { landmassOf } from '@shared/landmass';
 import { AttributionControl, Map as GLMap, Marker, type DataDrivenPropertyValueSpecification, type ExpressionSpecification, type FilterSpecification, type GeoJSONSource, type StyleSpecification } from './engine.ts';
-import type { LngLat, Region, Territory } from '@shared/types';
+import { destination, type Sector } from '@shared/geo';
+import type { LngLat, Region, Territory, Verdict } from '@shared/types';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import { Detail, DETAIL_ANCHORS, type Box } from './detail.ts';
-import { lineParts, zoneQuads, type ZoneSpec } from './bands.ts';
-import { hitItem, hitTerritory, withRings, seamLines, sizeDeg, TINY_PX, type Hit, type HitItem } from './hit.ts';
+import { lineParts, partOf } from './bands.ts';
+import { FanLayer } from './fan.ts';
+import { contains, hitItem, hitTerritory, withRings, seamLines, sizeDeg, type Hit, type HitItem } from './hit.ts';
 import { fmtKm } from './format.ts';
-import { mainShape } from './outline.ts';
-import { cameraDistance, degPerPx, fitView, globeView, ortho, regionView, radiusPx, silhouette, type View } from './view.ts';
+import { islandAt, mainShape, partOfShape, spread } from './outline.ts';
+import { bboxPoints, cameraDistance, degPerPx, fitView, globeView, ortho, placeView, regionView, radiusPx, silhouette, type View } from './view.ts';
 
-/** A theme token such as '--good', or a literal player colour. */
+/** A theme token such as '--good', a literal player colour, or `mix(--a,--b,0.4)`. */
 export type Paint = string;
-export interface Mark { id: string; at: LngLat; kind: 'pin' | 'city' | 'target' | 'label'; label?: string; color?: Paint; drag?: boolean; /** Degrees across, so a name does not cover the tiny place it belongs to. */ size?: number; /** Shown after the label, counting up while the line with the same id grows. */ km?: number; /** 0..1, how good the best guess was: a target answers more strongly the closer it was. */ power?: number }
-export type Camera = { key: string } & ({ region: Region } | { /** The whole globe seen from here, `zoom` steps nearer than it would fit. */ globe: LngLat; zoom: number } | { /** Fill the view with this territory's shape. */ shape: string } | { points: LngLat[]; minHalf?: number; /** No point matters more than the others. */ even?: boolean });
+/** How an answer went, on the globe as in the card: gold, green, neutral, and red only for a miss. */
+export const VERDICT_PAINT: Record<Verdict, Paint> = { perfect: '--gold', good: '--good', fair: '--path-none', miss: '--bad' };
+const POWER: Record<Verdict, number> = { perfect: 1, good: 0.65, fair: 0.3, miss: 0 };
+const MIX = /^mix\((--[\w-]+),(--[\w-]+),([\d.]+)\)$/;
+/** The same for a style sheet, which then follows a change of design by itself. */
+export const cssPaint = (p: Paint) => { const m = MIX.exec(p); return m ? `color-mix(in srgb, var(${m[2]}) ${Number(m[3]) * 100}%, var(${m[1]}))` : p.startsWith('--') ? `var(${p})` : p; };
+export interface Mark { id: string; at: LngLat; kind: 'pin' | 'city' | 'target' | 'origin' | 'label'; label?: string; color?: Paint; drag?: boolean; /** The place a name belongs to, so that it does not cover it. */ box?: [number, number, number, number]; /** The land it names, a country or a separate part of it: the name moves to where that land can be seen, or goes. */ of?: string; /** Not shown while that other mark can be seen. */ instead?: string; /** Shown after the label, counting up while the line with the same id grows. */ km?: number; /** Appears when the lines start. */ after?: boolean; /** How the best guess went: a target answers more strongly the closer it was. */ verdict?: Verdict }
+export type Camera = { key: string } & ({ region: Region } | { /** The whole globe seen from here. */ globe: LngLat } | { /** Fill the view with this territory's shape. */ shape: string }
+  | { /** This territory near enough to see its shape, however small. */ place: string; /** The city that has to be in the picture. */ at?: LngLat; /** Shown along with it if there is room. */ more?: LngLat[]; minHalf: number; share: number; /** There is little time to look. */ quick?: boolean }
+  | { points: LngLat[]; /** Land that has to be in view; `far`: only if that does not make everything else much smaller. Of a giant only the side towards the points counts. */ lands?: { id: string; far?: boolean }[]; minHalf?: number; /** How much of the free space they fill. */ share?: number; /** No point matters more than the others. */ even?: boolean });
 
 /** Everything on the globe, as plain data. `apply` compares it piece by piece, so passing an equal scene again costs nothing. */
 export interface Scene {
   /**
-   * borders: outlined shapes. uniform: land without any inner line. blank: only `fills` exist.
+   * borders: outlined shapes. calm: one grey land in a pale sea, a backdrop for what is drawn on it. uniform: land without any inner line. blank: only `fills` exist.
    * shape: only the main part of each fill, without grid, and the globe cannot be moved, since any of that tells where it is.
    */
-  base: 'borders' | 'uniform' | 'blank' | 'shape';
+  base: 'borders' | 'uniform' | 'calm' | 'blank' | 'shape';
   camera: Camera;
   /** Alpha-3 when its subdivisions are the playing field. */
   country?: string;
   /** Territories in play; the rest of the land is toned down. */
   members?: string[];
   fills?: { id: string; color: Paint }[];
-  lines?: { id: string; points: LngLat[]; color: Paint; /** Drawn this wide beneath the other lines, so that they stay visible where they run along it. */ under?: number; /** Pixels to the right, so that lines on the same way run side by side. */ offset?: number; /** Shoots out from its first point when it appears. */ grow?: boolean }[];
+  /**
+   * New places pop up and new colours run in, one after the other in the order of `fills`, instead of all at once.
+   * Separate parts of a country are places of their own here: "RUS" is Russia without Kaliningrad, "RUS/1".
+   */
+  flow?: boolean;
+  /** A finished way: light runs along these places from both ends and meets in the middle. What else is new waits for that. */
+  chain?: string[];
+  /** Colour of that light, plain bright without it. */
+  shine?: Paint;
+  lines?: { id: string; points: LngLat[]; color: Paint; /** Drawn this wide beneath the other lines, so that they stay visible where they run along it. */ under?: number; /** A plain line of this width, without the dark rim. */ fine?: number; /** Pixels to the right, so that lines on the same way run side by side. */ offset?: number; /** Shoots out from its first point when it appears. */ grow?: boolean }[];
   /** Light up once when they first appear here, one after the other. */
   glow?: string[];
-  zones?: ZoneSpec | null;
+  /** The sector of a direction question. */
+  fan?: Sector;
   marks?: Mark[];
-  hover?: boolean;
+  /**
+   * What a pointer does here. pick: the place under it lights up, and presses. blind: a place is picked too, but nothing may show
+   * where one ends and the next begins. pin: a pin of colour `pin` hangs from the pointer.
+   */
+  pointer?: 'pick' | 'blind' | 'pin';
+  /** Only these can be picked, and nothing tells that there are others. */
+  picks?: string[];
+  pin?: Paint;
 }
 export type Insets = { top: number; right: number; bottom: number; left: number };
 export interface ClickInfo {
@@ -46,15 +74,21 @@ export interface ClickInfo {
 }
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
-export const ZONE_OPACITY = [0.62, 0.42, 0.26, 0.14];
 /** Below this size a territory also comes as a whole fine shape, good enough to fill the screen. */
-const SMALL_KM2 = 3000;
+const SMALL_KM2 = 3000, GLOW_KM2 = 15000;
 const dataUrl = (path: string) => `${import.meta.env.BASE_URL}data/${path}`;
 const small = new Map<string, Promise<GeoJSON.Feature[]>>();
 const loadSmall = (file: string) => fetch(dataUrl(`geo/${file}.topo.json`)).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText)))).then((t: Topology) => feature(t, t.objects.territories as GeometryCollection).features).catch(() => { small.delete(file); return []; });
 const smallShapes = (file: 'small' | 'small-sub') => { if (!small.has(file)) small.set(file, loadSmall(file)); return small.get(file)!; };
+/** Land of this size (5,000 km²) helps to tell where one is. */
+const KNOWN_DEG = 0.63;
 const MAX_ZOOM = 12, BARE_ZOOM = 14, GRID_OPACITY = 0.22;
 const DOUBLE_MS = 280;
+/** How far the globe runs on after a drag. A quick swipe turns it by about half, on a phone and on a large screen; from close up it runs less far. */
+const throwOf = (discPx: number, sidePx: number) => {
+  const k = discPx > 0.7 * sidePx ? 0 : Math.max(0, Math.min(1, discPx / 183 - 1));
+  return { linearity: 0.5 + 0.25 * k, deceleration: 1800 - 600 * k, maxSpeed: 3000, easing: (t: number) => 1 - (1 - t) ** 3 };
+};
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const graticule: GeoJSON.Feature = {
@@ -84,20 +118,31 @@ const src = (data: GeoJSON.FeatureCollection = EMPTY, extra = {}) => ({ type: 'g
 // Shapes are cut at 180°. The cut would look like a border, so it is painted over in the land's own colour.
 const SEAM: FilterSpecification = ['==', ['geometry-type'], 'LineString'], SHAPE: FilterSpecification = ['!=', ['geometry-type'], 'LineString'];
 const SEAM_WIDTH: DataDrivenPropertyValueSpecification<number> = ['interpolate', ['linear'], ['zoom'], 0, 1.6, 3, 2, 7, 3];
+const TOUCHED: ExpressionSpecification = ['any', ['boolean', ['feature-state', 'hover'], false], ['boolean', ['feature-state', 'press'], false]];
 const land = (s: string): StyleSpecification['layers'] => [
   { id: `${s}-fill`, type: 'fill', source: s, filter: SHAPE, paint: { 'fill-antialias': false } },
   // In uniform mode this line has the land's own colour and hides the hairline gaps between neighbouring shapes.
-  { id: `${s}-line`, type: 'line', source: s, filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.6, 3, 1, 7, 1.8] } },
+  { id: `${s}-line`, type: 'line', source: s, filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 0, ['case', TOUCHED, 1.6, 0.6], 3, ['case', TOUCHED, 2.4, 1], 7, ['case', TOUCHED, 3.4, 1.8]] } },
   { id: `${s}-seam`, type: 'line', source: s, filter: SEAM, paint: { 'line-width': SEAM_WIDTH } },
 ];
+const state = (key: string): ExpressionSpecification => ['number', ['feature-state', key], 0];
+/** Places on their way to a new colour (`k`, 0 to 1), and the light that runs along a finished way (`f`). Drawn over the land, moved by feature state alone. */
+const FLOW: StyleSpecification['layers'] = [
+  // A place swells a little and settles again.
+  { id: 'flow-swell', type: 'line', source: 'flow', filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['+', ['*', 44, state('k'), ['-', 1, state('k')]], ['*', 8, state('f')]] } },
+  { id: 'flow-fill', type: 'fill', source: 'flow', filter: SHAPE, paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false, 'fill-opacity': state('k') } },
+  { id: 'flow-shine', type: 'fill', source: 'flow', filter: SHAPE, paint: { 'fill-antialias': false, 'fill-opacity': ['*', 0.75, state('f')] } },
+];
 const SHELF_OPACITY = [0.45, 1];
+/** The layers that belong to a question, with their opacity. */
+const DRAWN = [['fills', 'fill-opacity', 1], ['fills-line', 'line-opacity', 1], ['fills-seam', 'line-opacity', 1], ['flow-swell', 'line-opacity', 1], ['line-casing', 'line-opacity', 0.8], ['line-casing-under', 'line-opacity', 0.8], ['line', 'line-opacity', 1], ['line-under', 'line-opacity', 1]] as const;
 const style = (): StyleSpecification => ({
   version: 8,
   projection: { type: 'globe' },
   sources: {
     grid: src({ type: 'FeatureCollection', features: [graticule] }),
     world: src(EMPTY, { promoteId: 'id' }), sub: src(EMPTY, { promoteId: 'id' }),
-    zones: src(), fills: src(), tiny: src(), lines: src(EMPTY, { tolerance: 0 }),
+    fills: src(EMPTY, { tolerance: 0.1 }), flow: src(EMPTY, { tolerance: 0.1, promoteId: 'id' }), lines: src(EMPTY, { tolerance: 0 }),
   },
   layers: [
     { id: 'sea', type: 'background' },
@@ -108,25 +153,26 @@ const style = (): StyleSpecification => ({
     { id: 'fills', type: 'fill', source: 'fills', filter: SHAPE, paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false } },
     { id: 'fills-line', type: 'line', source: 'fills', filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-width': 1.4 } },
     { id: 'fills-seam', type: 'line', source: 'fills', filter: SEAM, paint: { 'line-width': SEAM_WIDTH, 'line-color': ['get', 'color'] } },
-    ...DETAIL_ANCHORS,
-    { id: 'zones', type: 'fill', source: 'zones', paint: { 'fill-antialias': false, 'fill-opacity': ['match', ['get', 'band'], 0, ZONE_OPACITY[0]!, 1, ZONE_OPACITY[1]!, 2, ZONE_OPACITY[2]!, ZONE_OPACITY[3]!] } },
-    { id: 'glow', type: 'line', source: 'fills', filter: ['==', ['get', 'id'], ''], layout: { 'line-join': 'round' }, paint: { 'line-width': 0, 'line-opacity': 0, 'line-blur': 2, 'line-color': ['get', 'color'] } },
+    ...DETAIL_ANCHORS.slice(0, -1),
+    ...FLOW,
+    ...DETAIL_ANCHORS.slice(-1),
+    { id: 'glow', type: 'line', source: 'fills', filter: ['==', ['get', 'id'], ''], layout: { 'line-join': 'round' }, paint: { 'line-width': 0, 'line-opacity': 0, 'line-blur': 1, 'line-color': ['get', 'color'] } },
     ...[true, false].flatMap((under): StyleSpecification['layers'] => {
       const rest = { type: 'line' as const, source: 'lines', filter: ['==', ['get', 'under'], under] as FilterSpecification, layout: { 'line-cap': 'round' as const, 'line-join': 'round' as const } };
       return [
-        { ...rest, id: `line-casing${under ? '-under' : ''}`, paint: { 'line-width': ['+', ['get', 'width'], 1.8], 'line-offset': ['get', 'offset'], 'line-opacity': 0.8 } },
+        { ...rest, filter: ['all', rest.filter, ['get', 'rim']] as FilterSpecification, id: `line-casing${under ? '-under' : ''}`, paint: { 'line-width': ['+', ['get', 'width'], 1.8], 'line-offset': ['get', 'offset'], 'line-opacity': 0.8 } },
         { ...rest, id: `line${under ? '-under' : ''}`, paint: { 'line-width': ['get', 'width'], 'line-offset': ['get', 'offset'], 'line-color': ['get', 'color'] } },
       ];
     }),
-    { id: 'tiny', type: 'circle', source: 'tiny', paint: { 'circle-radius': 13, 'circle-opacity': 0.25, 'circle-color': ['get', 'color'], 'circle-stroke-width': 3.5, 'circle-stroke-color': ['get', 'color'] } },
   ],
 });
 
 export class Globe {
   readonly map: GLMap;
-  /** false: came too early to count. */
-  onClick: ((c: ClickInfo) => boolean) | null = null;
+  onClick: ((c: ClickInfo) => void) | null = null;
   onDrag: ((id: string, at: LngLat) => void) | null = null;
+  /** The player turned or zoomed the globe. */
+  onTurn: (() => void) | null = null;
   /** Space covered by cards, measured when the camera moves. */
   insets: (subject: boolean) => Insets = () => ({ top: 0, right: 0, bottom: 0, left: 0 });
 
@@ -134,14 +180,12 @@ export class Globe {
   /** What lies over the globe on screen, so names keep clear of it. */
   obstacles: () => DOMRect[] = () => [];
 
-  /** No long flights: the next question is already running. */
-  fast = false;
-
   private scene: Scene | null = null;
   private bare = false;
   private lastClick = { t: -Infinity, x: 0, y: 0 };
   private waiting: { timer: number; never(): void } | null = null;
   private seams = new Map<string, GeoJSON.Feature[]>();
+  private parts = new Map<string, GeoJSON.Feature[]>();
   private applied = new Map<string, string>();
   private ready = false;
   private moved = false;
@@ -150,8 +194,8 @@ export class Globe {
   private territories = new Map<string, Territory>();
   private features = new Map<string, GeoJSON.Feature>();
   private hits = { world: [] as HitItem[], sub: [] as HitItem[] };
-  private marks = new Map<string, { marker: Marker; el: HTMLElement; text: HTMLElement; label: string; km?: number; json: string; size: number }>();
-  private hovered: { source: string; id: string } | null = null;
+  private marks = new Map<string, { marker: Marker; el: HTMLElement; text: HTMLElement; label: string; km?: number; mark: Mark; /** Its land is out of view. */ gone?: boolean; json: string; box?: Mark['box'] }>();
+  private touched = { source: '', id: '', press: false };
   private halo: HTMLElement;
   private shade: HTMLElement;
   private observers: { disconnect(): void }[] = [];
@@ -167,23 +211,25 @@ export class Globe {
     for (const l of first.layers) if (l.type === 'background') l.paint = { 'background-color': this.color('--map-sea') };
     this.map = new GLMap({
       container: box, style: first, center: [10, 20], zoom: 1, minZoom: -1.5, maxZoom: MAX_ZOOM, attributionControl: false,
-      dragRotate: false, touchPitch: false, pitchWithRotate: false, doubleClickZoom: false, boxZoom: false, fadeDuration: 0,
+      dragRotate: false, touchPitch: false, clickTolerance: 5, pitchWithRotate: false, doubleClickZoom: false, boxZoom: false, fadeDuration: 0,
     });
     this.detail = new Detail(this.map, dataUrl, () => this.root.dispatchEvent(new Event('detail')));
     this.map.getCanvas().after(this.shade);
-    this.cross.el = add('gg-cross');
-    this.cross.el.hidden = true;
+    this.ring = add('gg-ring');
+    this.ghost = add('gg-mark gg-ghost');
+    this.ghost.dataset.kind = 'pin';
+    this.ghost.append(document.createElement('i'));
+    this.ring.hidden = this.ghost.hidden = true;
     this.map.touchZoomRotate.disableRotation();
     this.map.keyboard.disableRotation();
     this.map.scrollZoom.setWheelZoomRate(1 / 220);
     this.map.scrollZoom.setZoomRate(1 / 65);
     this.map.addControl(new AttributionControl({ compact: false, customAttribution: 'Natural Earth, <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>, geoBoundaries' }), 'bottom-left');
-    this.map.on('load', () => { this.ready = true; this.look(); this.sizeFilter(); this.repaint(); this.sync(); });
-    this.map.on('render', () => { this.drawHalo(); if (this.cross.on) this.drawCross(); this.checkDrawn(); });
-    this.map.on('zoom', () => this.sizeFilter());
+    this.map.on('load', () => { this.ready = true; this.map.addLayer(this.fan, 'glow'); this.look(); this.repaint(); this.sync(); });
+    this.map.on('render', () => { this.drawHalo(); if (this.cross.on) this.point(); this.checkDrawn(); });
     this.map.on('move', () => this.look());
-    this.map.on('movestart', (e) => { root.dataset.moving = ''; if ((e as { originalEvent?: Event }).originalEvent) this.moved = true; });
-    this.map.on('moveend', () => { delete root.dataset.moving; this.placeLabels(); if (!this.bare && this.map.getMaxZoom() > MAX_ZOOM && this.map.getZoom() <= MAX_ZOOM) this.map.setMaxZoom(MAX_ZOOM); });
+    this.map.on('movestart', (e) => { root.dataset.moving = ''; if ((e as { originalEvent?: Event }).originalEvent) { this.moved = true; this.onTurn?.(); } });
+    this.map.on('moveend', () => { delete root.dataset.moving; if (!this.bare) this.setThrow(); this.placeLabels(); if (!this.bare && this.map.getMaxZoom() > MAX_ZOOM && this.map.getZoom() <= MAX_ZOOM) this.map.setMaxZoom(MAX_ZOOM); });
     this.map.on('click', (e) => {
       const at: LngLat = [((e.lngLat.lng + 540) % 360 + 360) % 360 - 180, e.lngLat.lat];
       if (this.offGlobe(e.point)) return;
@@ -198,10 +244,9 @@ export class Globe {
         return this.zoomBy(1.6, at);
       }
       this.onClick?.(this.info(at, touch));
+      if (this.scene?.pointer === 'pin') { this.pointer.dropped = { x: e.point.x, y: e.point.y }; this.point(); }
     });
-    this.map.on('mousemove', (e) => { this.useCross(false); this.hover(e.point); });
-    root.addEventListener('pointerdown', () => this.useCross(false));
-    this.map.on('mouseout', () => this.hover(null));
+    this.watchPointer();
     const theme = new MutationObserver(() => this.repaint());
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-design', 'data-mode'] });
     const size = new ResizeObserver(() => this.refit());
@@ -220,17 +265,67 @@ export class Globe {
     };
   }
 
-  /** The crosshair stands in the middle of the view while the globe is worked from the keyboard. `fresh`: moved since it last picked something. */
-  private cross = { on: false, fresh: false, el: null as unknown as HTMLElement };
-  private useCross(on: boolean): void { if (this.cross.on !== on) { this.cross.on = this.cross.fresh = on; this.drawCross(); } }
-  private drawCross(): void {
-    const { on, el } = this.cross, show = on && !!this.onClick && !this.bare;
-    el.hidden = !show;
-    if (!show) return;
-    const p = this.map.project(this.map.getCenter());
-    el.style.transform = `translate(${p.x}px, ${p.y}px)`;
-    this.hover(p);
+  /** While the globe is worked from the keyboard its middle does what the pointer does otherwise. `fresh`: moved since it last picked something. */
+  private cross = { on: false, fresh: false };
+  private useCross(on: boolean): void { if (this.cross.on !== on) { this.cross.on = this.cross.fresh = on; this.point(); } }
+
+  private fan = new FanLayer();
+  private ring!: HTMLElement;
+  private ghost!: HTMLElement;
+  private pointer = { x: 0, y: 0, over: false, touch: false, down: false, drag: false, /** Where a pin was just dropped: the next one waits until the pointer leaves it. */ dropped: null as { x: number; y: number } | null, frame: 0 };
+  private watchPointer(): void {
+    const p = this.pointer, root = this.root, on = root.addEventListener.bind(root);
+    const see = (e: PointerEvent) => {
+      const r = root.getBoundingClientRect();
+      p.x = e.clientX - r.left; p.y = e.clientY - r.top;
+      p.touch = e.pointerType === 'touch';
+      p.over = e.target === this.map.getCanvas() || (e.target as Element).classList.contains('maplibregl-canvas-container');
+    };
+    const soon = () => { p.frame ||= requestAnimationFrame(() => { p.frame = 0; this.point(); }); };
+    on('pointermove', (e) => { if (e.pointerType === 'touch') return; this.useCross(false); see(e); if (!p.drag) soon(); });
+    on('pointerleave', (e) => { if (e.pointerType !== 'touch') { p.over = false; soon(); } });
+    on('pointerdown', (e) => { this.useCross(false); see(e); p.down = e.isPrimary && e.button === 0; if (!e.isPrimary) p.over = false; this.point(); });
+    const up = (e: PointerEvent) => { if (!p.down && !p.touch) return; p.down = false; if (e.pointerType === 'touch') p.over = false; soon(); };
+    addEventListener('pointerup', up, true);
+    addEventListener('pointercancel', up, true);
+    this.observers.push({ disconnect() { removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); cancelAnimationFrame(p.frame); } });
+    this.map.on('dragstart', () => { p.drag = true; this.point(); });
+    this.map.on('dragend', () => { p.drag = false; if (p.touch) p.over = false; soon(); });
+    this.map.on('moveend', soon);
   }
+
+  /** Lights up what a click would count as, hangs the pin from the pointer and picks the cursor. */
+  private point(): void {
+    const p = this.pointer, s = this.scene, keys = this.cross.on, mode = this.onClick && !this.bare ? s?.pointer : undefined;
+    const at = !this.ready || p.drag ? null : keys ? this.map.project(this.map.getCenter()) : p.over ? p : null;
+    const spot = at && mode && !this.offGlobe(at) ? at : null;
+    let id: string | null = null;
+    if (spot && mode === 'pick') {
+      const { lng, lat } = this.map.unproject([spot.x, spot.y]).wrap();
+      id = this.pick([lng, lat], p.touch && !keys)?.id ?? null;
+      if (id && s!.picks && !s!.picks.includes(id)) id = null;
+    }
+    this.touch(p.touch && !p.down && !keys ? null : id, p.down);
+    if (p.dropped && Math.hypot(p.x - p.dropped.x, p.y - p.dropped.y) > 10) p.dropped = null;
+    const hang = spot && mode === 'pin' && (keys || (!p.touch && !p.dropped));
+    this.ghost.hidden = !hang;
+    if (hang) { this.ghost.style.transform = `translate(${spot.x}px, ${spot.y}px)`; this.ghost.style.setProperty('--mark', cssPaint(s?.pin ?? '--map-highlight')); }
+    this.ring.hidden = !(keys && spot);
+    if (keys && spot) this.ring.style.transform = `translate(${spot.x}px, ${spot.y}px)`;
+    const cursor = p.drag ? 'grabbing' : !spot || keys ? '' : mode === 'pin' ? (p.dropped ? 'default' : 'none') : mode === 'blind' || id ? 'pointer' : '';
+    if (this.root.style.cursor !== cursor) this.root.style.cursor = cursor;
+  }
+  private touch(id: string | null, press: boolean): void {
+    const source = this.scene?.country ? 'sub' : 'world', t = this.touched;
+    press &&= !!id;
+    if ((id ?? '') === t.id && press === t.press && (!id || source === t.source)) return;
+    const light = (to: { source: string; id: string }, hover: boolean, pressed: boolean) => { this.map.setFeatureState(to, { hover, press: pressed }); this.detail.touch(to.id, hover, pressed); };
+    for (const m of [t.id, id]) this.marks.get(`n-${m}`)?.el.toggleAttribute('data-hot', !!m && m === id && !!this.scene?.picks);
+    if (t.id && (t.id !== id || t.source !== source)) light({ source: t.source, id: t.id }, false, false);
+    this.touched = { source, id: id ?? '', press };
+    if (id) light({ source, id }, true, press);
+  }
+
   /** An arrow key while the globe has no focus: gives it focus, so that MapLibre takes the following ones. */
   arrow(key: string): boolean {
     const step = ({ ArrowLeft: [-100, 0], ArrowRight: [100, 0], ArrowUp: [0, -100], ArrowDown: [0, 100] } as Record<string, [number, number]>)[key];
@@ -250,7 +345,7 @@ export class Globe {
     if (!this.cross.fresh) return false;
     this.cross.fresh = false;
     const { lng, lat } = this.map.getCenter().wrap();
-    if (!this.onClick(this.info([lng, lat], false, true))) this.cross.fresh = true;
+    this.onClick(this.info([lng, lat], false, true));
     return true;
   }
 
@@ -315,9 +410,11 @@ export class Globe {
       this.features.set(id, { type: 'Feature', properties: { id }, geometry: f.geometry });
       this.hits[which][i] = hitItem(t, f.geometry);
     }
+    this.parts.clear();
     this.applied.delete('fills');
     if (this.bare) this.applied.delete('camera');
     this.sync();
+    if (this.scene && 'place' in this.scene.camera) this.refit();
   }
 
   /** Where a place is on the screen now, or null when it is out of sight. */
@@ -330,6 +427,12 @@ export class Globe {
     return x < 0 || y < 0 || x > this.root.clientWidth || y > this.root.clientHeight ? null : { x, y };
   }
 
+  /** Takes the last question off the globe and leaves the view as it is. */
+  clear(): void {
+    const s = this.scene;
+    if (s) this.apply({ base: s.base === 'uniform' ? 'uniform' : 'borders', country: s.country, members: s.members, camera: s.camera });
+  }
+
   /** Between two players or games: forget pins and view, keep the map. */
   reset(): void {
     this.cancelWait();
@@ -337,7 +440,7 @@ export class Globe {
     this.onClick = this.onDrag = this.onDrawn = null;
     this.useCross(false);
     this.scene = null;
-    this.hover(null);
+    this.touch(null, false);
     this.drawMarks([]);
     this.applied.delete('camera');
   }
@@ -345,6 +448,7 @@ export class Globe {
   destroy(): void {
     clearTimeout(this.refitTimer);
     cancelAnimationFrame(this.grown.frame);
+    cancelAnimationFrame(this.tide.frame);
     this.lit.timers.forEach(clearTimeout);
     this.observers.forEach((o) => o.disconnect());
     this.marks.forEach((m) => m.marker.remove());
@@ -369,8 +473,9 @@ export class Globe {
     });
     this.whenReady(() => this.source(which).setData({ type: 'FeatureCollection', features }));
     this.refined.delete(which);
+    this.parts.clear();
     this.applied.delete('fills');
-    if (this.scene && 'shape' in this.scene.camera) this.applied.delete('camera'); // it was waiting for this
+    if (this.scene && ('shape' in this.scene.camera || 'place' in this.scene.camera || 'lands' in this.scene.camera)) this.applied.delete('camera'); // it was waiting for this
     this.sync();
   }
 
@@ -378,13 +483,16 @@ export class Globe {
     if (scene.camera.key !== this.scene?.camera.key) this.cross.fresh = this.cross.on;
     this.scene = scene;
     this.sync();
-    if (this.ready) this.drawCross();
+    this.point();
   }
 
   /** Call when a card changed size: re-aims unless the player has moved the globe since. */
   refit(): void {
     clearTimeout(this.refitTimer);
-    this.refitTimer = window.setTimeout(() => { if (!this.moved && this.ready && this.scene) this.aim(this.scene.camera, this.bare ? 0 : this.fast ? 200 : 350); }, 60);
+    this.refitTimer = window.setTimeout(() => {
+      if (this.gliding) return this.refit();
+      if (!this.moved && this.ready && this.scene) this.aim(this.scene.camera, this.bare ? 0 : 200, true);
+    }, 60);
   }
 
   private queue: (() => void)[] = [];
@@ -397,6 +505,8 @@ export class Globe {
     return true;
   }
   private color(p: Paint): string {
+    const m = MIX.exec(p);
+    if (m) return this.mix(m[1]!, m[2]!, Number(m[3]));
     let c = this.colors.get(p);
     if (!c) this.colors.set(p, c = toRgba(p.startsWith('--') ? getComputedStyle(this.root).getPropertyValue(p).trim() || 'gray' : p));
     return c;
@@ -408,16 +518,31 @@ export class Globe {
     const s = this.scene;
     if (!s) { if (this.first) this.map.jumpTo(globeView([10, 20], this.root.clientWidth, this.root.clientHeight)); return; }
     this.setBare(s.base === 'shape');
-    if (this.changed('base', [s.base, s.country, s.members, s.hover])) { this.hover(null); this.paintLand(); }
-    if (this.changed('fills', s.fills ?? [])) this.drawFills();
+    if (this.changed('base', [s.base, s.country, s.members, s.pointer])) { this.touch(null, false); this.paintLand(); }
+    if (this.changed('question', s.camera.key.split(':')[0]) && !this.first) this.veil();
+    if (this.changed('chain', s.chain ?? null)) this.startChain(s.chain ?? []);
+    if (this.changed('shine', s.shine)) this.map.setPaintProperty('flow-shine', 'fill-color', this.shine());
+    if (this.changed('fills', [s.fills ?? [], !!s.flow])) this.startFills();
     if (this.changed('lines', s.lines ?? [])) this.startLines();
     if (this.changed('glow', s.glow ?? [])) this.startGlow(s.glow ?? []);
-    if (this.changed('zones', s.zones)) this.source('zones').setData({ type: 'FeatureCollection', features: s.zones ? zoneQuads(s.zones) : [] });
+    if (this.changed('fan', s.fan)) { this.fan.set(s.fan ?? null); this.map.triggerRepaint(); }
     this.drawMarks(s.marks ?? []);
     // A new key always flies there; other changes only re-aim a globe the player has not turned.
-    if (this.changed('camera', s.camera.key)) { this.moved = false; this.aim(s.camera, this.first || this.bare ? 0 : this.fast ? 380 : 1300); this.first = false; this.changed('view', s.camera); }
-    else if (this.changed('view', s.camera) && !this.moved) this.aim(s.camera, this.fast ? 300 : 700);
+    if (this.changed('camera', s.camera.key)) { this.moved = false; this.aim(s.camera, this.first || this.bare ? 0 : 380); this.first = false; this.changed('view', s.camera); }
+    else if (this.changed('view', s.camera) && (!this.moved || !this.inView(s.camera))) this.aim(s.camera, 300);
   }
+
+  /** What was drawn for the last question stays on the screen until the new tiles are cut. For that moment it is made invisible. */
+  private veil(): void {
+    const m = this.map, show = (on: boolean) => { for (const [layer, p, v] of DRAWN) { m.setPaintProperty(layer, `${p}-transition` as 'line-width', { duration: 0, delay: 0 } as never); m.setPaintProperty(layer, p as 'line-opacity', on ? v : 0); } };
+    const wait = () => { if (!['fills', 'flow', 'lines'].every((s) => m.isSourceLoaded(s))) return; m.off('render', wait); show(true); };
+    m.off('render', this.lifting);
+    this.lifting = wait;
+    show(false);
+    m.on('render', wait);
+    m.triggerRepaint();
+  }
+  private lifting = () => {};
 
   /** Everything but the fills disappears at once and comes back slowly. Layers stay loaded, so the way back has no gaps. */
   private setBare(on: boolean): void {
@@ -425,66 +550,135 @@ export class Globe {
     this.bare = on;
     this.applied.delete('fills');
     const m = this.map, show = (layer: string, p: 'line-opacity' | 'fill-opacity', v: number) => {
-      m.setPaintProperty(layer, `${p}-transition` as 'line-opacity', { duration: on || this.fast ? 0 : 1100, delay: 0 } as never);
+      m.setPaintProperty(layer, `${p}-transition` as 'line-opacity', { duration: on ? 0 : 250, delay: 0 } as never);
       m.setPaintProperty(layer, p, on ? 0 : v);
     };
     show('grid', 'line-opacity', GRID_OPACITY);
     SHELF_OPACITY.forEach((v, i) => show(`shelf-${i}`, 'line-opacity', v));
     for (const l of ['world', 'sub']) { show(`${l}-fill`, 'fill-opacity', 1); show(`${l}-line`, 'line-opacity', 1); show(`${l}-seam`, 'line-opacity', 1); }
-    for (const h of [m.dragPan, m.scrollZoom, m.touchZoomRotate, m.keyboard]) if (on) h.disable(); else h.enable();
+    for (const h of [m.scrollZoom, m.touchZoomRotate, m.keyboard]) if (on) h.disable(); else h.enable();
+    if (on) m.dragPan.disable(); else this.setThrow();
     this.root.toggleAttribute('data-bare', on);
     if (on) m.setMaxZoom(BARE_ZOOM);
   }
 
-  /** `until`: the zoom at which the real shape becomes large enough to see and hit. */
-  private centre(id: string, props: object): GeoJSON.Feature[] {
-    const t = this.territories.get(id);
-    if (!t) return [];
-    const until = Math.log2((TINY_PX * 360) / (512 * sizeDeg(t)) * Math.max(0.2, Math.cos(t.center[1] * Math.PI / 180)));
-    return [{ type: 'Feature', properties: { ...props, id, until }, geometry: { type: 'Point', coordinates: t.center } }];
+  /** `shown`: the colours the land has now. `until`: when the last running change begins, which is when lines may start. */
+  private tide = { shown: [] as { id: string; color: Paint }[], items: [] as { id: string; color: Paint; at: number }[], beats: [] as { id: string; at: number; ms: number }[], until: 0, frame: 0, seen: '' };
+  private shine(): string { return this.color(this.scene?.shine ?? this.shades()[1]); }
+  /** The darker and the lighter of the two label colours; designs swap their roles. */
+  private shades(): [Paint, Paint] {
+    const sum = (p: Paint) => this.rgb(p).reduce((a, b) => a + b, 0), pair: [Paint, Paint] = ['--map-label', '--map-label-bg'];
+    return sum(pair[0]) > sum(pair[1]) ? [pair[1], pair[0]] : pair;
+  }
+  private startFills(): void {
+    const s = this.scene!, t = this.tide, fills = s.fills ?? [], now = performance.now(), was = new Map([...t.shown, ...t.items].map((f) => [f.id, f.color]));
+    if (!s.flow || reduced()) { t.shown = fills; t.items = []; t.until = 0; if (!s.flow) t.beats = []; this.runTide(); return this.drawFills(); }
+    // Whatever was still on its way has arrived; only the places that changed start anew.
+    const fresh = fills.filter((f) => was.get(f.id) !== f.color), from = Math.max(now, t.until), gap = Math.min(70, 300 / Math.max(1, fresh.length));
+    t.shown = fills.flatMap((f) => { const color = was.get(f.id); return color ? [{ id: f.id, color }] : []; });
+    t.items = fresh.map((f, i) => ({ ...f, at: from + i * gap }));
+    if (fresh.length) t.until = from + (fresh.length - 1) * gap;
+    this.drawFills();
+    this.runTide();
+  }
+  private startChain(ids: string[]): void {
+    const t = this.tide, now = performance.now(), run = 240, half = Math.max(1, Math.ceil(ids.length / 2) - 1);
+    t.beats = [];
+    if (!ids.length || reduced()) return void (t.until = 0);
+    const met = now + run;
+    ids.forEach((id, i) => t.beats.push({ id, at: now + (run * Math.min(i, ids.length - 1 - i)) / half * 0.8, ms: 180 }, { id, at: met, ms: 380 }));
+    // The last place named still comes in at once, together with the light; startFills runs right after this with the old `until`.
+    t.until = 0;
+    queueMicrotask(() => { t.until = Math.max(t.until, met); });
+    this.runTide();
+  }
+  /** Shows again where a place already is. */
+  nudge(id: string): void {
+    if (reduced()) return;
+    this.tide.beats = [...this.tide.beats.filter((b) => b.id !== id), { id, at: performance.now(), ms: 420 }];
+    this.runTide();
+    const el = this.marks.get(`n-${id}`)?.text;
+    el?.animate?.([{ scale: 1 }, { scale: 1.3, offset: 0.35 }, { scale: 0.95, offset: 0.7 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
+  }
+  private runTide(): void {
+    const t = this.tide, m = this.map, colours = new Map([...t.shown, ...t.items].map((f) => [f.id, f.color]));
+    const ids = [...new Set([...t.items, ...t.beats].map((x) => x.id))], seen = ids.map((id) => `${id}${colours.get(id)}`).join();
+    if (seen !== t.seen) {
+      t.seen = seen;
+      this.source('flow').setData({ type: 'FeatureCollection', features: ids.flatMap((id) => { const f = this.shapeOf(id)[0]; return f ? [{ ...f, properties: { id, color: this.color(colours.get(id) ?? '--map-land') } }] : []; }) });
+    }
+    cancelAnimationFrame(t.frame);
+    if (!ids.length) return;
+    const ends = Math.max(...t.items.map((i) => i.at), 0) + 220;
+    const step = () => {
+      const now = performance.now(), k = new Map(t.items.map((i) => [i.id, 1 - (1 - Math.min(1, Math.max(0, (now - i.at) / 220))) ** 2])), f = new Map<string, number>();
+      for (const b of t.beats) { const x = (now - b.at) / b.ms; if (x > 0 && x < 1) f.set(b.id, Math.max(f.get(b.id) ?? 0, Math.sin(Math.PI * Math.sqrt(x)))); }
+      for (const id of ids) m.setFeatureState({ source: 'flow', id }, { k: k.get(id) ?? 0, f: f.get(id) ?? 0 });
+      if (t.items.length && now >= ends) {
+        // The new colours become the land's own. The moving copy stays on top, the same in looks, until the next change.
+        t.shown = this.scene?.fills ?? [];
+        t.items = t.items.map((i) => ({ ...i, at: -Infinity }));
+        if (!done) { done = true; this.drawFills(); }
+      }
+      if (now < ends || t.beats.some((b) => now < b.at + b.ms)) t.frame = requestAnimationFrame(step);
+    };
+    let done = false;
+    step();
+  }
+
+  /** The shape of a place and its seams. Where parts count for themselves, a country is what is left of it without them. */
+  private shapeOf(id: string): GeoJSON.Feature[] {
+    const home = id.split('/')[0]!, whole = this.features.get(home);
+    if (!whole) return [];
+    if (!this.scene?.flow) return [whole, ...(this.seams.get(id) ?? [])];
+    let own = this.parts.get(id);
+    if (!own) {
+      const geometry = partOfShape(whole.geometry, (at) => landmassOf(home, at) === id);
+      this.parts.set(id, own = geometry.coordinates.length ? [{ type: 'Feature', properties: { id }, geometry }, ...seamLines(geometry).map((coordinates) => ({ type: 'Feature' as const, properties: { id }, geometry: { type: 'LineString' as const, coordinates } }))] : []);
+    }
+    return own;
   }
 
   private drawFills(): void {
-    const fills = this.scene?.fills ?? [], first = this.territories.get(fills[0]?.id ?? '');
-    if (this.bare && first && first.areaKm2 < SMALL_KM2) void this.refine(this.scene?.country ? 'sub' : 'world');
+    const fills = this.tide.shown, first = this.territories.get(fills[0]?.id ?? '');
+    if (first && first.areaKm2 < SMALL_KM2) void this.refine(this.scene?.country ? 'sub' : 'world');
     this.paintDetail();
     this.source('fills').setData({
       type: 'FeatureCollection',
-      features: fills.flatMap(({ id, color }) => { const f = this.features.get(id); if (f && this.bare) return [{ ...f, geometry: mainShape(f.geometry).geometry, properties: { id, color: this.color(color) } }]; return f ? [f, ...(this.seams.get(id) ?? [])].map((x) => ({ ...x, properties: { id, color: this.color(color) } })) : []; }),
+      features: fills.flatMap(({ id, color }) => { const all = this.shapeOf(id), f = all[0]; return (f && this.bare ? [{ ...f, geometry: mainShape(f.geometry).geometry }] : all).map((x) => ({ ...x, properties: { id, color: this.color(color) } })); }),
     });
-    this.source('tiny').setData({ type: 'FeatureCollection', features: this.bare ? [] : fills.flatMap(({ id, color }) => this.centre(id, { color: this.color(color) })) });
   }
 
-  /** Lines marked `grow` are drawn a little longer each frame, with their distance counting along. */
+  /** Lines marked `grow` run out from their first point at an even speed, their distance counting along. They wait for the places to come in. */
   private startLines(): void {
-    const g = this.grown, lines = this.scene?.lines ?? [], fresh = lines.filter((l) => l.grow && !g.ids.has(l.id));
-    g.ids = new Set(lines.map((l) => l.id));
+    const g = this.grown, lines = this.scene?.lines ?? [], start = Math.max(performance.now(), this.tide.until), ms = 400;
+    g.born = new Map(lines.map((l) => [l.id, g.born.get(l.id) ?? (l.grow && !reduced() ? start : -Infinity)]));
     cancelAnimationFrame(g.frame);
-    if (!fresh.length || reduced()) { g.since = 0; this.drawLines(); return; }
-    g.since = performance.now();
-    const ids = new Set(fresh.map((l) => l.id)), ms = this.fast ? 400 : 850;
     const step = () => {
-      const t = Math.min(1, (performance.now() - g.since) / ms), part = 1 - (1 - t) ** 3;
-      this.drawLines(ids, part);
-      for (const id of ids) { const m = this.marks.get(`pin-${id}`); if (m) this.writeLabel(m, part); }
-      if (t < 1) g.frame = requestAnimationFrame(step);
+      const now = performance.now(), parts = new Map([...g.born].map(([id, at]) => { const t = Math.min(1, Math.max(0, (now - at) / ms)); return [id, 1 - (1 - t) ** 3]; }));
+      this.drawLines(parts);
+      for (const [id, part] of parts) { const m = this.marks.get(`pin-${id}`); if (m) this.writeLabel(m, part); }
+      if ([...parts.values()].some((p) => p < 1)) g.frame = requestAnimationFrame(step);
     };
     step();
   }
 
   private startGlow(ids: string[]): void {
-    const fresh = ids.filter((id) => !this.lit.ids.has(id)), m = this.map;
+    // Round something small it would be a blot.
+    const fresh = ids.filter((id) => !this.lit.ids.has(id) && (this.territories.get(id)?.areaKm2 ?? 0) > GLOW_KM2), m = this.map;
     this.lit.ids = new Set(ids);
     this.lit.timers.splice(0).forEach(clearTimeout);
-    if (!fresh.length || reduced()) return;
     const set = (ms: number, width: number, opacity: number) => {
       for (const [p, v] of [['line-width', width], ['line-opacity', opacity]] as const) { m.setPaintProperty('glow', `${p}-transition` as 'line-width', { duration: ms, delay: 0 } as never); m.setPaintProperty('glow', p, v); }
     };
+    set(0, 0, 0);
+    if (!fresh.length || reduced()) return;
     const gap = 150;
     fresh.forEach((id, i) => this.lit.timers.push(window.setTimeout(() => {
       m.setFilter('glow', ['==', ['get', 'id'], id]);
       set(0, 3, 1);
-      this.lit.timers.push(window.setTimeout(() => set(i === fresh.length - 1 ? 900 : gap, 22, 0), 40));
+      // Wider than this it frays along a ragged coast.
+      this.lit.timers.push(window.setTimeout(() => set(i === fresh.length - 1 ? 550 : gap, 7, 0), 40));
     }, i * gap)));
   }
 
@@ -492,23 +686,24 @@ export class Globe {
     m.text.textContent = [m.label, m.km === undefined ? '' : fmtKm(m.km * part)].filter(Boolean).join(', ');
   }
 
-  private drawLines(ids?: Set<string>, part = 1): void {
+  private drawLines(parts?: Map<string, number>): void {
     this.source('lines').setData({
       type: 'FeatureCollection',
       features: (this.scene?.lines ?? []).map((l) => ({
-        type: 'Feature', properties: { color: this.color(l.color), under: !!l.under, width: l.under ?? 2.8, offset: l.offset ?? 0 },
-        geometry: { type: 'MultiLineString', coordinates: lineParts(ids?.has(l.id) ? l.points.slice(0, Math.max(2, Math.ceil(l.points.length * part))) : l.points) },
+        type: 'Feature', properties: { color: this.color(l.color), under: !!l.under, width: l.under ?? l.fine ?? 2.8, rim: !l.fine, offset: l.offset ?? 0 },
+        geometry: { type: 'MultiLineString', coordinates: lineParts(partOf(l.points, parts?.get(l.id) ?? 1)) },
       })),
     });
   }
 
   private paintLand(): void {
-    const s = this.scene, c = (p: Paint) => this.color(p), m = this.map;
+    const s = this.scene, m = this.map, calm = s?.base === 'calm', c = (p: Paint) => this.tone(p);
     if (!s) return;
+    m.setPaintProperty('sea', 'background-color', c('--map-sea'));
     this.paintDetail();
     const shelf = getComputedStyle(this.root).getPropertyValue('--map-shelf').trim();
     for (const i of [0, 1]) {
-      m.setLayoutProperty(`shelf-${i}`, 'visibility', shelf && s.base !== 'blank' ? 'visible' : 'none');
+      m.setLayoutProperty(`shelf-${i}`, 'visibility', shelf && !calm && s.base !== 'blank' ? 'visible' : 'none');
       if (shelf) m.setPaintProperty(`shelf-${i}`, 'line-color', c('--map-shelf'));
     }
     for (const layer of ['world', 'sub']) {
@@ -516,39 +711,48 @@ export class Globe {
       const show = s.base !== 'blank' && (layer === 'world' || field);
       for (const part of ['fill', 'line', 'seam']) m.setLayoutProperty(`${layer}-${part}`, 'visibility', show ? 'visible' : 'none');
       if (!show) continue;
-      const bright = field && s.country ? null : s.country ? [s.country] : s.base === 'uniform' ? null : s.members ?? null;
+      const bright = field && s.country ? null : s.country ? [s.country] : s.base !== 'borders' ? null : s.members ?? null;
       const base: DataDrivenPropertyValueSpecification<string> = bright ? ['case', ['in', ['get', 'id'], ['literal', bright]], c('--map-land'), c('--map-land-alt')] : c('--map-land');
-      const fill: DataDrivenPropertyValueSpecification<string> = field && s.hover && s.base === 'borders'
-        ? ['case', ['boolean', ['feature-state', 'hover'], false], this.mix('--map-land', '--map-highlight', 0.35), base] : base;
+      const fill: DataDrivenPropertyValueSpecification<string> = field && s.pointer === 'pick' ? this.touchable(base) : base;
       m.setPaintProperty(`${layer}-fill`, 'fill-color', fill);
       m.setPaintProperty(`${layer}-seam`, 'line-color', fill);
-      m.setPaintProperty(`${layer}-line`, 'line-color', s.base === 'uniform' ? base : c('--map-border'));
+      m.setPaintProperty(`${layer}-line`, 'line-color', s.base === 'uniform' || calm ? base : c('--map-border'));
     }
   }
   /** The same colours on the finer map, where the fills are part of the land instead of lying on top. */
   private paintDetail(): void {
-    const s = this.scene, c = (p: Paint) => this.color(p);
+    const s = this.scene, c = (p: Paint) => this.tone(p), plainLand = s?.base === 'uniform' || s?.base === 'calm';
     if (!s || !this.ready) return;
     this.detail.use(s.country);
     if (s.base === 'shape') return this.detail.setPaint(null);
-    const id: ExpressionSpecification = ['get', 'id'], among = (list: string[]): ExpressionSpecification => ['in', id, ['literal', list]];
-    const own = s.country ? this.hits.sub.map((h) => h.id) : s.base === 'uniform' ? null : s.members ?? null;
+    const id: ExpressionSpecification = ['get', s.flow ? 'part' : 'id'], among = (list: string[]): ExpressionSpecification => ['in', id, ['literal', list]];
+    const own = s.country ? this.hits.sub.map((h) => h.id) : plainLand ? null : s.members ?? null;
     const plain: string | ExpressionSpecification = own ? ['case', among(own), c('--map-land'), c('--map-land-alt')] : c('--map-land');
     const base: string | ExpressionSpecification = s.base === 'blank' ? c('--map-sea')
-      : s.hover && s.base === 'borders' ? ['case', ['all', ['boolean', ['feature-state', 'hover'], false], own && s.country ? among(own) : true], this.mix('--map-land', '--map-highlight', 0.35), plain] : plain;
-    const fills = new Map((s.fills ?? []).map((f) => [f.id, c(f.color)]));
-    const ofFill: ExpressionSpecification = ['any', ...['a', 'b'].map((k): ExpressionSpecification => ['in', ['get', k], ['literal', [...fills.keys()]]])];
+      : s.pointer === 'pick' ? this.touchable(plain) : plain;
+    const fills = new Map(this.tide.shown.map((f) => [f.id, c(f.color)]));
+    const ofFill: ExpressionSpecification = ['any', ...['a', 'b'].map((k): ExpressionSpecification => ['in', ['get', k], ['literal', [...new Set([...fills.keys()].map((k) => k.split('/')[0]!))]]])];
     this.detail.setPaint({
       sea: c('--map-sea'),
       land: fills.size ? ['match', id, ...[...fills].flat(), base] as unknown as ExpressionSpecification : base,
-      lines: s.base === 'uniform' ? (fills.size ? ['case', ofFill, c('--map-border'), c('--map-land')] : c('--map-land')) : c('--map-border'),
+      lines: plainLand ? (fills.size ? ['case', ofFill, c('--map-border'), c('--map-land')] : c('--map-land')) : c('--map-border'),
       only: s.base === 'blank' ? ofFill : null,
-      shelf: s.base !== 'blank' && getComputedStyle(this.root).getPropertyValue('--map-shelf').trim() ? c('--map-shelf') : null,
+      shelf: s.base !== 'blank' && s.base !== 'calm' && getComputedStyle(this.root).getPropertyValue('--map-shelf').trim() ? c('--map-shelf') : null,
     });
   }
 
+  private touchable(plain: string | ExpressionSpecification): ExpressionSpecification {
+    return ['case', ['boolean', ['feature-state', 'press'], false], this.mix('--map-land', '--map-highlight', 0.55), ['boolean', ['feature-state', 'hover'], false], this.mix('--map-land', '--map-highlight', 0.22), plain];
+  }
+  /** In a calm scene sea and land step back to one pale and one grey tone of the design. */
+  private tone(p: Paint): string {
+    if (this.scene?.base !== 'calm' || !p.startsWith('--map-')) return this.color(p);
+    const pale = 'mix(--map-sea,--surface,0.55)';
+    return p === '--map-sea' ? this.color(pale) : p === '--map-land' || p === '--map-land-alt' ? this.mix(pale, '--text', 0.2) : this.color(p);
+  }
+  private rgb(p: Paint): number[] { return (this.color(p).match(/[\d.]+/g) ?? []).slice(0, 3).map(Number); }
   private mix(a: Paint, b: Paint, k: number): string {
-    const nums = (p: Paint) => (this.color(p).match(/[\d.]+/g) ?? []).map(Number), x = nums(a), y = nums(b);
+    const x = this.rgb(a), y = this.rgb(b);
     return `rgba(${[0, 1, 2].map((i) => Math.round((x[i] ?? 0) * (1 - k) + (y[i] ?? 0) * k)).join(',')},1)`;
   }
 
@@ -557,12 +761,19 @@ export class Globe {
     if (!this.ready) return;
     this.colors.clear();
     const m = this.map, c = (p: Paint) => this.color(p);
-    m.setPaintProperty('sea', 'background-color', c('--map-sea'));
     m.setPaintProperty('grid', 'line-color', c('--map-border'));
-    m.setPaintProperty('zones', 'fill-color', c('--map-highlight'));
+    const share = (p: Paint) => this.rgb(p).map((x) => x / 255) as [number, number, number];
+    this.fan.color = share('--map-fan');
+    this.fan.line = share('mix(--map-fan,--text,0.25)');
+    const [dark, light] = this.shades();
+    this.root.style.setProperty('--dark', cssPaint(dark));
+    this.root.style.setProperty('--light', cssPaint(light));
     m.setPaintProperty('fills-line', 'line-color', c('--map-border'));
     for (const l of ['line-casing', 'line-casing-under']) m.setPaintProperty(l, 'line-color', c('--map-label')); // contrasts with the land in every design
     this.paintLand();
+    m.setPaintProperty('flow-shine', 'fill-color', this.shine());
+    this.tide.seen = '';
+    this.runTide();
     this.drawFills();
     this.drawLines();
   }
@@ -575,38 +786,15 @@ export class Globe {
     return hitTerritory(at, items, { degPerPx: this.scale(), touch, borders: this.scene?.base === 'borders', target });
   }
 
-  /** Lights up exactly what a click would count as. */
-  private hover(p: { x: number; y: number } | null): void {
-    const s = this.scene;
-    this.map.getCanvas().style.cursor = this.onClick ? 'crosshair' : '';
-    let id: string | null = null;
-    if (p && s?.hover && s.base === 'borders' && this.ready && !this.offGlobe(p)) {
-      const { lng, lat } = this.map.unproject([p.x, p.y]).wrap();
-      id = this.pick([lng, lat], false)?.id ?? null;
-    }
-    const source = s?.country ? 'sub' : 'world';
-    if (id === this.hovered?.id && source === this.hovered?.source) return;
-    const light = (h: { source: string; id: string }, hover: boolean) => { this.map.setFeatureState(h, { hover }); this.detail.hover(h.id, hover); };
-    if (this.hovered) light(this.hovered, false);
-    this.hovered = id ? { source, id } : null;
-    if (this.hovered) light(this.hovered, true);
-  }
-
-  /** Zoom in a layer filter only counts in whole steps, so the cut-off is set from here, a quarter step at a time. */
-  private sizeFilter(): void {
-    const z = Math.floor(this.map.getZoom() * 4) / 4;
-    if (!this.ready || z === this.filterZoom) return;
-    this.filterZoom = z;
-    this.map.setFilter('tiny', ['>', ['get', 'until'], z]);
-  }
-  private filterZoom = NaN;
-  private grown = { since: 0, frame: 0, ids: new Set<string>() };
+  /** When each line on the globe began to grow. */
+  private grown = { frame: 0, born: new Map<string, number>() };
   private lit = { ids: new Set<string>(), timers: [] as number[] };
 
   private offGlobe(p: { x: number; y: number }): boolean {
     const c = this.map.project(this.map.getCenter());
     return Math.hypot(p.x - c.x, p.y - c.y) > this.discRadius();
   }
+  private setThrow(): void { this.map.dragPan.enable(throwOf(this.discRadius(), Math.min(this.root.clientWidth, this.root.clientHeight))); }
   private discRadius(): number {
     const { lat } = this.map.getCenter();
     return silhouette(radiusPx(this.map.getZoom(), lat), cameraDistance(this.root.clientHeight));
@@ -621,16 +809,115 @@ export class Globe {
     }
   }
 
-  private aim(cam: Camera, duration: number): void {
+  /** Whether all of it can be seen as the globe stands. */
+  private inView(cam: Camera): boolean {
+    if (!('points' in cam)) return true;
+    const points = [...cam.points, ...(cam.lands ?? []).filter((l) => !l.far).flatMap((l) => this.landPoints(l.id, cam.points))];
+    const i = this.insets(true), c = this.map.getCenter(), W = this.root.clientWidth, H = this.root.clientHeight;
+    return points.every((at) => { const p = this.map.project(at); return ortho(at, [c.lng, c.lat])[2] > 0.25 && p.x > i.left && p.x < W - i.right && p.y > i.top && p.y < H - i.bottom; });
+  }
+
+  /** `again`: nothing happens if it is going there already. */
+  private aim(cam: Camera, duration: number, again = false): void {
     const W = this.root.clientWidth, H = this.root.clientHeight;
     if (!W || !H) return;
-    const i = this.insets('points' in cam || 'shape' in cam), w = Math.max(120, W - i.left - i.right), h = Math.max(120, H - i.top - i.bottom);
-    const shape = 'shape' in cam ? this.features.get(cam.shape) : null;
+    if (!again) this.stopGlide();
+    const i = this.insets('points' in cam || 'shape' in cam || 'place' in cam), w = Math.max(120, W - i.left - i.right), h = Math.max(120, H - i.top - i.bottom);
+    const own = 'shape' in cam ? cam.shape : 'place' in cam ? cam.place : null, shape = own === null ? null : this.features.get(own)?.geometry;
     if (shape === undefined) return; // comes with setGeo
-    const v: View = shape ? fitView(mainShape(shape.geometry).points, w, h, H, 0.0005, 0.78)
-      : 'points' in cam ? fitView(cam.points, w, h, H, cam.minHalf, undefined, cam.even) : 'globe' in cam ? nearer(globeView(cam.globe, w, h, H), cam.zoom) : 'region' in cam ? regionView(cam.region, w, h, H) : globeView([0, 0], w, h, H);
-    const to = { ...v, padding: i, bearing: 0, pitch: 0 };
-    if (!duration || reduced()) this.map.jumpTo(to); else this.map.flyTo({ ...to, duration, curve: 1.2 });
+    if ('points' in cam && cam.lands?.some((l) => !this.features.has(l.id.split('/')[0]!)) && !this.geo[this.scene?.country ? 'sub' : 'world'].features.length) return;
+    const to = (v: View) => ({ ...v, padding: i, bearing: 0, pitch: 0 });
+    // A card that shakes or wraps by a line is no reason to set off again.
+    const same = (v: View) => {
+      const was = this.goal, sides = Object.values(i), to = JSON.stringify([v.center.map((x) => x.toFixed(3)), v.zoom.toFixed(2)]);
+      if (again && was.to === to && sides.every((x, k) => Math.abs(x - was.sides[k]!) < 24)) return true;
+      this.goal = { to, sides };
+      return false;
+    };
+    let v: View;
+    if (shape && 'place' in cam) {
+      const main = mainShape(shape);
+      v = placeView(cam.at ? [...main.points, cam.at] : main.points, cam.at ? islandAt(shape, cam.at) : main.largest, w, h, H, cam.minHalf, cam.share, cam.more);
+      v.zoom = Math.min(MAX_ZOOM, v.zoom);
+      if (same(v)) return;
+      const out = cam.more?.length ? null : this.wider(cam.place, v, w, h, H);
+      if (out) {
+        const slow = duration && !reduced(), first = cam.quick ? 200 : duration, then = cam.quick ? 300 : 300 + 60 * (v.zoom - out.zoom);
+        if (slow) this.map.flyTo({ ...to(out), duration: first, curve: 1.2 }); else this.map.jumpTo(to(out));
+        this.gliding = window.setTimeout(() => {
+          this.stopGlide();
+          if (reduced()) this.map.jumpTo(to(v)); else this.map.easeTo({ ...to(v), duration: then });
+          this.gliding = window.setTimeout(() => this.stopGlide(), reduced() ? 0 : then);
+        }, slow ? first : 350);
+        return;
+      }
+    } else v = shape ? fitView(mainShape(shape).points, w, h, H, 0.0005, 0.78)
+      : 'points' in cam ? this.fitLands(cam, w, h, H) : 'globe' in cam ? globeView(cam.globe, w, h, H) : 'region' in cam ? regionView(cam.region, w, h, H) : globeView([0, 0], w, h, H);
+    if (!(shape && 'place' in cam) && same(v)) return;
+    if (!duration || reduced()) this.map.jumpTo(to(v)); else this.map.flyTo({ ...to(v), duration, curve: 1.2 });
+  }
+  private fitLands(cam: Extract<Camera, { points: LngLat[] }>, w: number, h: number, H: number): View {
+    const fit = (points: LngLat[]) => fitView(points, w, h, H, cam.minHalf, cam.share, cam.even), points = (l: { id: string }) => this.landPoints(l.id, cam.points);
+    let all = [...cam.points, ...(cam.lands ?? []).filter((l) => !l.far).flatMap(points)], v = fit(all.length ? all : [[0, 0]]);
+    const least = v.zoom - 0.5;
+    for (const l of cam.lands ?? []) if (l.far) {
+      const more = [...all, ...points(l)], wider = fit(more);
+      if (wider.zoom >= least) { all = more; v = wider; }
+    }
+    return v;
+  }
+  /** What the view must hold of some land. Of a giant only its side towards the rest: Russia may matter for Smolensk alone. */
+  private landPoints(id: string, rest: LngLat[]): LngLat[] {
+    const shape = this.shapeOf(id)[0], all = shape ? mainShape(shape.geometry).points : [], some = all.filter((_, i) => i % Math.ceil(all.length / 60) === 0);
+    if (spread(all) < 75 || !rest.length) return some;
+    const near = (p: LngLat) => Math.max(...rest.map((r) => ortho(p, r)[2]));
+    return [some.reduce((a, b) => (near(b) > near(a) ? b : a))];
+  }
+  /** What a name stands beside if that is not the whole country: a separate part, or of a tiny state the island in view. */
+  private partBox(id: string, at: LngLat): Mark['box'] {
+    const f = this.shapeOf(id)[0], part = id.includes('/'), t = this.territories.get(id);
+    if (!f || (!part && (!t || t.areaKm2 > SMALL_KM2))) return;
+    return (part ? mainShape(f.geometry).largest : islandAt(f.geometry, at)).reduce<[number, number, number, number]>(([w, s, e, n], [x, y]) => [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)], [180, 90, -180, -90]);
+  }
+  /** Where to write the name of some land: in its middle, else in the middle of what can be seen of it, or nowhere. */
+  private spotFor(id: string, home: LngLat): LngLat | null {
+    const frame = this.root.getBoundingClientRect(), blocked = this.obstacles(), { lng, lat } = this.map.getCenter(), country = id.split('/')[0]!;
+    const free = (x: number, y: number) => x > 24 && y > 16 && x < frame.width - 24 && y < frame.height - 16 && !blocked.some((b) => x + frame.left > b.left && x + frame.left < b.right && y + frame.top > b.top && y + frame.top < b.bottom);
+    const p = this.map.project(home);
+    if (ortho(home, [lng, lat])[2] > 0.25 && free(p.x, p.y)) return home;
+    const item = [...this.hits.world, ...this.hits.sub].find((h) => h.id === country), found: { x: number; y: number; at: LngLat }[] = [];
+    if (!item) return null;
+    for (let x = 30; x < frame.width; x += frame.width / 18) for (let y = 30; y < frame.height; y += frame.height / 14) {
+      if (!free(x, y) || this.offGlobe({ x, y })) continue;
+      const c = this.map.unproject([x, y]).wrap(), at: LngLat = [c.lng, c.lat];
+      if (contains(item, at) && landmassOf(country, at) === id) found.push({ x, y, at });
+    }
+    const mx = found.reduce((n, f) => n + f.x, 0) / found.length, my = found.reduce((n, f) => n + f.y, 0) / found.length;
+    return found.sort((a, b) => Math.hypot(a.x - mx, a.y - my) - Math.hypot(b.x - mx, b.y - my))[0]?.at ?? null;
+  }
+  private goal = { to: '', sides: [] as number[] };
+  private gliding = 0;
+  private stopGlide(): void { clearTimeout(this.gliding); this.gliding = 0; }
+
+  /**
+   * Where the way to a close-up begins: far enough out to see a coast one knows, so that a small place is not just a shape in the sea.
+   * Null when the close-up itself shows enough, or when the globe is there already.
+   */
+  private wider(id: string, v: View, w: number, h: number, H: number): View | null {
+    const px = 1 / degPerPx(v.zoom, v.center[1]), x = w / 2 / px, y = h / 2 / px, half = Math.min(x, y), hole = Math.min(0.12, 2 * (this.territories.get(id) ? sizeDeg(this.territories.get(id)!) : 0)), flat = Math.cos(v.center[1] * Math.PI / 180);
+    let nearest = Infinity, seen = false;
+    for (const hit of [...this.hits.world, ...this.hits.sub]) if (hit.id !== id && hit.sizeDeg > KNOWN_DEG) for (const ring of hit.rings) for (const [lng, lat] of ring) {
+      const dx = Math.abs(((lng - v.center[0] + 540) % 360) - 180) * flat, dy = Math.abs(lat - v.center[1]), d = Math.hypot(dx, dy);
+      if (d < hole) continue; // the edge of the country around an enclave tells nothing
+      if (d < nearest) nearest = d;
+      if (dx < x * 0.9 && dy < y * 0.9) seen = true;
+    }
+    if (seen && half > 1.2) return null;
+    const out = Math.min(25, Math.max(4, nearest * 1.2));
+    if (half > out * 0.7) return null;
+    const zoom = v.zoom - Math.log2(out / half), { lng, lat } = this.map.getCenter();
+    const there = !this.first && ortho(v.center, [lng, lat])[2] > Math.cos(out * Math.PI / 180) && this.map.getZoom() > zoom - 0.3;
+    return there ? null : { center: v.center, zoom: Math.max(zoom, globeView(v.center, w, h, H).zoom) };
   }
 
   private drawMarks(marks: Mark[]): void {
@@ -647,22 +934,25 @@ export class Globe {
         el.append(document.createElement('i'), text);
         const marker = new Marker({ element: el, anchor: 'center', opacityWhenCovered: '0' }).setLngLat(m.at).addTo(this.map);
         marker.on('drag', () => { const p = marker.getLngLat().wrap(); this.onDrag?.(m.id, [p.lng, p.lat]); });
-        this.marks.set(m.id, cur = { marker, el, text, label: '', json, size: 0 });
-        if (m.kind === 'pin') this.drop(el); else pop(text);
+        this.marks.set(m.id, cur = { marker, el, text, label: '', mark: m, json });
+        if (m.kind === 'pin') this.drop(el); else pop(text, (m.after ? this.tide.until + 200 : this.tide.items.find((i) => m.id === `n-${i.id}`)?.at ?? 0) - performance.now());
       }
       cur.json = json;
-      cur.size = m.size ?? 90;
+      cur.mark = m;
+      cur.box = m.box;
       cur.el.classList.add('gg-mark');
       cur.el.dataset.kind = m.kind;
-      cur.el.style.setProperty('--mark', m.color ? (m.color.startsWith('--') ? `var(${m.color})` : m.color) : 'var(--map-highlight)');
-      cur.el.style.setProperty('--power', String(m.power ?? 0));
-      cur.el.toggleAttribute('data-perfect', (m.power ?? 0) >= 0.95);
+      cur.el.style.setProperty('--mark', cssPaint(m.color ?? '--map-highlight'));
+      cur.el.toggleAttribute('data-drag', !!m.drag);
+      cur.el.toggleAttribute('data-scored', !!m.verdict);
+      cur.el.toggleAttribute('data-perfect', m.verdict === 'perfect');
+      if (m.verdict) { cur.el.style.setProperty('--power', String(POWER[m.verdict])); cur.el.style.setProperty('--ring', cssPaint(VERDICT_PAINT[m.verdict])); }
       cur.label = m.label ?? '';
       cur.km = m.km;
       this.writeLabel(cur);
       cur.marker.setDraggable(!!m.drag);
       const at = cur.marker.getLngLat();
-      if (at.lng !== m.at[0] || at.lat !== m.at[1]) { cur.marker.setLngLat(m.at); if (m.kind === 'pin') this.drop(cur.el); }
+      if (!m.of && (at.lng !== m.at[0] || at.lat !== m.at[1])) { cur.marker.setLngLat(m.at); if (m.kind === 'pin') this.drop(cur.el); }
     }
     if (dirty) requestAnimationFrame(() => this.placeLabels());
   }
@@ -675,40 +965,68 @@ export class Globe {
     ], { duration: 460 });
   }
 
+  /** How far a place stretches from its middle on the screen. */
+  private reach({ box, marker }: { box?: Mark['box']; marker: Marker }) {
+    const { lng, lat } = marker.getLngLat(), o = this.map.project([lng, lat]), least = 8;
+    const pts = (box ? bboxPoints(box) : []).map((p) => this.map.project(p));
+    const far = (f: (p: { x: number; y: number }) => number) => Math.max(least, ...pts.map(f));
+    return { left: far((p) => o.x - p.x), right: far((p) => p.x - o.x), above: far((p) => o.y - p.y), below: far((p) => p.y - o.y) };
+  }
+
   /** Puts each label on the first side where it covers no other label or pin; the last resort is hiding plain names. */
   private placeLabels(): void {
-    const scale = degPerPx(this.map.getZoom(), this.map.getCenter().lat);
-    const all = [...this.marks.values()], shape = (m: { el: HTMLElement }) => m.el.firstElementChild!.getBoundingClientRect();
+    // The figure on the answer line gets its place first.
+    const all = [...this.marks.values()].sort((a, b) => Number(!!b.mark.after) - Number(!!a.mark.after)), shape = (m: { el: HTMLElement }) => m.el.firstElementChild!.getBoundingClientRect();
     const frame = this.root.getBoundingClientRect(), blocked = this.obstacles();
-    const taken = all.filter((m) => m.el.dataset.kind !== 'label').map((m) => ({ of: m, rect: shape(m) }));
+    for (const m of all) if (m.mark.of) {
+      const { of, instead, at } = m.mark, box = this.partBox(of, at), spot = this.spotFor(of, box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : at);
+      m.box = box ?? m.mark.box;
+      m.gone = !spot || (!!instead && this.marks.has(instead) && !this.marks.get(instead)!.gone);
+      if (spot) m.marker.setLngLat(spot);
+      if (m.gone) m.el.dataset.side = 'hidden';
+    }
+    const taken: { of?: typeof all[number]; rect: DOMRect }[] = all.filter((m) => m.el.dataset.kind !== 'label').map((m) => ({ of: m, rect: shape(m) }));
+    // Names keep off the line that is the answer, if there is room.
+    const way = this.scene?.lines?.find((l) => l.under)?.points, onWay = way ? Array.from({ length: 41 }, (_, i) => { const p = this.map.project(partOf(way, i / 40).at(-1) ?? way[0]!); return new DOMRect(p.x + frame.left - 5, p.y + frame.top - 5, 10, 10); }) : [];
+    // And off the middle of the other places, or North Korea seems to be the name of South Korea.
+    const places = all.filter((m) => m.box).map((m) => { const r = this.reach(m), o = this.map.project(m.marker.getLngLat()), k = 0.6; return { of: m, rect: new DOMRect(o.x + frame.left - r.left * k, o.y + frame.top - r.above * k, (r.left + r.right) * k, (r.above + r.below) * k) }; });
     const over = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     for (const m of all) {
-      if (!m.text.textContent || m.el.style.opacity === '0') continue;
-      const plain = m.el.dataset.kind === 'label', px = m.size / scale, small = plain && px < 26;
-      m.el.style.setProperty('--off', plain ? `${Math.min(px, 70) / 2 - 11}px` : '0px');
-      const sides = small ? ['below', 'above', 'right', 'left'] : plain ? ['center', 'below', 'above', 'right', 'left'] : ['below', 'above', 'right', 'left'];
+      if (!m.text.textContent || m.el.style.opacity === '0' || m.gone) continue;
+      const plain = m.el.dataset.kind === 'label', reach = this.reach(m), text = fullRect(m.text);
+      // Inside only where plenty of the place stays visible around the name.
+      const inside = plain && reach.left + reach.right > text.width * 1.7 && reach.above + reach.below > text.height * 2.8;
+      // The name of the city a direction starts from keeps off the direction.
+      const f = m.el.dataset.kind === 'origin' && this.scene?.fan, ahead = f && this.map.project(destination(f.origin, f.bearing, 1500)).y < this.map.project(f.origin).y;
+      // Beside a place that fills the screen the name would stand on another one.
+      const sides = inside ? ['center', 'higher', 'lower', ...(['below', 'above', 'right', 'left'] as const).filter((s) => reach[s] < 140)] : f && !ahead ? ['above', 'left', 'right', 'below'] : ['below', 'above', 'right', 'left'];
       const place = (side: string) => {
         m.el.dataset.side = side;
+        const level = side === 'center' ? 0 : side === 'higher' ? -30 : side === 'lower' ? 30 : null;
+        if (level !== null) m.el.dataset.side = 'center';
+        m.el.style.setProperty('--dy', `${level ?? 0}px`);
+        m.el.style.setProperty('--off', plain && level === null ? `${reach[side as keyof typeof reach] - 9}px` : '0px');
         m.el.style.setProperty('--dx', '0px');
-        const r = m.text.getBoundingClientRect();
+        const r = fullRect(m.text);
         if (side === 'left' || side === 'right') return r;
         // Slide along the edge, but never away from the place itself.
         const slide = Math.max(-r.width / 2, Math.min(r.width / 2, Math.max(frame.left + 4 - r.left, 0) - Math.max(r.right - frame.right + 4, 0)));
         if (!slide) return r;
         m.el.style.setProperty('--dx', `${slide}px`);
-        return m.text.getBoundingClientRect();
+        return fullRect(m.text);
       };
       const seen = (r: DOMRect) => r.left >= frame.left && r.right <= frame.right && r.top >= frame.top && r.bottom <= frame.bottom && !blocked.some((b) => over(r, b));
-      const free = (visible: boolean) => sides.find((s) => { const r = place(s); return (!visible || seen(r)) && !taken.some((t) => t.of !== m && over(r, t.rect)); });
-      const side = free(true) ?? (plain ? undefined : sides.find((s) => seen(place(s))) ?? free(false));
+      const free = (visible: boolean, clear = false) => sides.find((s) => { const r = place(s); return (!visible || seen(r)) && !taken.some((t) => t.of !== m && over(r, t.rect)) && !(clear && (onWay.some((w) => over(r, w)) || places.some((o) => o.of !== m && over(r, o.rect)))); });
+      const side = free(true, true) ?? free(true) ?? (plain && !inside && reach.above + reach.below > 60 && seen(place('center')) ? 'center' : plain ? undefined : sides.find((s) => seen(place(s))) ?? free(false));
       const rect = place(side ?? (plain ? sides[0]! : 'below'));
       if (side || !plain) taken.push({ of: m, rect }); else m.el.dataset.side = 'hidden';
     }
   }
 }
 
-const nearer = (v: View, by: number): View => ({ ...v, zoom: v.zoom + by });
-const pop = (e: HTMLElement) => { if (!reduced()) e.animate?.([{ scale: 0.5, opacity: 0 }, { scale: 1.1, opacity: 1, offset: 0.6 }, { scale: 1 }], { duration: 320, easing: 'ease-out' }); };
+/** Where a label will stand, also while it is still popping up. */
+const fullRect = (e: HTMLElement) => { const r = e.getBoundingClientRect(), w = e.offsetWidth || r.width, h = e.offsetHeight || r.height; return new DOMRect(r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h); };
+const pop = (e: HTMLElement, delay = 0) => { if (!reduced()) e.animate?.([{ scale: 0.5, opacity: 0 }, { scale: 1.1, opacity: 1, offset: 0.6 }, { scale: 1 }], { duration: 320, easing: 'ease-out', delay: Math.max(0, delay), fill: 'backwards' }); };
 
 // One map for the whole game, whatever mounts and unmounts around it. It is dropped shortly after the last stage is gone.
 let idle: { globe: Globe; el: HTMLElement; timer: number } | null = null;

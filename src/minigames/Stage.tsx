@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameData } from '@shared/data';
-import type { Answer, LngLat, Question, Region, SessionView, SubdivisionData, Territory, WorldData } from '@shared/types';
+import type { Answer, Question, Region, SessionView, SubdivisionData, WorldData } from '@shared/types';
 import { borrowGlobe, type Globe, type Insets } from '../map/globe.ts';
-import { assetUrl, PlayContext, Sign, useKey, type Assets, type Play } from './kit.tsx';
+import { assetUrl, PlayContext, useKey, type Assets, type Play } from './kit.tsx';
 import { CapitalName, CityLocate, FlagName, TerritoryClick, TerritoryName } from './PlaceGames.tsx';
 import { CityPath, CountryPath, LineCity } from './RouteGames.tsx';
 import { StatGuess, StatMatch } from './StatGames.tsx';
@@ -18,6 +18,8 @@ export interface StageProps {
   paused?: boolean;
   /** Once per mount: the first question's map is on the screen, or never will be. */
   onDrawn?(): void;
+  /** The player turned or zoomed the globe while the solution was shown. */
+  onTurn?(): void;
 }
 
 /** Sent this long before time is up: covers the network and the engine's 200 ms steps. */
@@ -50,7 +52,8 @@ function measure(stage: HTMLElement, subject: boolean): Insets {
   const box = stage.getBoundingClientRect(), card = stage.querySelector('.gg-card')?.getBoundingClientRect();
   const narrow = box.width <= 760;
   if (!card) return { top: hud, right: 0, bottom: 0, left: 0 };
-  if (!narrow) return { top: hud, right: 68, bottom: subject ? 84 : 24, left: Math.min(card.right - box.left, box.width * 0.6) };
+  const zoom = stage.querySelector('.gg-zoom')?.getBoundingClientRect();
+  if (!narrow) return { top: hud, right: zoom?.width ? box.right - zoom.left : 68, bottom: subject ? 84 : 24, left: Math.min(card.right - box.left, box.width * 0.6) };
   // A tall card leaves little room: then let the globe run under it instead of shrinking to a dot.
   return { top: Math.min(card.bottom - box.top, box.height * 0.66), right: 0, bottom: 80, left: 0 };
 }
@@ -86,21 +89,7 @@ function useRegions(data: GameData, id: string | undefined, all: string[]) {
   return { base: (id && ready[id]) || null, failed, retry: () => again((n) => n + 1) };
 }
 
-/** Where on the globe an answer points, for the flash that says right or wrong while the next question is already up. */
-function spotOf(a: Answer, q: Question, byId: Map<string, Territory>): LngLat | null {
-  if (a.type === 'point') return a.at;
-  if (a.type === 'territory' && byId.has(a.id) && (q.game === 'territory-click' || q.game === 'flag-name')) return byId.get(a.id)!.center;
-  if (q.game === 'capital-name') return q.at;
-  if ('territoryId' in q) return byId.get(q.territoryId)?.center ?? null;
-  return null;
-}
-
-/** In survival a click or Enter this soon after a question appeared still belonged to the one before; longer when a teammate moved everyone on. */
-const EARLY_MS = { own: 250, other: 800 };
-/** Letters typed this long before a question appeared are its first ones. */
-const AHEAD_MS = 600;
-
-export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, onDrawn }: StageProps) {
+export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, onDrawn, onTurn }: StageProps) {
   const stage = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null);
   const [globe, setGlobe] = useState<Globe | null>(null);
   const [noGl, setNoGl] = useState(false);
@@ -166,44 +155,20 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, on
   }, [sent, turn, answered, view.phase]);
   const locked = view.phase !== 'question' || answered || sent === turn;
 
-  // Survival goes from question to question without a break, so what was meant for the last one must not reach the next.
-  const ahead = useRef<{ key: string; t: number }[]>([]);
-  const shown = useRef({ turn: '', at: -Infinity, own: true, typed: '' });
-  if (q && assets && shown.current.turn !== turn) {
-    const now = performance.now(), follows = survival && shown.current.turn !== '';
-    shown.current = {
-      turn, own: sent === shown.current.turn, at: follows ? now : -Infinity,
-      typed: follows ? ahead.current.filter((k) => now - k.t < AHEAD_MS).map((k) => k.key).join('') : '',
-    };
-    ahead.current = [];
-  }
   const latest = useRef({ locked, onSubmit, turn });
   latest.current = { locked, onSubmit, turn };
-  const spot = useRef<{ id?: string; x: number; y: number } | null>(null);
-  const send = useCallback((a: Answer): boolean => {
+  const submit = useCallback((a: Answer): boolean => {
     if (latest.current.locked || latest.current.turn !== turn) return false;
     latest.current.locked = true;
-    const at = q && assets && spotOf(a, q, assets.byId);
-    const point = at && globe ? globe.screenAt(at) : null;
-    spot.current = point && { id: q?.id, ...point };
     setSent(turn);
     latest.current.onSubmit(a);
     return true;
-  }, [turn, q, assets, globe]);
-  const early = useCallback(() => performance.now() - shown.current.at < (shown.current.own ? EARLY_MS.own : EARLY_MS.other), []);
-  const submit = useCallback((a: Answer) => !early() && send(a), [early, send]);
-  useEffect(() => {
-    if (!survival) return;
-    const on = (e: KeyboardEvent) => {
-      const el = e.target as HTMLInputElement;
-      if (!latest.current.locked || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (el.matches?.('input') && !el.readOnly)) return;
-      if (e.key === 'Backspace') ahead.current.pop(); else if (e.key.length === 1) ahead.current.push({ key: e.key, t: performance.now() });
-    };
-    window.addEventListener('keydown', on, true);
-    return () => window.removeEventListener('keydown', on, true);
-  }, [survival]);
+  }, [turn]);
 
-  if (globe) globe.fast = survival;
+  // A Street View scene may take a moment to be found: nothing of the last solution stays on the globe meanwhile.
+  useEffect(() => { if (view.phase === 'loading') globe?.clear(); }, [globe, view.phase]);
+
+  if (globe) globe.onTurn = reveal && onTurn ? onTurn : null;
   useKey(globe ? (e) => {
     const by = e.key === '+' || e.key === '=' ? 1 : e.key === '-' ? -1 : 0;
     if (by) globe.zoomBy(by);
@@ -235,9 +200,9 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, on
   const running = view.phase === 'question' && !!q && !locked && !paused && left < Infinity;
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(() => { if (performance.now() - since >= left - DRAFT_MARGIN_MS && draft.current) send(draft.current); }, 100);
+    const timer = setInterval(() => { if (performance.now() - since >= left - DRAFT_MARGIN_MS && draft.current) submit(draft.current); }, 100);
     return () => clearInterval(timer);
-  }, [running, since, left, send]);
+  }, [running, since, left, submit]);
 
   // Pass and play hands the same stage from player to player.
   const seats = useRef(new Set<string>());
@@ -249,7 +214,7 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, on
       {noGl && <p className="panel gg-error">The globe needs WebGL, which this browser has turned off or does not support.</p>}
       {failed && <p className="panel gg-error">The map data did not load. <button type="button" className="btn primary" onClick={retry}>Try again</button></p>}
       {q && assets && (globe || noGl) && view.phase !== 'loading' && (
-        <PlayContext.Provider value={{ view, meId, reveal, locked, draft, shared: seats.current.size > 1, typed: shown.current.typed, submit, early, assets, globe, layout, setLayout }}>
+        <PlayContext.Provider value={{ view, meId, reveal, locked, draft, shared: seats.current.size > 1, submit, assets, globe, layout, setLayout }}>
           <Game key={turn} q={q} />
         </PlayContext.Provider>
       )}
@@ -257,7 +222,6 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, on
         <button type="button" className="btn square" aria-label="Zoom in" onClick={() => globe.zoomBy(1)}><Bars plus /></button>
         <button type="button" className="btn square" aria-label="Zoom out" onClick={() => globe.zoomBy(-1)}><Bars /></button>
       </div>}
-      {survival && view.last && spot.current?.id === view.last.questionId && <span key={view.last.questionId} className={`gg-pulse ${view.last.correct ? 'ok' : 'no'}`} style={{ left: spot.current.x, top: spot.current.y }}><Sign ok={view.last.correct} /></span>}
     </div>
   );
 }

@@ -1,9 +1,11 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GameData } from '@shared/data';
-import { search } from '@shared/text';
-import type { Answer, AnswerResult, Choice, City, LngLat, PlayerState, Question, Region, Reveal, SessionView, Territory } from '@shared/types';
-import { VIEWS } from '@shared/views';
-import type { Camera, ClickInfo, Globe, Scene } from '../map/globe.ts';
+import { sameName, search } from '@shared/text';
+import type { Answer, AnswerResult, Choice, City, LngLat, Question, Region, Reveal, SessionView, Territory, Verdict } from '@shared/types';
+import { type Camera, type ClickInfo, type Globe, type Mark, type Scene } from '../map/globe.ts';
+import { bboxPoints } from '../map/view.ts';
+import { animate } from '../ui/feel.ts';
+import { VerdictBadge, VERDICTS, verdictOf } from '../ui/Verdict.tsx';
 
 export type Q<G extends Question['game']> = Extract<Question, { game: G }>;
 
@@ -28,24 +30,21 @@ export interface Play {
   draft: { current: Answer | null };
   /** Several people take turns on this device, so nobody is "you". */
   shared: boolean;
-  /** false: not sent, because the question had only just appeared and this was meant for the one before. */
+  /** false: not sent, because an answer is already on its way. */
   submit(a: Answer): boolean;
-  early(): boolean;
-  /** Typed while this question was on its way; text boxes start with it. */
-  typed: string;
   assets: Assets;
   globe: Globe | null;
-  layout: 'full' | 'corner' | 'hidden';
-  setLayout(l: 'full' | 'corner' | 'hidden'): void;
+  layout: 'full' | 'corner';
+  setLayout(l: 'full' | 'corner'): void;
 }
 export const PlayContext = createContext<Play | null>(null);
 export const usePlay = () => useContext(PlayContext)!;
 
 export function useScene(scene: Scene, onClick?: (c: ClickInfo) => void, onDrag?: (id: string, at: LngLat) => void): void {
-  const { globe, early } = usePlay();
+  const { globe } = usePlay();
   useEffect(() => {
     if (!globe) return;
-    globe.onClick = onClick ? (c) => { if (early()) return false; onClick(c); return true; } : null;
+    globe.onClick = onClick ?? null;
     globe.onDrag = onDrag ?? null;
     globe.apply(scene);
   });
@@ -81,7 +80,7 @@ export function useKey(handler: ((e: KeyboardEvent) => boolean) | null): void {
   ref.current = handler;
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input, select, textarea, [role=dialog]')) return;
+      if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input, select, textarea, [role=dialog]')) return;
       if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button, a')) return;
       // The shell may use Enter for "Next"; the press that answers must not also skip the solution.
       if (ref.current?.(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
@@ -99,67 +98,98 @@ export const assetUrl = (path: string) => `${import.meta.env.BASE_URL}data/${pat
 export function useRegionScene(phase: string, q: Question): Pick<Scene, 'base' | 'country' | 'members' | 'camera'> {
   const { assets: { region, pool } } = usePlay();
   const members = useMemo(() => (region.kind === 'area' ? pool.map((t) => t.id) : undefined), [region, pool]);
-  const key = `${q.id}:${phase}`, { view } = q as { view?: 0 | 1 | 2 };
-  return { base: 'borders', country: region.country, members, camera: view === undefined ? { key, region } : { key, ...startView(q.id, VIEWS[view]!) } };
+  const key = `${q.id}:${phase}`;
+  return { base: 'borders', country: region.country, members, camera: region.kind === 'world' ? { key, globe: startAt(q.id) } : { key, region } };
 }
-/** One of the three sides of the world, a little different each time. The variation comes from the question's id alone, so it says nothing about the answer. */
-function startView(id: string, [lng, lat]: LngLat): { globe: LngLat; zoom: number } {
+/** Any side of the world, whatever is asked: the place comes from the question's id alone, so it says nothing about the answer and is the same for everybody. */
+export function startAt(id: string): LngLat {
   let h = 2166136261;
-  const next = () => { h = Math.imul(h ^ (h >>> 15), 2246822519) ^ Math.imul(h ^ (h >>> 13), 3266489917); return ((h ^= h >>> 16) >>> 0) / 2 ** 32 - 0.5; };
   for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return { globe: [((lng + next() * 24 + 540) % 360) - 180, lat + next() * 16], zoom: next() * 0.24 };
+  const next = () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h = Math.imul(h ^ (h >>> 13), 3266489917); return ((h ^= h >>> 16) >>> 0) / 2 ** 32; };
+  return [next() * 360 - 180, next() * 70 - 25];
 }
 export const lookAt = (q: Question, phase: string, points: LngLat[], minHalf?: number): Camera => ({ key: `${q.id}:${phase}`, points, minHalf });
+/** One place, always near enough to see its shape. It fills a good part of the free space; a small one keeps some surroundings, an island more. */
+export const showPlace = (q: Question, phase: string, t: Territory, share = 0.5, more?: LngLat[], { at, minHalf = t.areaKm2 > 5000 ? 1 : t.neighbors.length ? 1.2 : 3.5 }: { at?: LngLat; minHalf?: number } = {}): Camera =>
+  ({ key: `${q.id}:${phase}`, place: t.id, share, more, at, minHalf, quick: phase === 'r' });
+/** The one kind of label for a place. */
+export const nameOf = (t: Territory, color: string, id = `n-${t.id}`, label = t.name): Mark => ({ id, kind: 'label', at: t.center, label, color, box: t.bbox, of: t.id });
+
+/** A city with its country, for the solution only. City states are named once. */
+export const placed = (city: string, home?: string) => (home && home !== city ? `${city}, ${home}` : city);
 
 // ───────────────────────── Card ─────────────────────────
 
-export function Card({ title, note, children, wide, answerText }: { title: ReactNode; note?: ReactNode; children?: ReactNode; wide?: boolean; answerText?: (a: Answer) => string | null }) {
-  const { reveal, locked, view, meId } = usePlay();
+export interface CardProps {
+  /** The task in one line. */
+  ask: ReactNode;
+  /** The answer itself, which takes the place of the task on reveal. */
+  solution: ReactNode;
+  /** What the question is about: a flag, figures, a legend. */
+  thing?: ReactNode;
+  input?: ReactNode;
+  /** Answers what the player just did, never explains the task. */
+  note?: ReactNode;
+  /** The one button that sends the answer; games that answer with a single click or tap have none. */
+  answer?: { ready: boolean; send(): void; /** Enter does it as well, so only fingers get a button. */ typed?: boolean };
+  /** Shows a player's answer in a way of its own; undefined leaves it to the card. */
+  told?(a: Answer): ReactNode;
+  wide?: boolean;
+}
+
+/** The best verdict among some answers, none without any. */
+export const bestOf = (results: AnswerResult[]): Verdict | null => { const all = results.map(verdictOf); return (Object.keys(VERDICTS) as Verdict[]).find((v) => all.includes(v)) ?? null; };
+
+/** The question card of every minigame: headline, thing, input, players, always in this order. */
+export function Card({ ask, solution, thing, input, note, answer, told, wide }: CardProps) {
+  const { reveal, locked, view, meId, shared } = usePlay();
   const others = view.players.filter((p) => p.connected && !p.answered && p.id !== meId);
-  const mine = reveal?.results[meId];
+  // Taking turns on one device, nobody is "you", so the best answer counts.
+  const verdict = reveal && bestOf(shared ? Object.values(reveal.results) : reveal.results[meId] ? [reveal.results[meId]] : []);
+  const waiting = locked && others.length > 0 && (others.length > 3 ? `${others.length} players` : others.map((p) => p.name).join(', '));
   return (
-    <section className={`panel gg-card${wide ? ' wide' : ''}`} data-verdict={!mine || view.config.mode === 'survival' ? undefined : mine.correct ? 'ok' : 'no'} aria-label="Question">
-      <h2 className="gg-title">{title}</h2>
-      {note && <p className="gg-note">{note}</p>}
-      {children}
-      <div role="status">
-        {!reveal && locked && others.length > 0 && <p className="gg-wait">Waiting for {others.length > 3 ? `${others.length} players` : others.map((p) => p.name).join(', ')}</p>}
-        {reveal && <Results reveal={reveal} answerText={answerText} />}
-      </div>
+    <section className={`panel gg-card${wide ? ' wide' : ''}`} data-verdict={verdict ?? undefined} aria-label="Question">
+      <h2 className="gg-title" data-slot="headline">{reveal ? <>{verdict && <VerdictBadge of={verdict} big />}<span>{solution ?? ask}</span>{view.players.length === 1 && <span className="sr-only"> {reveal.results[meId]?.detail}</span>}</> : ask}</h2>
+      {thing && <div className="gg-thing" data-slot="thing">{thing}</div>}
+      {reveal ? <Players reveal={reveal} told={told} /> : (input || note || answer || waiting) && (
+        <div className={`gg-input${answer?.typed ? ' typed' : ''}`} data-slot="input">
+          {input}
+          {note && <p className="gg-note" role="status">{note}</p>}
+          {waiting ? <p className="gg-note" role="status">Waiting for {waiting}</p>
+            : answer && !locked && <button type="button" className="btn primary gg-answer" disabled={!answer.ready} onClick={answer.send}>Answer</button>}
+        </div>
+      )}
     </section>
   );
 }
 
-export const Sign = ({ ok }: { ok: boolean }) => (
-  <svg className={`gg-sign ${ok ? 'ok' : 'no'}`} viewBox="0 0 24 24" width="22" height="22" role="img" aria-label={ok ? 'Correct' : 'Wrong'}>
-    <path d={ok ? 'M6 12.5l4 4L18 8' : 'M7.5 7.5l9 9M16.5 7.5l-9 9'} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 export const Swatch = ({ color }: { color: string }) => <i className="gg-swatch" style={{ '--mark': color.startsWith('--') ? `var(${color})` : color } as React.CSSProperties} />;
 
-function Results({ reveal, answerText }: { reveal: Reveal; answerText?: (a: Answer) => string | null }) {
+function Players({ reveal, told }: { reveal: Reveal; told?: CardProps['told'] }) {
   const { view, meId, shared } = usePlay();
-  const rows = view.players.flatMap((p) => { const r = reveal.results[p.id]; return r ? [{ p, r }] : []; });
+  const rows = view.players.flatMap((p) => { const r = reveal.results[p.id]; return r ? [{ p, r }] : []; }), many = view.players.length > 1;
   const versus = view.config.mode === 'versus', choices = view.question && 'choices' in view.question ? view.question.choices : undefined;
-  const solved = 'label' in reveal.solution ? reveal.solution.label : 'name' in reveal.solution ? reveal.solution.name : undefined;
-  const line = (p: PlayerState, r: AnswerResult) => {
-    if (r.correct && r.detail === solved) return null; // the title says it already
-    const a = r.answer, own = a.type === 'skip' ? null : answerText?.(a);
-    // A wrong name is the player's word, not a fact.
-    const word = r.correct ? null : a.type === 'text' ? a.text : a.type === 'territory' ? choices?.find((c) => c.id === a.id)?.label : null;
-    if (word) return `${p.id === meId && !shared ? 'You said' : 'Said'} ${word}`;
-    return [own, r.detail.replace(/, best is [\d.,]+( k?m)?/, '') || (a.type === 'skip' ? 'No answer' : null)].filter(Boolean).join(' · ');
+  /** The player's own wrong word, or one figure. */
+  const said = (r: AnswerResult): ReactNode => {
+    const a = r.answer, own = told?.(a);
+    if (own !== undefined) return own;
+    switch (a.type) {
+      case 'skip': return null;
+      case 'text': case 'territory': { const word = a.type === 'text' ? a.text : choices?.find((c) => c.id === a.id)?.label; return r.correct || !word ? null : <s>{word}</s>; }
+      case 'number': return r.detail;
+      case 'point': case 'city': if (!many) return null; // it stands at the pin; falls through
+      case 'path': if (r.correct && !/ k?m\b/.test(r.detail) && r.score === 1) return null; // falls through
+      default: return /less than 1°/.test(r.detail) ? '<1°' : (/\d+°/.exec(r.detail) ?? /[\d.,]+ k?m\b/.exec(r.detail) ?? /^\d+ (of \d+|\S+)/.exec(r.detail))?.[0].replace(/,$/, '') ?? null;
+    }
   };
-  const points = (r: AnswerResult) => `+${Math.round(r.score * 1000).toLocaleString('en')}`;
-  if (rows.length < 2) {
-    const one = rows[0];
-    return one ? <p className="gg-verdict"><Sign ok={one.r.correct} /><span>{line(one.p, one.r) || (one.r.correct ? 'Correct' : 'Not this time')}{versus && <span className="muted">, {points(one.r)} points</span>}</span></p> : null;
-  }
+  if (!rows.length || (!many && !said(rows[0]!.r) && !versus)) return null;
   return (
-    <ul className="gg-results">
+    <ul className="gg-results" data-slot="players">
       {rows.map(({ p, r }) => (
-        <li key={p.id} className={p.id === meId && !shared ? 'me' : ''}><Swatch color={p.color} /><b>{p.name}</b><span>{line(p, r)}</span>
-          {versus && <span className="gg-points num"><b>{points(r)}</b></span>}<Sign ok={r.correct} /></li>
+        <li key={p.id} className={p.id === meId && !shared && many ? 'me' : ''}>
+          {many && <Swatch color={p.color} />}<div>{many && <b>{p.name}</b>}<span className="num">{said(r)}</span></div>
+          {versus && <b className="gg-points num">+{(r.points ?? Math.round(1000 * r.score)).toLocaleString('en')}</b>}{many && <VerdictBadge of={verdictOf(r)} />}
+        </li>
       ))}
     </ul>
   );
@@ -176,81 +206,93 @@ export function useTypeAnywhere(ref: React.RefObject<HTMLInputElement | null>, o
 /** Stops this Enter from also reaching the shell's shortcuts. */
 export const claim = (e: React.KeyboardEvent | React.FormEvent) => { e.preventDefault(); e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); };
 
-export function TextAnswer({ label, onSubmit }: { label: string; onSubmit(text: string): void }) {
-  const { locked, typed } = usePlay();
-  const [text, setText] = useState(typed);
+/** Enter that sends: not one that is held down, and not the one that ends an input method's composition. */
+const sends = (e: React.KeyboardEvent) => e.key === 'Enter' && !e.repeat && !e.nativeEvent.isComposing && e.keyCode !== 229;
+/** The answer is no answer: the field shakes, nothing is sent, nothing is lost. */
+export const refuse = () => animate(document.querySelector('.gg-input .field'), [0, -7, 6, -5, 3, 0].map((x) => ({ translate: `${x}px 0` })), { duration: 300 });
+
+/** A name typed out, for the card's `input` and `answer`. One Enter sends it, unless nothing on earth has a name like that. */
+export function useText(label: string, onSubmit: (text: string) => void, known: (text: string) => boolean): Pick<CardProps, 'input' | 'answer'> {
+  const { locked } = usePlay();
+  const [text, setText] = useState('');
   useDraft(text.trim() ? { type: 'text', text: text.trim() } : null);
-  const ref = useRef<HTMLInputElement>(null);
+  const send = () => { const t = text.trim(); if (t && !locked) { if (known(t)) onSubmit(t); else refuse(); } };
+  return { input: <TextField label={label} value={text} onChange={setText} onEnter={send} />, answer: { ready: !!text.trim(), send, typed: true } };
+}
+export function TextField({ label, value, onChange, onEnter, number }: { label: string; value: string; onChange(v: string): void; onEnter(): void; /** Digits first on phones. */ number?: 'text' | 'decimal' }) {
+  const { locked } = usePlay(), ref = useRef<HTMLInputElement>(null);
   useTypeAnywhere(ref, locked);
   useEffect(() => focusSoon(ref.current), []);
-  const send = () => { if (text.trim() && !locked) onSubmit(text.trim()); };
-  return (
-    <div className="gg-row">
-      <input ref={ref} className="field" value={text} onChange={(e) => setText(e.target.value)} readOnly={locked} aria-label={label} placeholder={label}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { claim(e); if (!e.repeat) send(); } }}
-        autoComplete="off" autoCorrect="off" autoCapitalize="words" spellCheck={false} enterKeyHint="send" maxLength={80} />
-      {!locked && <button type="button" className="btn primary" onClick={send} disabled={!text.trim()}>Answer</button>}
-    </div>
-  );
+  return <input ref={ref} className={`field${number ? ' num' : ''}`} value={value} onChange={(e) => onChange(e.target.value)} readOnly={locked} aria-label={label}
+    onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { claim(e); if (sends(e)) onEnter(); } }} inputMode={number}
+    autoComplete="off" autoCorrect="off" autoCapitalize={number ? undefined : 'words'} spellCheck={false} enterKeyHint="send" maxLength={80} />;
 }
 
-export function Choices({ choices, rightId, onPick }: { choices: Choice[]; rightId?: string; onPick(id: string): boolean }) {
-  const { locked, reveal, meId } = usePlay();
+export function Choices({ choices, onPick }: { choices: Choice[]; onPick(id: string): boolean }) {
+  const { locked } = usePlay();
   const [picked, setPicked] = useState<string | null>(null);
-  const mine = reveal?.results[meId]?.answer;
-  const chosen = mine?.type === 'territory' ? mine.id : picked;
   const pick = (id: string) => { if (!locked && onPick(id)) setPicked(id); };
   useKey(locked ? null : (e) => { const c = choices[Number(e.key) - 1]; if (c) pick(c.id); return !!c; });
   return (
     <div className="gg-choices">
-      {choices.map((c, i) => {
-        const state = reveal ? (c.id === rightId ? 'right' : c.id === chosen ? 'wrong' : '') : c.id === chosen ? 'picked' : '';
-        return (
-          <button key={c.id} type="button" className={`btn gg-choice ${state}`} disabled={locked && !state} aria-disabled={locked} aria-pressed={c.id === chosen} onClick={() => pick(c.id)}>
-            <kbd>{i + 1}</kbd><span>{c.label}</span>{(state === 'right' || state === 'wrong') && <Sign ok={state === 'right'} />}
-          </button>
-        );
-      })}
+      {choices.map((c, i) => (
+        <button key={c.id} type="button" className={`btn gg-choice${c.id === picked ? ' primary' : ''}`} disabled={locked && c.id !== picked} aria-disabled={locked} aria-pressed={c.id === picked} onClick={() => pick(c.id)}>
+          <kbd>{i + 1}</kbd><span>{c.label}</span>
+        </button>
+      ))}
     </div>
   );
 }
 
-/** Text box with suggestions from two letters on. Enter takes the highlighted one; Enter on an empty box calls onEmptyEnter. */
-export function Combo<T extends { id: string; name: string; aliases: string[] }>({ items, label, hint, onPick, onActive, onEmptyEnter, onEmptyBackspace, disabled }: {
+/**
+ * Text box with suggestions from two letters on. The best match is always marked, and one Enter or one tap is the choice.
+ * `onPick` returns false to refuse; the text then stays.
+ */
+export function Combo<T extends { id: string; name: string; aliases: string[] }>({ items, label, hint, prefer, onPick, onActive, onEmptyBackspace, disabled }: {
   items: readonly T[]; label: string; hint?: (item: T, shown: T[]) => string | undefined;
-  onPick(item: T): void; /** The suggestion Enter would take. */ onActive?(item: T | null): void; onEmptyEnter?(): void; onEmptyBackspace?(): void; disabled?: boolean;
+  /** Which of several places with the same name comes first. */ prefer?(a: T, b: T): number;
+  onPick(item: T): boolean | void; /** The suggestion Enter would take. */ onActive?(item: T | null): void; onEmptyBackspace?(): void; disabled?: boolean;
 }) {
-  const [text, setText] = useState(usePlay().typed);
+  const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
   const id = useId(), ref = useRef<HTMLInputElement>(null);
   useTypeAnywhere(ref, !!disabled);
   useEffect(() => focusSoon(ref.current), []);
-  const found = useMemo(() => (text.trim().length >= 2 ? search(text, items, names, 7) : []), [text, items]);
+  const found = useMemo(() => {
+    const list = text.trim().length >= 2 ? search(text, items, names, 7) : [], first = list[0];
+    if (!prefer || !first) return list;
+    const twin = (x: T) => sameName(x.name, first.name);
+    return [...list.filter(twin).sort(prefer), ...list.filter((x) => !twin(x))];
+  }, [text, items]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { onActive?.(found[active] ?? null); }, [found, active]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pick = (item: T | undefined) => { if (!item || disabled) return; onPick(item); setText(''); setOpen(false); setActive(0); ref.current?.focus({ preventScroll: true }); };
+  const pick = (item: T | undefined) => {
+    if (disabled) return;
+    ref.current?.focus({ preventScroll: true });
+    if (!item || onPick(item) === false) return void refuse();
+    setText(''); setOpen(false); setActive(0);
+  };
   const shown = open && !disabled && text.trim().length >= 2;
   return (
     <div className="gg-combo">
       <input ref={ref} className="field" role="combobox" aria-expanded={shown} aria-controls={`${id}l`} aria-activedescendant={shown && found[active] ? `${id}${active}` : undefined}
-        aria-autocomplete="list" aria-label={label} placeholder={label} value={text} readOnly={disabled}
-        autoComplete="off" autoCorrect="off" spellCheck={false} maxLength={80}
+        aria-autocomplete="list" aria-label={label} value={text} readOnly={disabled}
+        autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="send" maxLength={80}
         onChange={(e) => { setText(e.target.value); setActive(0); setOpen(true); }} onBlur={() => setOpen(false)} onFocus={() => setOpen(true)}
         onKeyDown={(e) => {
           if (disabled) return;
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (found.length) setActive((active + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length); }
-          else if (e.key === 'Enter') { claim(e); if (!e.repeat) { if (text.trim()) pick(found[active]); else onEmptyEnter?.(); } }
+          else if (e.key === 'Enter') { claim(e); if (sends(e) && text.trim()) pick(found[active]); }
           else if (e.key === 'Escape' && text) { e.stopPropagation(); setText(''); }
-          else if (e.key === 'Backspace' && !text) onEmptyBackspace?.();
+          else if (e.key === 'Backspace' && !text && !e.repeat) onEmptyBackspace?.();
         }} />
       {shown && (
         <ul id={`${id}l`} role="listbox" className="gg-list" aria-label={label}>
           {found.map((item, i) => (
-            <li key={item.id} id={`${id}${i}`} role="option" aria-selected={i === active} onPointerDown={(e) => e.preventDefault()} onPointerMove={() => i !== active && setActive(i)} onClick={() => pick(item)}>
+            <li key={item.id} id={`${id}${i}`} role="option" aria-selected={i === active} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(item)}>
               <span>{item.name}</span><small>{hint?.(item, found)}</small>
             </li>
           ))}
-          {!found.length && <li className="none" role="option" aria-selected={false} aria-disabled>No match</li>}
         </ul>
       )}
     </div>

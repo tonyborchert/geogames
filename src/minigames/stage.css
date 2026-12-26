@@ -1,55 +1,46 @@
 /* Colours, corners, shadows and type all come from the theme tokens (docs/DESIGN.md). */
-.gg-stage { position: absolute; inset: 0; overflow: hidden; color: var(--text); font-family: var(--font); background: var(--map-space); }
+.gg-stage { --side: var(--edge, max(16px, (100vw - 1120px) / 2)); position: absolute; inset: 0; overflow: hidden; color: var(--text); font-family: var(--font); background: var(--map-space); }
 .gg-frame, .gg-host, .gg-globe, .gg-canvas { position: absolute; inset: 0; }
 .gg-frame { overflow: hidden; background: radial-gradient(circle at 50% 45%, color-mix(in oklab, var(--map-atmosphere) 28%, var(--map-space)), var(--map-space) 75%); }
 .gg-canvas { background: none; font-family: var(--font); }
 .gg-canvas .maplibregl-canvas:focus-visible { outline-offset: -4px; }
-.gg-globe:has(.gg-cross:not([hidden])) .maplibregl-canvas { outline: none; }
+.gg-globe:has(.gg-ring:not([hidden])) .maplibregl-canvas { outline: none; }
+/* The globe picks the cursor by what lies under it (globe.ts); MapLibre's own hands are for maps one drags all the time. */
+.gg-canvas .maplibregl-canvas-container.maplibregl-interactive, .gg-canvas .maplibregl-canvas-container.maplibregl-interactive:active { cursor: inherit; }
 .gg-halo, .gg-shade { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none; }
 .gg-halo { width: calc(var(--d, 0px) * 1.2); height: calc(var(--d, 0px) * 1.2); background: radial-gradient(circle closest-side, var(--map-atmosphere) 83%, color-mix(in oklab, var(--map-atmosphere) 30%, transparent) 90%, transparent); }
 .gg-shade { width: calc(var(--d, 0px) + 1px); height: calc(var(--d, 0px) + 1px); background: radial-gradient(circle closest-side, transparent 78%, color-mix(in oklab, var(--map-atmosphere) 18%, transparent) 92%, color-mix(in oklab, var(--map-atmosphere) 60%, transparent)); }
 
-/* ───────── Card ───────── */
-.gg-card { position: absolute; z-index: 3; left: 20px; top: calc(var(--hud-h, 64px) + 12px); width: 360px; display: grid; gap: var(--gap); }
-.gg-card > div:empty { display: none; }
+/* ───────── Card ───────── One for all minigames: headline, thing, input, players (Card in kit.tsx). */
+.gg-card { position: absolute; z-index: 3; left: var(--side); top: calc(var(--hud-h, 64px) + 12px); width: 360px; display: grid; gap: var(--gap); }
 .gg-card.wide { width: min(620px, 55%); max-height: calc(100% - var(--hud-h, 64px) - 36px); overflow: auto; }
 .gg-title { margin: 0; font-family: var(--font-display); font-weight: var(--x-display-weight, 700); letter-spacing: var(--x-display-track, 0); font-size: 26px; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
-.gg-note, .gg-wait, .gg-read { margin: 0; color: var(--muted); font-size: 15px; }
-.gg-card .bad { color: var(--bad); }
-.gg-row { display: flex; gap: 8px; }
-.gg-row > .btn { flex: none; }
-.gg-confirm { width: 100%; }
+.gg-title:has(> .badge) { display: flex; align-items: center; gap: 10px; }
+.gg-input { display: grid; gap: 10px; }
+.gg-answer { width: 100%; }
+/* Beside the field, for fingers; at a keyboard Enter is quicker than any button. */
+.gg-input.typed { grid-template-columns: 1fr auto; }
+.gg-input.typed > :not(.field, .gg-combo, .gg-answer) { grid-column: 1 / -1; order: 1; }
+.gg-input.typed > :only-child, .gg-input.typed > :has(+ .gg-note:last-child) { grid-column: 1 / -1; }
+.gg-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: 15px; }
+.gg-note b { color: var(--text); }
+.gg-note .bad { color: var(--bad); }
 .gg-stage kbd { font-family: var(--mono); font-size: 13px; line-height: 1; padding: 4px 6px; border-radius: calc(var(--r-sm) / 2); border: 1px solid currentColor; opacity: .8; }
-.gg-link { border: 0; background: none; padding: 4px 0; margin-left: 10px; min-height: 32px; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.gg-read { min-height: 32px; line-height: 32px; }
-.gg-read b { color: var(--text); }
-.gg-read .bad { line-height: 1.4; }
-.gg-figure { margin: 0; font-family: var(--font-display); font-size: 30px; line-height: 1.15; font-weight: 650; }
 .gg-flag { display: grid; place-items: center; padding: 14px; border-radius: var(--r-sm); background: var(--surface-2); }
 .gg-flag img { display: block; max-width: 100%; height: 170px; object-fit: contain; outline: 1px solid var(--line); user-select: none; }
-
 .gg-choices { display: grid; gap: 8px; }
+.gg-card.wide .gg-choices { grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); }
 .gg-choice { justify-content: flex-start; text-align: left; width: 100%; }
 .gg-choice span { flex: 1; overflow-wrap: anywhere; }
-.gg-choice.picked { background: var(--accent); color: var(--accent-text); }
-.gg-choice.right { background: var(--good); color: var(--good-text); }
-.gg-choice.wrong { background: var(--bad); color: var(--bad-text); }
 .gg-choice:disabled { cursor: default; }
-
-.gg-sign { flex: none; border-radius: 50%; padding: 2px; }
-.gg-sign.ok { background: var(--good); color: var(--good-text); }
-.gg-sign.no { background: var(--bad); color: var(--bad-text); border-radius: 5px; }
+.gg-choice[data-used] { opacity: .55; }
+.gg-title .badge, .gg-results .badge { flex: none; }
 .gg-swatch { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--mark); box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 2.5px var(--text); }
-.gg-verdict { margin: 0; display: flex; gap: 10px; align-items: flex-start; font-weight: 650; }
-.gg-results, .gg-chips, .gg-bands, .gg-list, .gg-key { list-style: none; margin: 0; padding: 0; }
-.gg-results { max-height: 34vh; overflow: auto; }
-.gg-results li { display: grid; grid-template-columns: 18px 1fr auto 22px; gap: 0 10px; align-items: center; padding: 8px 2px; border-top: 1px solid var(--rule, var(--line)); }
-.gg-results li > span:not(.gg-points) { grid-column: 2; grid-row: 2; font-size: 14px; color: var(--muted); }
-.gg-results li > .gg-sign { grid-column: 4; grid-row: 1 / span 2; }
-.gg-results li > .gg-points { grid-column: 3; grid-row: 1 / span 2; text-align: right; line-height: 1.2; }
-.gg-points b { display: block; }
-.gg-points small { color: var(--muted); }
-.gg-results li.me > b::after { content: ' (you)'; font-weight: 400; color: var(--muted); }
+.gg-results, .gg-list, .gg-results { max-height: 34vh; overflow: auto; }
+.gg-results li { display: flex; gap: 10px; align-items: center; }
+.gg-results li:not(:only-child) { padding: 8px 2px; border-top: 1px solid var(--rule, var(--line)); }
+.gg-results li > div { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.gg-results li div > span { font-size: 15px; color: var(--muted); }
 
 /* ───────── Suggestions and chips ───────── */
 .gg-combo { position: relative; }
@@ -59,49 +50,10 @@
 .gg-list small { color: var(--muted); text-align: right; }
 .gg-list li[aria-selected=true] small { color: inherit; }
 .gg-list li.none { color: var(--muted); cursor: default; }
-.gg-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 148px; overflow: auto; }
-.gg-chips li { display: flex; align-items: center; gap: 8px; padding-left: 10px; border-radius: var(--r-sm); background: var(--surface-2); font-size: 15px; }
-.gg-chips li.none { background: none; box-shadow: inset 0 0 0 1px var(--line); }
-.gg-chips button { width: 44px; height: 44px; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; }
-.gg-chips li:not(:has(button)) { padding: 6px 10px; }
-.gg-chips .gg-swatch, .gg-title .gg-swatch { width: 12px; height: 12px; }
+.gg-title .gg-swatch { width: 12px; height: 12px; }
 .gg-end { display: inline-flex; align-items: baseline; gap: 7px; }
 .gg-end .gg-swatch { transform: translateY(1px); }
 .gg-to { color: var(--muted); font-weight: 400; font-size: .75em; margin: 0 .2em; }
-.gg-picked { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.gg-picked .btn { flex: none; white-space: nowrap; }
-.gg-bands { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font-size: 13px; }
-.gg-bands li { display: grid; gap: 2px; }
-.gg-bands i { height: 10px; border-radius: 3px; background: var(--map-highlight); outline: 1px solid var(--line); outline-offset: 0; }
-.gg-bands span { color: var(--muted); }
-.gg-key { display: grid; gap: 4px; font-size: 14px; }
-.gg-key li { display: flex; align-items: center; gap: 10px; }
-.gg-key i { width: 28px; height: 4px; border-radius: 4px; background: var(--mark); box-shadow: 0 0 0 1px var(--text); }
-.gg-key i.wide { height: 10px; background: var(--map-label-bg); box-shadow: 0 0 0 1px var(--map-label); }
-
-/* ───────── Stat table ───────── */
-/* The result comes before the long table, or it would end up below the fold on phones. */
-.gg-card.wide > .gg-title { order: -2; } .gg-card.wide > [role=status] { order: -1; }
-.gg-table { width: 100%; border-collapse: collapse; font-size: 15px; }
-.gg-table th { text-align: left; vertical-align: bottom; font-size: 13px; line-height: 1.25; font-weight: 600; color: var(--muted); padding: 0 10px 8px 0; }
-.gg-table small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
-.gg-table td { padding: 8px 10px 8px 0; border-top: 1px solid var(--rule, var(--line)); }
-.gg-table tr > :last-child { padding-right: 0; }
-.gg-assign { width: 190px; }
-.gg-assign > .judged { display: grid; grid-template-columns: 22px 1fr; gap: 0 8px; align-items: center; }
-.gg-assign .gg-link { margin: 0; text-align: left; font-weight: 700; }
-.gg-assign s { grid-column: 2; color: var(--muted); font-size: 14px; }
-
-.gg-table tr.active td { background: var(--surface-2); }
-.gg-table tr:not(.right, .wrong) > :first-child { padding-left: 8px; }
-.gg-table tr:has(.gg-slot) { cursor: pointer; }
-.gg-slot { width: 100%; min-height: 46px; padding: 4px 12px; border: 2px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--muted); font: inherit; font-weight: 700; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.gg-slot.filled { color: var(--text); }
-.gg-slot[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.gg-slot span { display: inline-block; animation: gg-pop .28s var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)) both; }
-.gg-pick { position: sticky; bottom: 0; display: grid; gap: 10px; padding-top: 10px; background: inherit; }
-.gg-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 8px; }
-.gg-choice.used { opacity: .55; }
 
 /* ───────── Marks on the globe ───────── */
 .gg-mark { width: 0; height: 0; }
@@ -110,7 +62,13 @@
 .gg-mark span:empty { display: none; }
 .gg-mark[data-kind=pin] i { width: 24px; height: 24px; left: -12px; top: -29px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
 .gg-mark[data-kind=pin] i::after { content: ''; position: absolute; inset: 6px; border-radius: 50%; background: var(--map-label-bg); box-shadow: 0 0 0 1.5px var(--map-label); }
-.gg-mark[data-kind=pin].maplibregl-marker { cursor: grab; }
+.gg-mark[data-kind=pin][data-drag] { cursor: grab; }
+.gg-ghost { position: absolute; left: 0; top: 0; pointer-events: none; opacity: .62; }
+/* Where the keyboard points. */
+.gg-ring { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.gg-ring::before { content: ''; position: absolute; box-sizing: border-box; inset: -7px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--map-label); box-shadow: 0 0 0 1.5px var(--map-label-bg), inset 0 0 0 1.5px var(--map-label-bg); }
+.gg-mark[data-kind=origin] i { width: 20px; height: 20px; left: -10px; top: -10px; border-radius: 50%; background: var(--dark); border: 4px solid var(--light); box-shadow: 0 1px 5px color-mix(in oklab, var(--dark) 45%, transparent); }
+.gg-mark[data-kind=origin] span { padding: 4px 13px; background: var(--dark); color: var(--light); box-shadow: none; font-size: 13px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
 .gg-mark[data-kind=city] i { width: 16px; height: 16px; left: -8px; top: -8px; border-radius: 50%; }
 .gg-mark[data-kind=target] i { width: 22px; height: 22px; left: -11px; top: -11px; border-radius: 50%; border-width: 4px; }
 .gg-mark[data-kind=label] i { width: 0; height: 0; border: 0; box-shadow: none; }
@@ -121,72 +79,58 @@
 .gg-mark[data-kind=pin][data-side=below] span { top: 6px; }
 .gg-mark[data-side=right] span { left: calc(17px + var(--off, 0px)); transform: translateY(-50%); }
 .gg-mark[data-side=left] span { right: calc(17px + var(--off, 0px)); transform: translateY(-50%); }
-.gg-mark[data-side=center] span { transform: translate(calc(-50% + var(--dx, 0px)), -50%); }
+.gg-mark[data-side=center] span { transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 0px))); }
+/* A place that a click takes away again. */
+.gg-mark[data-hot] span { text-decoration: line-through; }
 .gg-mark[data-side=hidden] span { visibility: hidden; }
 
 /* ───────── Picture rounds ───────── */
 .gg-photo-box, .gg-photo { position: absolute; inset: 0; background: var(--map-space); }
-.gg-photo-error, .gg-error { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; width: min(420px, calc(100% - 32px)); }
-.gg-stage[data-layout=corner] .gg-frame { z-index: 2; inset: auto 20px 136px auto; width: 340px; height: 250px; border-radius: var(--r); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
-.gg-corner-foot { position: absolute; z-index: 2; right: 20px; bottom: 80px; width: 340px; display: flex; gap: 8px; }
-.gg-corner-foot .btn:first-child:not(:only-child) { flex: none; }
+.gg-error { position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; width: min(420px, calc(100% - 32px)); }
+.gg-stage[data-layout=corner] .gg-frame { z-index: 2; inset: auto var(--side) 92px auto; width: 340px; height: 260px; border-radius: var(--r); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
 .gg-stage[data-layout=corner] .gg-frame .maplibregl-ctrl-bottom-left { display: none; }
 @media (min-width: 761px) {
-  .gg-stage[data-layout=corner]:has(.gg-photo-box[data-awake]):has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) :is(.gg-frame, .gg-corner-foot) { width: min(50%, 640px); }
-  .gg-stage[data-layout=corner]:has(.gg-photo-box[data-awake]):has(.gg-frame:hover, .gg-corner-foot:hover, .gg-frame:focus-within) .gg-frame { height: min(62%, 540px); }
+  .gg-stage[data-layout=corner]:has(.gg-photo-box[data-awake]) .gg-frame:is(:hover, :focus-within) { width: min(50%, 640px); height: min(62%, 540px); }
 }
-.gg-corner-foot .btn:disabled { opacity: 1; background: var(--surface); color: var(--muted); }
-/* Text and background must change together: a fading background would leave white on white for a moment. */
-.gg-corner-foot .btn { transition-property: scale, box-shadow; }
-.gg-corner-open { position: absolute; z-index: 3; right: 10px; bottom: 92px; width: 116px; height: 116px; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
-
-/* Aim of the keyboard: a small cross with an open middle. */
-.gg-cross { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; filter: drop-shadow(0 0 1.5px var(--map-label-bg)) drop-shadow(0 0 1.5px var(--map-label-bg)); }
-.gg-cross::before, .gg-cross::after { content: ''; position: absolute; background: linear-gradient(90deg, var(--map-label) 36%, transparent 36% 64%, var(--map-label) 64%); width: 34px; height: 3px; left: -17px; top: -1.5px; }
-.gg-cross::after { rotate: 90deg; }
+.gg-corner-open { position: absolute; z-index: 3; right: var(--side); bottom: 92px; width: 116px; height: 116px; border: 0; border-radius: var(--r); background: none; cursor: pointer; }
+.gg-corner-close { position: absolute; z-index: 3; right: calc(var(--side) + 8px); bottom: calc(92px + 48% - 52px); }
 
 /* ───────── Zoom ───────── */
-.gg-zoom { position: absolute; z-index: 2; right: 12px; top: 50%; translate: 0 -50%; display: grid; }
+.gg-zoom { position: absolute; z-index: 2; right: var(--side); top: 50%; translate: 0 -50%; display: grid; }
 .gg-zoom .btn { width: 44px; height: 44px; }
 .gg-zoom .btn:first-child { border-end-start-radius: 0; border-end-end-radius: 0; }
 .gg-zoom .btn:last-child { border-start-start-radius: 0; border-start-end-radius: 0; }
 .gg-stage[data-layout=corner] .gg-zoom, .gg-stage:has([data-bare]) .gg-zoom { display: none; }
-[data-bare] .maplibregl-canvas { cursor: default; }
 
 /* ───────── Feel ───────── Transform and opacity only; the pins and lines on the globe move in globe.ts. */
 .gg-card { animation: gg-in var(--t-move, .26s) var(--ease-spring, cubic-bezier(.3, 1.4, .5, 1)) both; }
-.gg-card[data-verdict=no] { animation: gg-shake .38s ease-in-out; }
-.gg-card[data-verdict=ok] { animation: gg-yes .36s var(--ease-spring, cubic-bezier(.3, 1.4, .5, 1)); }
-.gg-card .gg-sign, .gg-points b { animation: gg-pop var(--t-pop, .34s) .12s var(--ease-spring, cubic-bezier(.3, 1.6, .5, 1)) both; }
-.gg-choice.picked, .gg-choice.right { animation: gg-lock var(--t-pop, .3s) var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)); }
-.gg-chips li { animation: gg-pop .28s var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)) both; }
+.gg-card[data-verdict=miss] { animation: gg-shake .38s ease-in-out; }
+.gg-card[data-verdict=good] { animation: gg-yes .36s var(--ease-spring, cubic-bezier(.3, 1.4, .5, 1)); }
+.gg-card[data-verdict=perfect] { animation: gg-perfect .5s var(--ease-spring, cubic-bezier(.3, 1.4, .5, 1)); }
+.gg-card .badge, .gg-points { animation: gg-pop var(--t-pop, .34s) .12s var(--ease-spring, cubic-bezier(.3, 1.6, .5, 1)) both; }
+.gg-choice.primary { animation: gg-lock var(--t-pop, .3s) var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)); }
 .gg-results li { animation: gg-in .3s ease-out both; }
 .gg-results li:nth-child(2) { animation-delay: .08s; } .gg-results li:nth-child(3) { animation-delay: .16s; } .gg-results li:nth-child(n + 4) { animation-delay: .24s; }
-.gg-table tr:is(.right, .wrong) .gg-assign > span { animation: gg-pop .34s calc(.15s + var(--i) * .2s) var(--ease-spring, cubic-bezier(.3, 1.5, .5, 1)) both; transform-origin: 0 50%; }
-.gg-table tr:is(.right, .wrong) .gg-sign { animation-delay: calc(.2s + var(--i) * .2s); }
-.gg-mark[data-kind=target]::before, .gg-mark[data-perfect]::after { content: ''; position: absolute; inset: -34px; border-radius: 50%; border: 5px solid var(--mark); opacity: 0; animation: gg-burst calc(.5s + var(--power) * .5s) .8s cubic-bezier(.15, .7, .3, 1); --to: calc(.7 + var(--power) * 2.1); }
-.gg-mark[data-perfect]::after { animation-delay: 1s; border-width: 9px; }
+.gg-stage { --when: .22s; --gap-t: .07s; }
+/* The ring tells how close it was: in the colour of the verdict, wider the better. A near perfect one also throws rays. */
+.gg-mark[data-scored][data-kind=target] i { box-shadow: 0 0 0 1.5px var(--map-label), 0 0 0 6px var(--ring), 0 0 0 7.5px var(--map-label); }
+.gg-mark[data-scored]::before { content: ''; position: absolute; inset: -34px; border-radius: 50%; border: 6px solid var(--ring); opacity: 0; animation: gg-burst calc(.3s + var(--power) * .15s) var(--when) cubic-bezier(.15, .7, .3, 1); --to: calc(.7 + var(--power) * 2.1); }
+.gg-mark[data-perfect]::after { content: ''; position: absolute; z-index: -1; inset: -110px; border-radius: 50%; opacity: 0; background: repeating-conic-gradient(var(--ring) 0 9deg, transparent 9deg 30deg); mask: radial-gradient(closest-side, transparent 22%, #000 24% 60%, transparent); animation: gg-rays .5s var(--when) ease-out; }
 @keyframes gg-in { from { opacity: 0; transform: translateY(-10px); } }
 @keyframes gg-pop { from { opacity: 0; transform: scale(.4); } }
 @keyframes gg-lock { 0% { transform: scale(.94); } 60% { transform: scale(1.025); } }
+@keyframes gg-perfect { 35% { transform: scale(1.05) rotate(-.6deg); box-shadow: 0 0 0 5px var(--gold); } }
 @keyframes gg-yes { 40% { transform: scale(1.02); } }
 @keyframes gg-shake { 15%, 55% { transform: translateX(-7px); } 35%, 75% { transform: translateX(6px); } 90% { transform: translateX(-2px); } }
+@keyframes gg-rays { from { opacity: 1; transform: scale(.25) rotate(-25deg); } 60% { opacity: 1; } to { opacity: 0; transform: scale(1.1) rotate(15deg); } }
 @keyframes gg-burst { from { opacity: 1; transform: scale(.2); } to { opacity: 0; transform: scale(var(--to)); } }
-
-/* Survival: how the last answer went, where it was given, while the next question is already up. */
-.gg-pulse { position: absolute; z-index: 2; width: 0; height: 0; pointer-events: none; --c: var(--good); animation: gg-out .7s ease-out both; }
-.gg-pulse.no { --c: var(--bad); }
-.gg-pulse::before { content: ''; position: absolute; inset: -42px; border-radius: 50%; border: 6px solid var(--c); animation: gg-ring .6s cubic-bezier(.2, .7, .3, 1) both; }
-.gg-pulse .gg-sign { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; }
-@keyframes gg-ring { from { transform: scale(.2); } to { transform: scale(1.25); } }
-@keyframes gg-out { 0%, 55% { opacity: 1; } to { opacity: 0; } }
 
 /* MapLibre's own control, in theme colours */
 .gg-stage .maplibregl-ctrl-attrib { background: color-mix(in oklab, var(--surface) 80%, transparent); color: var(--text); font: 11px/1.5 var(--font); border-radius: 0 var(--r-sm) 0 0; }
 .gg-stage .maplibregl-ctrl-attrib a { color: inherit; }
 
 @media (max-width: 760px) {
-  .gg-card, .gg-card.wide { left: 10px; right: 10px; top: calc(var(--hud-h, 64px) + 6px); width: auto; padding: 14px; gap: 10px; }
+  .gg-card, .gg-card.wide { left: var(--side); right: var(--side); top: calc(var(--hud-h, 64px) + 6px); width: auto; padding: 14px; gap: 10px; }
   .gg-card.wide { max-height: calc(100% - var(--hud-h, 64px) - 90px); }
   .gg-title { font-size: 21px; }
   .gg-flag { padding: 8px; }
@@ -194,34 +138,22 @@
   .gg-stage kbd { display: none; }
   .gg-choices { grid-template-columns: 1fr 1fr; }
   .gg-choice { padding-inline: 12px; }
-  .gg-chips { max-height: 82px; }
-  .gg-results { max-height: 30vh; }
-  .gg-row > .btn { flex: 1 1 auto; }
-  .gg-row > .field { flex: 1 1 60%; min-width: 0; }
-  /* Room for the globe: only the picked and the right choice matter once it is solved. */
-  .gg-stage[data-phase=reveal] .gg-choice:disabled { display: none; }
+    .gg-results { max-height: 30vh; }
+  /* Room for the globe once it is solved. */
   .gg-stage[data-phase=reveal] .gg-flag { padding: 6px; }
   .gg-stage[data-phase=reveal] .gg-flag img { height: 60px; }
-  .gg-stage[data-phase=reveal] .gg-card.wide { max-height: 50%; }
+  .gg-stage[data-phase=reveal] .gg-card.wide { max-height: 62%; }
   .gg-stage .maplibregl-ctrl-attrib { max-width: calc(100vw - 84px); font-size: 10px; }
-  .gg-zoom { right: auto; left: 8px; top: auto; bottom: 22px; translate: none; grid-auto-flow: column; }
+  .gg-zoom { right: auto; left: var(--side); top: auto; bottom: 22px; translate: none; grid-auto-flow: column; }
   .gg-zoom .btn { width: 52px; height: 48px; }
   .gg-zoom .btn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
   .gg-zoom .btn:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
-  .gg-stage[data-layout=corner] .gg-frame { inset: auto 10px 92px auto; width: 116px; height: 116px; }
-  .gg-corner-foot.big { left: 10px; right: 10px; width: auto; bottom: 92px; }
-  .gg-stage[data-layout=corner]:has(.gg-corner-foot.big) .gg-frame { left: 10px; width: auto; height: 52%; bottom: 150px; }
+  .gg-stage[data-layout=corner] .gg-frame { width: 116px; height: 116px; }
+  .gg-stage[data-layout=corner]:has(.gg-corner-close) .gg-frame { left: var(--side); width: auto; height: 48%; }
 }
-@media (max-width: 560px) {
-  .gg-table thead { display: none; }
-  .gg-table tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(94px, 1fr)); gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--rule, var(--line)); }
-  .gg-table td { min-width: 0; padding: 0; border: 0; font-family: var(--font); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
-  .gg-table td::before { content: attr(data-label); display: block; font: 400 12px/1.25 var(--font); color: var(--muted); }
-  .gg-table tr.active { background: var(--surface-2); box-shadow: -8px 0 0 var(--surface-2), 8px 0 0 var(--surface-2); }
-  .gg-table tr.active td { background: none; }
-  .gg-table tr:not(.right, .wrong) > :first-child { padding-left: 0; }
-  .gg-table td.gg-assign { grid-column: 1 / -1; width: auto; }
-  .gg-table td.gg-assign::before { content: none; }
-}
-@media (hover: hover) { .gg-chips button:hover { color: var(--text); } }
 @media (hover: none) { .gg-stage kbd { display: none; } }
+@media (hover: hover) {
+  .gg-input.typed { grid-template-columns: 1fr; }
+  .gg-input.typed .gg-answer { display: none; }
+  .gg-list li:not([aria-selected=true], .none):hover { background: var(--surface-2); }
+}

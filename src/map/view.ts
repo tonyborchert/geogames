@@ -1,3 +1,4 @@
+import { spread } from './outline.ts';
 import type { LngLat, Region, Territory } from '@shared/types';
 
 /** Camera maths for a north-up globe. MapLibre keeps ground scale equal to Mercator at the centre latitude, hence the cos(lat). */
@@ -79,6 +80,19 @@ export function fitView(points: LngLat[], w: number, h: number, viewportH = h, m
   const min = Math.sin(minHalf * RAD);
   const hx = Math.max(-e.x0, e.x1, min), hy = Math.max(-e.y0, e.y1, min);
   return { center: c, zoom: Math.max(whole.zoom, zoomFor(Math.min((w / 2) / hx, (h / 2) / hy) * margin, c[1])) };
+}
+
+/**
+ * A single place, near enough to see the shape itself: `group` are its main islands, `core` is the one that has to be easy to see.
+ * `more` is shown along with it as long as that leaves something to see.
+ */
+export function placeView(group: LngLat[], core: LngLat[], w: number, h: number, viewportH: number, minHalf: number, share: number, more: LngLat[] = []): View {
+  const least = Math.min(w, h) < 420 ? 66 : 84, all = spread(group), one = spread(core), px = (deg: number, v: View) => deg / degPerPx(v.zoom, v.center[1]);
+  if (more.length) { const v = fitView([...group, ...more], w, h, viewportH, minHalf, 0.8); if (px(all, v) >= 28 && px(one, v) >= 10) return v; }
+  const v = fitView(group, w, h, viewportH, minHalf, share), need = Math.max(least / px(all, v), (0.7 * least) / px(one, v));
+  if (!(need > 1)) return v;
+  const closer = { ...v, zoom: v.zoom + Math.log2(need) };
+  return px(all, closer) < 0.9 * Math.min(w, h) ? closer : { ...closer, center: fitView(core, w, h, viewportH, 0).center };
 }
 
 /** Region zooms are meant for a map about 760 px across. */

@@ -6,12 +6,12 @@ import '../ui/design.ts';
 import '../ui/theme.css';
 import '../ui/app.css';
 import '../ui/designs.css';
-import { StrictMode, useEffect, useMemo, useReducer } from 'react';
+import { StrictMode, useEffect, useMemo, useReducer, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DEFAULT_CONFIG } from '@shared/config';
 import { GameData } from '@shared/data';
 import { GameSession } from '@shared/session';
-import { MINIGAME_IDS, type Answer, type AnswerMode, type MinigameId, type Tier } from '@shared/types';
+import { MINIGAME_IDS, type Answer, type AnswerMode, type MinigameId, type SessionView, type Tier } from '@shared/types';
 import { googlePanoResolver, MinigameStage } from '../map/index.ts';
 import { PLAYER_COLORS } from '../net/players.ts';
 import { DESIGNS, getDesign, resolvedMode, setDesign, setMode, type DesignId } from '../ui/design.ts';
@@ -40,9 +40,10 @@ function Harness() {
     const t = setInterval(() => { session.tick(); redraw(); }, 200); // redraws often on purpose, as online play does
     return () => { clearInterval(t); session.onChange = null; };
   }, [session]);
-  const view = session.view(), q = view.question;
+  const [own, show] = useState<Partial<SessionView>>({}); // from the console: dev.show({ question: … }), then dev.show({ question: …, phase: 'reveal', reveal: … })
+  const view = { ...session.view(), ...own }, q = view.question;
   const submit = (id: string) => (a: Answer) => session.submit(id, a);
-  Object.assign(window, { dev: { session, submit, data, setDesign, setMode } });
+  Object.assign(window, { dev: { session, submit, data, show, setDesign, setMode } });
   const select = (k: string, all: readonly string[], value: string, set = (v: string) => go(k, v)) => (
     <select className="field" style={{ width: 'auto', minHeight: 32, padding: 4 }} aria-label={k} value={value} onChange={(e) => { set(e.target.value); redraw(); }}>{all.map((o) => <option key={o}>{o}</option>)}</select>
   );
@@ -54,7 +55,7 @@ function Harness() {
       {select('mode', ['light', 'dark'], resolvedMode(), (v) => setMode(v as 'light' | 'dark'))}
       <span>{view.phase} {view.error}</span>
     </div>
-    <div style={{ position: 'absolute', zIndex: 9, right: 0, bottom: 0, width: 220, height: 64, display: 'flex', gap: 6, alignItems: 'center' }}>
+    <div className="hud-go" style={{ zIndex: 9 }}>
       <button className="btn" onClick={() => view.players.forEach((p) => session.submit(p.id, { type: 'skip' }))}>Skip</button>
       <button className="btn primary" disabled={!q || view.phase !== 'reveal'} onClick={() => view.players.forEach((p) => session.next(p.id))}>Next</button>
     </div>
