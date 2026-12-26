@@ -67,7 +67,7 @@ Every page and every minigame is built from the same few parts, in the same plac
 3. the input
 4. on reveal: the players' rows, always last, also in Match up and Figures
 No sources, units or notes that are not needed to play ("mledoze/countries" goes to Settings).
-- One submit button for all: same place in the card, same look, the word "Answer" everywhere ("Confirm", "Check" and "Place your pin" go). Skip is the same quiet button at the bottom right everywhere, and "Next" stands in exactly the same place afterwards.
+- One submit button for all: same place in the card, same look, the word "Answer" everywhere ("Confirm", "Check" and "Place your pin" go). Skip is the same quiet button at the bottom right everywhere. There is no "Next": the game moves on by itself after the feedback (docs/PLAN.md, Fourth pass, 19).
 
 **One language on the globe:** what is asked about = accent colour; the right solution = green, always, also for capitals and Figures; a wrong pick = red; start and end of a route = the two route colours; players = their colours. Labels have one style. The camera always frames the solution so that it fills a good part of the free space (routes and small countries were tiny).
 
