@@ -1,3 +1,4 @@
+import { itemCount } from './playable.ts';
 import { MINIGAME_IDS, type GameConfig, type GameMode, type MinigameId } from './types.ts';
 
 /** Limits enforced by validateConfig. */
@@ -99,7 +100,12 @@ export function decodeConfig(s: string): GameConfig | null {
   });
 }
 
-/** One minigame, ten rounds, highest score wins. */
+/**
+ * One minigame, ten rounds, highest score wins. Uses the lowest tier with enough questions for that, so that a small region
+ * does not go back and forth between two countries; where no tier has enough, the one with the most.
+ */
 export function quickDuel(game: MinigameId, regionId: string): GameConfig {
-  return { ...structuredClone(DEFAULT_CONFIG), mode: 'versus', regions: [regionId], minigames: [game], rounds: 10 };
+  const rounds = 10, tiers = ([1, 2, 3] as const).map(tier => ({ tier, items: itemCount(regionId, game, tier) }));
+  const { tier } = tiers.find(t => t.items >= rounds) ?? tiers.reduce((best, t) => (t.items > best.items ? t : best));
+  return { ...structuredClone(DEFAULT_CONFIG), mode: 'versus', regions: [regionId], minigames: [game], tier, rounds };
 }

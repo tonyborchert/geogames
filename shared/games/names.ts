@@ -1,6 +1,6 @@
 import type { Answer, City, Territory } from '../types.ts';
-import { matchesEntity, matchesName } from '../text.ts';
-import { choices, flagTwin, namesOf, type Ctx, type GameDef, type Grade } from './common.ts';
+import { matchesEntity, matchesName, normalize, sameName } from '../text.ts';
+import { choices, flagTwin, namesOf, type Ctx, remember, type GameDef, type Grade } from './common.ts';
 
 const found = (score: 0 | 1, detail: string): Grade => ({ score, detail });
 const territoryChoice = (t: Territory) => ({ id: t.id, label: t.name });
@@ -71,11 +71,42 @@ export const territoryClick: GameDef = {
 export function capitalOf(ctx: Ctx, t: Territory): City | undefined {
   return t.capitalId === undefined ? undefined : ctx.cityById.get(t.capitalId);
 }
-/** Without places like Singapore or Berlin, where the question would contain its answer. */
-const withCapital = (ctx: Ctx) => ctx.pool.filter(t => {
+const GENERIC = new Set(('city greater region province state county district community of and oblast krai okrug republic autonomous territory '
+  + 'canton department prefecture metropolitan').split(' '));
+/** The words that make a name what it is; a purely generic name keeps all of them. */
+function coreWords(name: string): string[] {
+  const words = normalize(name).split(' '), core = words.filter(w => !GENERIC.has(w));
+  return core.length ? core : words;
+}
+/**
+ * Whether one name gives the other away: Singapore in Singapore, or for subdivisions also Omsk in Omsk Oblast, Basel in
+ * Basel-Stadt and Oklahoma City in Oklahoma. Countries with a telling capital (Mexico City) remain fair, there are few of them.
+ */
+export function givesAway(city: string, t: Territory): boolean {
+  if (sameName(city, t.name)) return true;
+  if (t.kind === 'country') return false;
+  const a = coreWords(city), b = coreWords(t.name);
+  // Gävle in Gävleborg and Tromsø in Troms, but not Indianapolis in Indiana.
+  const same = (c: string, s: string) => c === s || (Math.min(c.length, s.length) >= 4 && (s.startsWith(c) || (c.startsWith(s) && c.length - s.length <= 2)));
+  return a.every(c => b.some(s => same(c, s))) || b.every(s => a.some(c => same(c, s)));
+}
+/** Without places where the question would contain its answer. */
+const withCapital = (ctx: Ctx) => remember(ctx, 'withCapital', () => ctx.pool.filter(t => {
   const c = capitalOf(ctx, t);
-  return c && !matchesName(c.name, [t.name]);
-});
+  return c && !givesAway(c.name, t);
+}));
+
+/**
+ * Cities also accepted as the capital: other official capitals, seats of government or parliament, names of the same place,
+ * and capitals that moved so recently that both are defensible. Only for the country itself, and only when typing.
+ */
+const ALSO_CAPITAL: Record<string, string[]> = {
+  BDI: ['Bujumbura'], BEN: ['Cotonou'], BOL: ['La Paz'], CHL: ['Valparaíso'], CIV: ['Abidjan'], GNQ: ['Malabo'], HND: ['Comayagüela'],
+  IND: ['Delhi'], ISR: ['Tel Aviv', 'Tel Aviv-Yafo'], KIR: ['Bairiki', 'Ambo', 'Betio'], LKA: ['Colombo'], MNE: ['Cetinje'], MSR: ['Brades'],
+  MYS: ['Putrajaya'], NLD: ['The Hague', 'Den Haag'], PSE: ['Jerusalem', 'East Jerusalem'], SWZ: ['Lobamba'], TZA: ['Dar es Salaam'],
+  YEM: ['Aden'], ZAF: ['Cape Town', 'Kapstadt', 'Kaapstad', 'Bloemfontein', 'Mangaung'],
+};
+const alsoCapital = (t: Territory) => (Object.hasOwn(ALSO_CAPITAL, t.id) ? ALSO_CAPITAL[t.id]! : []);
 
 export const capitalName: GameDef = {
   items: ctx => atLeast(2, withCapital(ctx)).map(t => t.id),
@@ -84,7 +115,7 @@ export const capitalName: GameDef = {
     if (!t || !city) return null;
     const answerMode = ctx.config.options.answerMode === 'choice' ? 'choice' : 'type';
     const options = answerMode === 'choice'
-      ? choices(ctx, t, withCapital(ctx), rng, difficulty, x => { const c = capitalOf(ctx, x)!; return { id: c.id, label: c.name }; })
+      ? choices(ctx, t, withCapital(ctx).filter(x => !alsoCapital(t).includes(capitalOf(ctx, x)!.name)), rng, difficulty, x => { const c = capitalOf(ctx, x)!; return { id: c.id, label: c.name }; })
       : undefined;
     const others = [...ctx.all.values()].map(x => capitalOf(ctx, x)).filter((c): c is City => !!c && c.id !== city.id).map(namesOf);
     return {
@@ -94,8 +125,9 @@ export const capitalName: GameDef = {
       grade(a) {
         if (!options) {
           if (a.type !== 'text') return null;
-          const ok = matchesEntity(a.text, namesOf(city), others);
-          return found(ok ? 1 : 0, ok ? city.name : `“${a.text}”`);
+          if (matchesEntity(a.text, namesOf(city), others)) return found(1, city.name);
+          const also = alsoCapital(t).find(name => matchesName(a.text, [name]));
+          return also ? found(1, `${also} counts too; marked is ${city.name}`) : found(0, `“${a.text}”`);
         }
         const picked = a.type === 'territory' && options.find(c => c.id === a.id);
         return picked ? found(picked.id === city.id ? 1 : 0, picked.label) : null;

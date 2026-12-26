@@ -1,13 +1,13 @@
 import { AttributionControl, Map as GLMap, Marker, type DataDrivenPropertyValueSpecification, type GeoJSONSource, type StyleSpecification } from './engine.ts';
 import type { LngLat, Region, Territory } from '@shared/types';
 import { lineParts, zoneQuads, type ZoneSpec } from './bands.ts';
-import { hitItem, hitTerritory, sizeDeg, TINY_PX, type HitItem } from './hit.ts';
-import { cameraDistance, degPerPx, fitView, globeView, radiusPx, silhouette, type View } from './view.ts';
+import { hitItem, hitTerritory, sizeDeg, TINY_PX, type Hit, type HitItem } from './hit.ts';
+import { cameraDistance, degPerPx, fitView, globeView, regionView, radiusPx, silhouette, type View } from './view.ts';
 
 /** A theme token such as '--good', or a literal player colour. */
 export type Paint = string;
 export interface Mark { id: string; at: LngLat; kind: 'pin' | 'city' | 'target' | 'label'; label?: string; color?: Paint; drag?: boolean; /** Degrees across, so a name does not cover the tiny place it belongs to. */ size?: number }
-export type Camera = { key: string } & ({ region: Region } | { points: LngLat[]; minHalf?: number });
+export type Camera = { key: string } & ({ region: Region } | { points: LngLat[]; minHalf?: number; /** No point matters more than the others. */ even?: boolean });
 
 /** Everything on the globe, as plain data. `apply` compares it piece by piece, so passing an equal scene again costs nothing. */
 export interface Scene {
@@ -27,7 +27,7 @@ export interface Scene {
   hover?: boolean;
 }
 export type Insets = { top: number; right: number; bottom: number; left: number };
-export interface ClickInfo { at: LngLat; hit(dots: string[], target?: string): string | null }
+export interface ClickInfo { at: LngLat; hit(dots: string[], target?: string): Hit | null; closer(by: number): void }
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 export const ZONE_OPACITY = [0.62, 0.42, 0.26, 0.14];
@@ -93,6 +93,9 @@ export class Globe {
   /** Space covered by cards, measured when the camera moves. */
   insets: () => Insets = () => ({ top: 0, right: 0, bottom: 0, left: 0 });
 
+  /** What lies over the globe on screen, so names keep clear of it. */
+  obstacles: () => DOMRect[] = () => [];
+
   private scene: Scene | null = null;
   private applied = new Map<string, string>();
   private ready = false;
@@ -133,11 +136,11 @@ export class Globe {
       const at: LngLat = [((e.lngLat.lng + 540) % 360 + 360) % 360 - 180, e.lngLat.lat];
       if (this.offGlobe(e.point)) return;
       const touch = (e.originalEvent as PointerEvent).pointerType ? (e.originalEvent as PointerEvent).pointerType !== 'mouse' : matchMedia('(pointer: coarse)').matches;
-      const scale = degPerPx(this.map.getZoom(), this.map.getCenter().lat);
       if (e.originalEvent.detail) this.map.getCanvas().blur(); // no keyboard focus ring after a pointer click
       this.onClick?.({
         at,
-        hit: (dots, target) => hitTerritory(at, this.hits[this.scene?.country ? 'sub' : 'world'], { degPerPx: scale, tolerancePx: touch ? 20 : 11, dots: new Set(dots), target }),
+        hit: (dots, target) => this.pick(at, touch, dots, target),
+        closer: (by) => { this.moved = true; this.map.easeTo({ center: at, zoom: Math.min(9, this.map.getZoom() + by), duration: 450 }); },
       });
     });
     this.map.on('mousemove', (e) => this.hover(e.point));
@@ -291,15 +294,25 @@ export class Globe {
     this.drawLines();
   }
 
+  private pick(at: LngLat, touch: boolean, dots: string[], target?: string): Hit | null {
+    return hitTerritory(at, this.hits[this.scene?.country ? 'sub' : 'world'], { degPerPx: degPerPx(this.map.getZoom(), this.map.getCenter().lat), touch, dots: new Set(dots), target });
+  }
+
+  /** Lights up exactly what a click would count as. */
   private hover(p: { x: number; y: number } | null): void {
-    const s = this.scene, on = !!(p && s?.hover && this.ready && s.base === 'borders');
+    const s = this.scene;
     this.map.getCanvas().style.cursor = this.onClick ? 'crosshair' : '';
-    const f = on ? this.map.queryRenderedFeatures([p.x, p.y], { layers: ['dots', s.country ? 'sub-fill' : 'world-fill'] })[0] : undefined;
-    const next = f ? { source: f.source, id: String(f.properties.id) } : null;
-    if (next?.id === this.hovered?.id && next?.source === this.hovered?.source) return;
-    if (this.hovered) this.map.setFeatureState(this.hovered, { hover: false });
-    if (next) this.map.setFeatureState(next, { hover: true });
-    this.hovered = next;
+    let id: string | null = null;
+    if (p && s?.hover && s.base === 'borders' && this.ready && !this.offGlobe(p)) {
+      const { lng, lat } = this.map.unproject([p.x, p.y]).wrap();
+      id = this.pick([lng, lat], false, s.dots ?? [])?.id ?? null;
+    }
+    const source = s?.country ? 'sub' : 'world';
+    if (id === this.hovered?.id && source === this.hovered?.source) return;
+    const light = (h: { source: string; id: string }, hover: boolean) => { for (const src of [h.source, 'dots']) this.map.setFeatureState({ source: src, id: h.id }, { hover }); };
+    if (this.hovered) light(this.hovered, false);
+    this.hovered = id ? { source, id } : null;
+    if (this.hovered) light(this.hovered, true);
   }
 
   /** Zoom in a layer filter only counts in whole steps, so the cut-off is set from here, a quarter step at a time. */
@@ -333,13 +346,7 @@ export class Globe {
     const W = this.root.clientWidth, H = this.root.clientHeight;
     if (!W || !H) return;
     const i = this.insets(), w = Math.max(120, W - i.left - i.right), h = Math.max(120, H - i.top - i.bottom);
-    let v: View;
-    if ('points' in cam) v = fitView(cam.points, w, h, H, cam.minHalf);
-    else {
-      v = globeView(cam.region.kind === 'world' ? [cam.region.center[0], 18] : cam.region.center, w, h, H);
-      // Region zooms are meant for a map about 760 px across.
-      if (cam.region.kind !== 'world') v = { center: cam.region.center, zoom: Math.max(v.zoom, cam.region.zoom + Math.log2(Math.min(w, h * 1.25) / 760)) };
-    }
+    const v: View = 'points' in cam ? fitView(cam.points, w, h, H, cam.minHalf, undefined, cam.even) : regionView(cam.region, w, h, H);
     const to = { ...v, padding: i, bearing: 0, pitch: 0 };
     if (!duration || reduced()) this.map.jumpTo(to); else this.map.flyTo({ ...to, duration, curve: 1.2 });
   }
@@ -377,22 +384,30 @@ export class Globe {
   private placeLabels(): void {
     const scale = degPerPx(this.map.getZoom(), this.map.getCenter().lat);
     const all = [...this.marks.values()], shape = (m: { el: HTMLElement }) => m.el.firstElementChild!.getBoundingClientRect();
-    const frame = this.root.getBoundingClientRect();
+    const frame = this.root.getBoundingClientRect(), blocked = this.obstacles();
     const taken = all.filter((m) => m.el.dataset.kind !== 'label').map((m) => ({ of: m, rect: shape(m) }));
     const over = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
     for (const m of all) {
       if (!m.text.textContent || m.el.style.opacity === '0') continue;
-      const plain = m.el.dataset.kind === 'label', px = m.size / scale, small = plain && px < 70;
+      const plain = m.el.dataset.kind === 'label', px = m.size / scale, small = plain && px < 26;
       m.el.style.setProperty('--off', plain ? `${Math.min(px, 70) / 2 - 11}px` : '0px');
-      const sides = small ? ['below', 'above', 'right', 'left'] : plain ? ['center', 'below', 'above'] : ['below', 'above', 'right', 'left'];
-      const free = (inside: boolean) => sides.find((s) => {
-        m.el.dataset.side = s;
+      const sides = small ? ['below', 'above', 'right', 'left'] : plain ? ['center', 'below', 'above', 'right', 'left'] : ['below', 'above', 'right', 'left'];
+      const place = (side: string) => {
+        m.el.dataset.side = side;
+        m.el.style.setProperty('--dx', '0px');
         const r = m.text.getBoundingClientRect();
-        return (!inside || (r.left >= frame.left && r.right <= frame.right)) && !taken.some((t) => t.of !== m && over(r, t.rect));
-      });
-      const side = free(true) ?? free(false);
-      m.el.dataset.side = side ?? (plain ? 'hidden' : 'below');
-      if (side || !plain) taken.push({ of: m, rect: m.text.getBoundingClientRect() });
+        if (side === 'left' || side === 'right') return r;
+        // Slide along the edge, but never away from the place itself.
+        const slide = Math.max(-r.width / 2, Math.min(r.width / 2, Math.max(frame.left + 4 - r.left, 0) - Math.max(r.right - frame.right + 4, 0)));
+        if (!slide) return r;
+        m.el.style.setProperty('--dx', `${slide}px`);
+        return m.text.getBoundingClientRect();
+      };
+      const seen = (r: DOMRect) => r.left >= frame.left && r.right <= frame.right && r.top >= frame.top && r.bottom <= frame.bottom && !blocked.some((b) => over(r, b));
+      const free = (visible: boolean) => sides.find((s) => { const r = place(s); return (!visible || seen(r)) && !taken.some((t) => t.of !== m && over(r, t.rect)); });
+      const side = free(true) ?? (plain ? undefined : sides.find((s) => seen(place(s)))) ?? free(false);
+      const rect = place(side ?? (plain ? sides[0]! : 'below'));
+      if (side || !plain) taken.push({ of: m, rect }); else m.el.dataset.side = 'hidden';
     }
   }
 }

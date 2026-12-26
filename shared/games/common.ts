@@ -46,12 +46,21 @@ export function remember<T>(ctx: Ctx, key: string, make: () => T): T {
 
 /**
  * A minigame. An item key such as "FRA" or "FRA|POL" fully determines what is asked, so learn mode can ask it again.
- * `items` lists natural items (every flag). Games without a natural list have `draw`, which invents a key.
+ * Exactly one of: `items`, natural items that learn mode asks completely (every flag); `every`, all possible questions, too many
+ * for that; `draw`, which invents a key where listing them makes no sense.
  */
 export interface GameDef {
   items?(ctx: Ctx, difficulty: Difficulty): string[];
+  every?(ctx: Ctx, difficulty: Difficulty): string[];
   draw?(ctx: Ctx, rng: Rng, difficulty: Difficulty): string | null;
   make(ctx: Ctx, key: string, rng: Rng, difficulty: Difficulty): Round | null;
+}
+
+/** Any question of a game, or null when there is none. */
+export function drawKey(def: GameDef, ctx: Ctx, rng: Rng, difficulty: Difficulty): string | null {
+  if (def.draw) return def.draw(ctx, rng, difficulty);
+  const list = (def.items ?? def.every)!(ctx, difficulty);
+  return list.length ? rng.pick(list) : null;
 }
 
 export const clamp01 = (x: number) => Math.max(0, Math.min(1, x));

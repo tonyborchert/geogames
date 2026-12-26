@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG, gamesFor } from './config.ts';
 import type { GameData } from './data.ts';
 import { MINIGAMES } from './minigames.ts';
 import { createRng, hashString, type Rng } from './rng.ts';
-import { remember, spreadKm, type Ctx, type Difficulty, type Round } from './games/common.ts';
+import { drawKey, remember, spreadKm, type Ctx, type Difficulty, type Round } from './games/common.ts';
 import { GAMES } from './games/index.ts';
 import { atPano } from './games/places.ts';
 
@@ -16,9 +16,11 @@ export interface SessionDeps {
   now(): number;
   seed: number;
   resolvePano?(near: LngLat): Promise<{ pano: string; at: LngLat } | null>;
+  /** Learn mode: what earlier games with this data already mastered, as given by masteredKeys(). It is not asked again. */
+  mastered?: string[];
 }
 
-export const ENERGY = { max: 100, drain: 1, growth: 1.06, maxDrain: 5, gain: 30, loss: 15, paceSeconds: 25 };
+export const ENERGY = { max: 100, drain: 1.2, growth: 1.04, maxDrain: 5, gain: 24, loss: 8, paceSeconds: 25 };
 /** Survival gets one step harder after this many rounds. */
 const RAMP_ROUNDS = 6;
 /** In team modes this score ends the round for everyone. */
@@ -32,6 +34,7 @@ const PANO_TIMEOUT_MS = 8000;
 
 interface Pair { ctx: Ctx; game: MinigameId }
 interface Item extends Pair { key: string }
+const masteredKey = (i: Item) => `${i.game}:${i.key}`;
 /** `played`: has given an answer other than a skip. `left`: removed for good, kept only for the score table. */
 interface Player extends Omit<PlayerState, 'answered'> { played: boolean; left: boolean }
 /** How many players who left stay in the score table. */
@@ -59,8 +62,11 @@ export class GameSession {
   private energy = ENERGY.max;
   private energyAt = 0;
   private lastDelta = 0;
-  private recent = new Map<MinigameId, string[]>();
+  /** How often each question was asked, and which one came last. */
+  private asked = new Map<string, number>();
+  private last = '';
   private learn = { queue: [] as Item[], current: null as Item | null, total: 0, mastered: 0, missed: new Set<string>() };
+  private mastered: Set<string>;
   /** Raised whenever pending async work becomes outdated. */
   private generation = 0;
   private pano: { since: number; giveUp(): void } | null = null;
@@ -69,6 +75,7 @@ export class GameSession {
     this.config = structuredClone(config);
     this.deps = deps;
     this.rng = createRng(deps.seed);
+    this.mastered = new Set(deps.mastered);
     for (const p of players) this.join(p);
   }
 
@@ -86,7 +93,9 @@ export class GameSession {
       if (gen !== this.generation) return;
       if (!pairs.length) throw new Error('None of the chosen games can be played in the chosen regions.');
       this.pairs = pairs;
-      this.learn = { queue: this.rng.shuffle(items), current: null, total: items.length, mastered: 0, missed: new Set() };
+      const queue = this.rng.shuffle(items.filter(i => !this.mastered.has(masteredKey(i))));
+      this.learn = { queue, current: null, total: items.length, mastered: items.length - queue.length, missed: new Set() };
+      if (this.config.mode === 'learn' && !queue.length) { this.end(); this.emit(); return; } // nothing left to learn
     } catch (e) {
       if (gen === this.generation) this.fail(e);
       return;
@@ -162,6 +171,9 @@ export class GameSession {
     this.settle();
     if (this.pano && this.deps.now() - this.pano.since >= PANO_TIMEOUT_MS) this.pano.giveUp();
   }
+
+  /** Learn mode: everything mastered so far, including what the session was started with. */
+  masteredKeys(): string[] { return [...this.mastered]; }
 
   questionId(): string | null { return this.question?.id ?? null; }
 
@@ -287,7 +299,7 @@ export class GameSession {
     }
     if (mode === 'learn' && this.learn.current) {
       const { learn } = this, item = learn.current!;
-      if (correct) learn.mastered++;
+      if (correct) { learn.mastered++; this.mastered.add(masteredKey(item)); }
       else {
         learn.missed.add(round.label);
         // Back in after a few others; right away only when nothing else is left.
@@ -376,31 +388,39 @@ export class GameSession {
     } else {
       for (let i = 0; i < 50; i++) {
         const pair = this.rng.pick(this.pairs);
-        const key = this.pickKey(pair, difficulty);
-        const round = key === null ? null : GAMES[pair.game].make(pair.ctx, key, this.rng, difficulty);
+        // Survival gets harder than what was checked at the start; if a region has nothing that hard, stay easier.
+        const level = Math.max(1, difficulty - Math.floor(i / 20)) as Difficulty;
+        const key = this.pickKey(pair, level);
+        const round = key === null ? null : GAMES[pair.game].make(pair.ctx, key, this.rng, level);
         if (key !== null && round) return { item: { ...pair, key }, round };
       }
     }
     throw new Error('Could not come up with a question for these settings.');
   }
 
+  /** One of the least asked questions, so nothing repeats before everything was asked; never the same one twice in a row if avoidable. */
   private pickKey({ ctx, game }: Pair, difficulty: Difficulty): string | null {
-    const def = GAMES[game];
-    const used = this.recent.get(game) ?? [];
-    let key: string | null = null;
-    if (def.items) {
-      const items = def.items(ctx, difficulty);
-      const n = Math.floor(items.length * 0.7);
-      const skip = new Set(n ? used.slice(-n) : []);
-      const fresh = items.filter(k => !skip.has(k));
-      key = fresh.length ? this.rng.pick(fresh) : null;
-    } else {
-      for (let i = 0; i < 6; i++) {
-        key = def.draw!(ctx, this.rng, difficulty);
-        if (key === null || !used.slice(-30).includes(key)) break;
+    const def = GAMES[game], list = def.items ?? def.every;
+    const idOf = (key: string) => `${game}:${game === 'city-path' ? key.split('|').sort().join('|') : key}`;
+    const usesOf = (key: string) => (this.asked.get(idOf(key)) ?? 0) + (idOf(key) === this.last ? 0.5 : 0);
+    let best: string[] = [], least = Infinity;
+    const consider = (key: string) => {
+      const n = usesOf(key);
+      if (n < least) [best, least] = [[key], n];
+      else if (n === least) best.push(key);
+    };
+    if (list) list(ctx, difficulty).forEach(consider);
+    else {
+      for (let i = 0; i < 16 && least > 0; i++) {
+        const key = def.draw!(ctx, this.rng, difficulty);
+        if (key === null) break;
+        consider(key);
       }
     }
-    if (key !== null) this.recent.set(game, [...used.slice(-499), key]);
+    if (!best.length) return null;
+    const key = this.rng.pick(best);
+    this.last = idOf(key);
+    this.asked.set(this.last, (this.asked.get(this.last) ?? 0) + 1);
     return key;
   }
 
@@ -523,8 +543,7 @@ const onThisSide = (c: City, regionId: string) =>
 export function isPlayable(ctx: Ctx, game: MinigameId, difficulty: Difficulty): boolean {
   if (!ctx.pool.length || !MINIGAMES[game].regionKinds.includes(ctx.region.kind)) return false;
   const def = GAMES[game];
-  if (def.items) return def.items(ctx, difficulty).length > 0;
-  return def.draw!(ctx, createRng(1), difficulty) !== null;
+  return drawKey(def, ctx, createRng(1), difficulty) !== null;
 }
 
 /** All items of a learn game. Games without natural items get a fixed deck: the same one every time for the same settings. */
@@ -537,7 +556,7 @@ export function learnDeck(ctx: Ctx, game: MinigameId, difficulty: Difficulty, ti
   const rng = createRng(hashString([ctx.region.id, game, difficulty, tier].join('/')));
   const deck = new Set<string>();
   for (let i = 0; i < DECK_SIZE * 4 && deck.size < DECK_SIZE; i++) {
-    const key = def.draw!(ctx, rng, difficulty);
+    const key = drawKey(def, ctx, rng, difficulty);
     if (key !== null) deck.add(key);
   }
   return [...deck];

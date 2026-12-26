@@ -42,11 +42,19 @@ export interface LocalGameClient extends GameClient {
   /** Starts the clock for the player named in `turn`. Does nothing when nobody is waiting. */
   beginTurn(): void;
   readonly viewTime: number;
+  /**
+   * Stops the clock, e.g. while a menu covers the question. While paused the view has msLeft null and no energy drain,
+   * and answers are ignored; cover the question, or the pause becomes thinking time.
+   */
+  setPaused(on: boolean): void;
+  readonly paused: boolean;
+  /** Learn mode: what is known so far; pass it to a later createLocalGame with the same config to go on from there. */
+  masteredKeys(): string[];
 }
 
 const TICK_MS = 200;
 
-export function createLocalGame(config: GameConfig, names: string[], data: GameData, resolvePano?: SessionDeps['resolvePano']): LocalGameClient {
+export function createLocalGame(config: GameConfig, names: string[], data: GameData, resolvePano?: SessionDeps['resolvePano'], mastered?: string[]): LocalGameClient {
   const clean: string[] = [];
   for (const n of names.length ? names : ['']) clean.push(uniqueName(cleanName(n, names.length > 1 ? `Player ${clean.length + 1}` : 'You'), clean));
   const hotseat = config.mode === 'versus' && clean.length > 1;
@@ -59,7 +67,7 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
   const now = (): number => clockAt + (runningSince === null ? 0 : performance.now() - runningSince);
   const setClock = (at: number, run: boolean): void => { clockAt = at; runningSince = run ? performance.now() : null; };
 
-  const session = new GameSession(config, players, { data, now, seed: crypto.getRandomValues(new Uint32Array(1))[0]!, resolvePano });
+  const session = new GameSession(config, players, { data, now, seed: crypto.getRandomValues(new Uint32Array(1))[0]!, resolvePano, mastered });
 
   const listeners = new Set<() => void>();
   let view: SessionView | null = null;
@@ -69,6 +77,9 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
   let questionStart = 0;
   let queued = false;
   let disposed = false;
+  let paused = false;
+  /** Whether the clock goes on after the pause; it stands still anyway while the device is passed on. */
+  let resume = false;
 
   const turnOf = (index: number, waiting: boolean): Turn => ({ playerId: players[index]!.id, name: players[index]!.name, index, count: players.length, waiting });
 
@@ -78,16 +89,17 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
     if (hotseat) {
       if (v.phase !== 'question') {
         turn = null;
-        if (runningSince === null) setClock(clockAt, true);
+        if (runningSince === null) { if (paused) resume = true; else setClock(clockAt, true); }
       } else if (session.questionId() !== questionId || !turn) {
         questionId = session.questionId();
         questionStart = now();
         setClock(questionStart, false);
+        resume = false;
         turn = turnOf(0, true);
       }
       if (turn?.waiting) delete v.question;
     }
-    view = v;
+    view = paused ? { ...v, msLeft: null, ...(v.energy && { energy: { ...v.energy, drainPerSec: 0 } }) } : v;
     viewTime = performance.now();
     for (const cb of [...listeners]) cb();
   }
@@ -98,7 +110,7 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
   };
 
   function submit(answer: Parameters<GameClient['submit']>[0]): void {
-    if (disposed) return;
+    if (disposed || paused) return;
     if (!hotseat) return session.submit(players[0]!.id, answer);
     if (!turn || turn.waiting) return;
     const { playerId, index } = turn;
@@ -114,6 +126,7 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
   }
 
   const timer = setInterval(() => {
+    if (paused) return;
     if (!hotseat || !turn) return session.tick();
     // The session would end the round for everybody, so the time limit of a turn is handled here.
     if (turn.waiting) return;
@@ -141,13 +154,22 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
     subscribe(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },
     submit,
     beginTurn() {
-      if (!turn?.waiting) return;
+      if (!turn?.waiting || paused) return;
       turn = { ...turn, waiting: false };
       setClock(questionStart, true);
       refresh();
     },
     next() { for (const p of players) session.next(p.id); },
     finish() { session.finish(); },
+    get paused() { return paused; },
+    setPaused(on) {
+      if (disposed || on === paused) return;
+      if (on) resume = runningSince !== null;
+      paused = on;
+      setClock(now(), !on && resume);
+      refresh();
+    },
+    masteredKeys: () => session.masteredKeys(),
     dispose() {
       disposed = true;
       clearInterval(timer);

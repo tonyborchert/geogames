@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { formatStat } from '@shared/games/stats';
 import type { StatDef } from '@shared/types';
 import { sizeDeg } from '../map/hit.ts';
-import { bboxPoints } from '../map/view.ts';
-import { Card, claim, focusSoon, lookAt, Sign, usePlay, useRegionScene, useScene, useTypeAnywhere, type Q } from './kit.tsx';
+import { bboxPoints, closeUp } from '../map/view.ts';
+import { Card, claim, focusSoon, lookAt, Sign, usePlay, useRegionScene, useDraft, useScene, useTypeAnywhere, type Q } from './kit.tsx';
 import { parseNumber, withUnit } from './number.ts';
 
+const ASK: Record<string, string> = { people: 'How many people?', '%': 'Answer in percent.', US$: 'Answer in US dollars.', t: 'Answer in tonnes.' };
+
 export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
-  const { reveal, locked, submit, assets: { byId } } = usePlay();
+  const { reveal, locked, submit, assets: { byId, region } } = usePlay();
   const base = useRegionScene('q', q), t = byId.get(q.territoryId);
   const [text, setText] = useState(''), [swapped, setSwapped] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
@@ -17,7 +19,7 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
     ...base,
     fills: t ? [{ id: t.id, color: '--map-highlight' }] : [],
     marks: t ? [{ id: 'name', kind: 'label', at: t.center, label: t.name, size: sizeDeg(t) }] : [],
-    camera: t ? lookAt(q, 'q', bboxPoints(t.bbox), base.country ? 3 : 16) : base.camera,
+    camera: t ? lookAt(q, 'q', bboxPoints(t.bbox), closeUp(region, 16)) : base.camera,
   });
   const parsed = parseNumber(text, q.stat);
   const value = parsed && (swapped && parsed.alternative !== undefined ? parsed.alternative : parsed.value);
@@ -25,14 +27,15 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
   const show = (v: number) => formatStat(v, q.stat);
   const full = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 6 });
   const exact = (v: number) => (Math.abs(v) >= 1e6 ? `${show(v)} (${full(v)})` : withUnit(full(v), q.stat.unit));
+  useDraft(value === null ? null : { type: 'number', value });
   const send = () => { if (value !== null && value !== undefined && !locked) submit({ type: 'number', value }); };
   const truth = reveal?.solution.type === 'number' ? reveal.solution.value : null;
   return (
-    <Card title={`${q.stat.label} of ${q.territoryName}`} note={<>{truth === null && `In ${q.stat.unit === '%' ? 'percent' : q.stat.unit}. `}{q.stat.source}{q.year ? `, ${q.year}` : ''}</>}>
+    <Card title={`${q.stat.label} of ${q.territoryName}`} note={<>{truth === null && `${ASK[q.stat.unit] ?? `Answer in ${q.stat.unit}.`} `}{q.stat.source}{q.year ? `, ${q.year}` : ''}</>}>
       {truth !== null ? <p className="gg-figure num">{show(truth)}</p> : <>
         <div className="gg-row">
           <input ref={ref} className="field num" inputMode={/people$|US\$|km²/.test(q.stat.unit) ? 'text' : 'decimal'} value={text} readOnly={locked} autoComplete="off" spellCheck={false} maxLength={40} enterKeyHint="send"
-            aria-label={`Your guess in ${q.stat.unit}`} aria-describedby="gg-read" placeholder={/people$|US\$/.test(q.stat.unit) ? 'For example 1.5 million' : 'Your guess'}
+            aria-label={`Your guess in ${q.stat.unit}`} aria-describedby="gg-read" placeholder={/people$|US\$/.test(q.stat.unit) ? 'e.g. 1.5 million' : 'Your guess'}
             onChange={(e) => { setText(e.target.value); setSwapped(false); }} onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { claim(e); if (!e.repeat) send(); } }} />
           {!locked && <button type="button" className="btn primary" disabled={value === null} onClick={send}>Answer</button>}
         </div>
@@ -46,7 +49,7 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
 }
 
 export function StatMatch({ q }: { q: Q<'stat-match'> }) {
-  const { reveal, locked, submit, meId, view, assets: { byId } } = usePlay();
+  const { reveal, locked, submit, meId, view, assets: { byId, region } } = usePlay();
   const base = useRegionScene('q', q);
   const [assign, setAssign] = useState<Record<string, string>>({});
   const right = reveal?.solution.type === 'match' ? reveal.solution.assign : null;
@@ -57,7 +60,7 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
     ...base,
     fills: spots.map((t) => ({ id: t.id, color: '--map-highlight' })),
     marks: spots.map((t) => ({ id: t.id, kind: 'label', at: t.center, label: t.name, size: sizeDeg(t) })),
-    camera: base.camera,
+    camera: reveal && spots.length ? { ...lookAt(q, 'r', spots.map((t) => t.center), closeUp(region, 9)), even: true } : base.camera,
   });
   const name = (id?: string) => q.options.find((o) => o.id === id)?.label ?? '';
   // Each place belongs to one row, so choosing one that is already used swaps the two rows.
@@ -67,6 +70,7 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
     if (id) next[row] = id; else delete next[row];
     return next;
   });
+  useDraft(Object.keys(assign).length ? { type: 'match', assign } : null); // half a table still earns its share
   const done = q.rows.every((r) => assign[r.rowId]);
   const unit = (s: StatDef) => (s.unit === '%' || s.unit === 'US$' ? '' : s.unit);
   const cell = (s: StatDef, v: number | null) => (v === null ? 'no data' : formatStat(v, { unit: unit(s) ? '' : s.unit, decimals: s.decimals }));
@@ -79,7 +83,7 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
             const ok = right && right[r.rowId] === mine[r.rowId];
             return (
               <tr key={r.rowId} className={right ? (ok ? 'right' : 'wrong') : ''}>
-                {q.stats.map((s, k) => <td key={s.id} className="num" data-label={s.label}>{cell(s, r.values[k] ?? null)}{unit(s) && <small>{unit(s)}</small>}</td>)}
+                {q.stats.map((s, k) => <td key={s.id} className="num" data-label={unit(s) && unit(s) !== 'people' ? `${s.label}, ${unit(s)}` : s.label}>{cell(s, r.values[k] ?? null)}</td>)}
                 <td className="gg-assign">
                   {right ? <span><Sign ok={!!ok} /><b>{name(right[r.rowId])}</b>{!ok && mine[r.rowId] && <s>{name(mine[r.rowId])}</s>}</span> : (
                     <select className="field" value={assign[r.rowId] ?? ''} disabled={locked} aria-label={`Place for row ${i + 1}`} onChange={(e) => set(r.rowId, e.target.value)}>

@@ -15,7 +15,7 @@ Runs on GitHub Pages alone; online play appears only when a game server answers.
 
 Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rounds, one minigame.
 
-**Survival.** Energy 100, max 100. Drain starts at 1.0/s and grows 6 % per round, up to 5/s. Games longer than 25 s drain proportionally slower (times 25 / default seconds). After a round: `+30*score` when correct (score >= 0.5), `-15` when not. Energy <= 0 ends the game. Difficulty ramps: every 6 rounds the effective difficulty goes up by one (max 3); the tier stays at the configured one. Energy drains only during 'question'.
+**Survival.** Energy 100, max 100. Drain starts at 1.2/s and grows 4 % per round, up to 5/s. Games longer than 25 s drain proportionally slower (times 25 / default seconds). After a round: `+24*score` when correct (score >= 0.5), `-8` when not. Tuned by simulation (in `tests/engine.test.ts`) so that a weak, average and strong player last about 8, 20 and 40+ rounds. Energy <= 0 ends the game. Difficulty ramps: every 6 rounds the effective difficulty goes up by one (max 3); the tier stays at the configured one. Energy drains only during 'question'.
 
 **Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95. Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances; online a 12 s auto-advance backs that up.
 

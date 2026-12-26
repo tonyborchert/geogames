@@ -18,6 +18,7 @@ vi.mock('../src/map/engine.ts', () => {
     fire(t: string, e?: unknown) { this.handlers[t]?.forEach((f) => f(e)); }
     remove() { this.removed = true; }
     addControl() {} setLayoutProperty() {} setFilter() {} setFeatureState() {} jumpTo() {} flyTo() {}
+    easeTo() {}
     setPaintProperty(l: string, p: string, v: unknown) { this.paint[`${l}.${p}`] = v; }
     getSource() { return { setData() {} }; }
     getCanvas() { return this.canvas; }
@@ -113,6 +114,48 @@ describe('MinigameStage state', () => {
     expect(screen.getByText(/open water/)).toBeTruthy();
     clickMap(16, 5);
     expect(submit).toHaveBeenCalledWith({ type: 'territory', id: 'BBB' });
+  });
+  it('sends what is entered just before time runs out, once', async () => {
+    const r = await mount(viewOf(typed('d1'), { msLeft: 900 }));
+    fireEvent.change(box(), { target: { value: 'Bla' } });
+    expect(submit).not.toHaveBeenCalled();
+    await act(() => new Promise((f) => setTimeout(f, 700)));
+    expect(submit).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledWith({ type: 'text', text: 'Bla' });
+    r.rerender(stage(viewOf(typed('d2'), { msLeft: 700 })));
+    await act(() => new Promise((f) => setTimeout(f, 500)));
+    expect(submit).toHaveBeenCalledOnce(); // nothing entered, nothing sent
+  });
+  it('counts survival energy as time, and stands still while paused', async () => {
+    const energy = { value: 2, max: 100, drainPerSec: 2, lastDelta: 0 }; // one second left
+    const v = viewOf(pin('e1'), { msLeft: 60000, energy });
+    const paused = (on: boolean) => <StrictMode><MinigameStage view={v} meId="me" data={data} onSubmit={submit} paused={on} /></StrictMode>;
+    const r = render(paused(true));
+    await settle(); act(() => live()[0]!.fire('load')); await settle();
+    clickMap(3, 4);
+    await act(() => new Promise((f) => setTimeout(f, 700)));
+    expect(submit).not.toHaveBeenCalled();
+    r.rerender(paused(false));
+    await act(() => new Promise((f) => setTimeout(f, 200)));
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ type: 'point', at: [3, 4] });
+  });
+  it('sends each player’s own draft in pass and play', async () => {
+    const r = await mount(viewOf(typed('h1'), { msLeft: 800 }));
+    fireEvent.change(box(), { target: { value: 'one' } });
+    await act(() => new Promise((f) => setTimeout(f, 400)));
+    expect(submit.mock.calls).toEqual([[{ type: 'text', text: 'one' }]]);
+    r.rerender(stage(viewOf(typed('h1'), { msLeft: 800, players: [player('me', true), player('other')] }), 'other'));
+    await settle();
+    expect(box().value).toBe('');
+    fireEvent.change(box(), { target: { value: 'two' } });
+    await act(() => new Promise((f) => setTimeout(f, 400)));
+    expect(submit.mock.calls).toEqual([[{ type: 'text', text: 'one' }], [{ type: 'text', text: 'two' }]]);
+  });
+  it('shows points in versus and quotes a wrong answer', async () => {
+    const res = (score: number, text: string, correct: boolean) => ({ answer: { type: 'text' as const, text }, score, correct, detail: correct ? 'Aland' : `“${text}”` });
+    await mount(viewOf(typed('v1'), { config: { ...DEFAULT_CONFIG, mode: 'versus', regions: ['world'] }, phase: 'reveal', reveal: { solution: { type: 'territory', id: 'AAA', name: 'Aland' }, results: { me: res(0, 'Osaka', false), other: res(0.8, 'Aland', true) } } }));
+    expect(screen.getByText('You said Osaka')).toBeTruthy();
+    expect(screen.getByText('+800')).toBeTruthy();
   });
   it('submits a country path by itself as soon as both ends are joined', async () => {
     await mount(viewOf({ id: 'q1', regionId: 'world', game: 'country-path', from: 'AAA', to: 'CCC', optimal: 1 }));

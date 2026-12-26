@@ -12,7 +12,15 @@ import './stage.css';
 export interface StageProps {
   view: SessionView; meId: string; data: GameData;
   onSubmit(a: Answer): void;
+  /** performance.now() when the view was made; without it, the moment the view first got here. */
+  viewTime?: number;
+  /** The clock is standing still (menu open in local play). */
+  paused?: boolean;
 }
+
+/** Sent this long before time is up: covers the network and the engine's 200 ms steps. */
+const DRAFT_MARGIN_MS = 600;
+const arrived = new WeakMap<SessionView, number>();
 
 function Game({ q }: { q: Question }) {
   switch (q.game) {
@@ -38,10 +46,10 @@ function measure(stage: HTMLElement): Insets {
   if (!card) return { top: 64, right: 0, bottom: 0, left: 0 };
   if (!narrow) return { top: 64, right: 24, bottom: 24, left: Math.min(card.right - box.left, box.width * 0.6) };
   // A tall card leaves little room: then let the globe run under it instead of shrinking to a dot.
-  return { top: Math.min(card.bottom - box.top, box.height * 0.55), right: 0, bottom: 72, left: 0 };
+  return { top: Math.min(card.bottom - box.top, box.height * 0.6), right: 0, bottom: 72, left: 0 };
 }
 
-export function MinigameStage({ view, meId, data, onSubmit }: StageProps) {
+export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused }: StageProps) {
   const stage = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null);
   const [globe, setGlobe] = useState<Globe | null>(null);
   const [noGl, setNoGl] = useState(false);
@@ -53,6 +61,7 @@ export function MinigameStage({ view, meId, data, onSubmit }: StageProps) {
     try { loan = borrowGlobe(box.current!); } catch (e) { console.error(e); setNoGl(true); return; }
     const own = stage.current!;
     loan.globe.insets = () => measure(own);
+    loan.globe.obstacles = () => [...own.querySelectorAll('.gg-card')].map((el) => el.getBoundingClientRect());
     setGlobe(loan.globe);
     return () => { setGlobe(null); loan.release(); };
   }, []);
@@ -112,13 +121,30 @@ export function MinigameStage({ view, meId, data, onSubmit }: StageProps) {
     latest.current.onSubmit(a);
   }, [turn]);
 
+  // Nothing the player entered is lost to the clock.
+  const draft = useRef<Answer | null>(null);
+  if (!arrived.has(view)) arrived.set(view, performance.now());
+  const since = viewTime ?? arrived.get(view)!;
+  const { msLeft, energy } = view;
+  const left = Math.min(msLeft ?? Infinity, energy && energy.drainPerSec > 0 ? (energy.value / energy.drainPerSec) * 1000 : Infinity);
+  const running = view.phase === 'question' && !!q && !locked && !paused && left < Infinity;
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => { if (performance.now() - since >= left - DRAFT_MARGIN_MS && draft.current) submit(draft.current); }, 100);
+    return () => clearInterval(timer);
+  }, [running, since, left, submit]);
+
+  // Pass and play hands the same stage from player to player.
+  const seats = useRef(new Set<string>());
+  seats.current.add(meId);
+
   return (
     <div ref={stage} className="gg-stage" data-layout={layout} data-game={q?.game} data-phase={view.phase}>
       <div className="gg-frame"><div ref={box} className="gg-host" /></div>
       {noGl && <p className="panel gg-error">The globe needs WebGL, which this browser has turned off or does not support.</p>}
       {loaded.failed && <p className="panel gg-error">The map data did not load. <button type="button" className="btn primary" onClick={loaded.retry}>Try again</button></p>}
       {q && assets && (globe || noGl) && view.phase !== 'loading' && (
-        <PlayContext.Provider value={{ view, meId, reveal, locked, submit, assets, globe, layout, setLayout }}>
+        <PlayContext.Provider value={{ view, meId, reveal, locked, draft, shared: seats.current.size > 1, submit, assets, globe, layout, setLayout }}>
           <Game key={turn} q={q} />
         </PlayContext.Provider>
       )}

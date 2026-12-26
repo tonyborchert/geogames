@@ -2,7 +2,9 @@ import type { LngLat, Territory } from '@shared/types';
 
 /** Click → territory, done on the geometry itself so it behaves the same at every zoom and needs no rendered layer. */
 export interface HitItem { id: string; center: LngLat; sizeDeg: number; rings: LngLat[][]; boxes: [number, number, number, number][] }
-export interface HitOptions { degPerPx: number; tolerancePx: number; dots: ReadonlySet<string>; target?: string }
+export interface HitOptions { degPerPx: number; touch: boolean; /** Territories drawn as a dot while tiny; empty when borders are hidden. */ dots: ReadonlySet<string>; target?: string }
+/** `zoomBy` > 0: two places are too close together here to tell which was meant. */
+export interface Hit { id: string; zoomBy: number }
 
 /** Below this on-screen size a territory counts as tiny: it gets a dot, or a ring when highlighted. */
 export const TINY_PX = 14;
@@ -17,6 +19,11 @@ export function hitItem(t: Territory, g: GeoJSON.Geometry): HitItem {
   });
   return { id: t.id, center: t.center, sizeDeg: sizeDeg(t), rings, boxes };
 }
+
+/** Radius of a dot as drawn, a little generous. */
+const DOT_PX = 8;
+/** Smaller than this nobody can hit the shape itself, so its whole surroundings count. */
+const MICRO_PX = 5;
 
 const wrap = (d: number) => ((d + 540) % 360 + 360) % 360 - 180;
 const planar = (a: LngLat, b: LngLat) => Math.hypot(wrap(a[0] - b[0]) * Math.cos(a[1] * Math.PI / 180), a[1] - b[1]);
@@ -54,16 +61,33 @@ function edgeDistance(item: HitItem, p: LngLat, limit: number): number {
 }
 
 /**
- * Order: the asked territory if the click could plausibly mean it (tiny states inside or beside big ones),
- * then a visible dot, then the shape under the pointer, then the nearest shape within tolerance. null = open water.
+ * The shape under the pointer counts. Exceptions: on a visible dot the dot counts, and around a real microstate the
+ * microstate does (with hidden borders only if it was asked for). Both only when its centre is nearer than the centre
+ * of the shape itself, so the middle of A never counts as B. On water, the nearest place within reach. null = open water.
  */
-export function hitTerritory(at: LngLat, items: readonly HitItem[], o: HitOptions): string | null {
-  const tol = o.tolerancePx * o.degPerPx;
-  const inside = items.find((i) => contains(i, at))?.id;
-  const tiny = items
-    .filter((i) => i.sizeDeg / o.degPerPx < TINY_PX)
-    .map((i) => ({ id: i.id, d: planar(at, i.center) })).filter((x) => x.d <= tol).sort((a, b) => a.d - b.d);
-  const near = inside ? [] : items.map((i) => ({ id: i.id, d: edgeDistance(i, at, tol) })).filter((x) => x.d <= tol).sort((a, b) => a.d - b.d);
-  if (o.target && (inside === o.target || [...tiny, ...near].some((x) => x.id === o.target))) return o.target;
-  return tiny.find((x) => o.dots.has(x.id))?.id ?? inside ?? [...near, ...tiny].sort((a, b) => a.d - b.d)[0]?.id ?? null;
+export function hitTerritory(at: LngLat, items: readonly HitItem[], o: HitOptions): Hit | null {
+  const reach = o.touch ? 16 : 11, slop = o.touch ? 9 : 3, finger = o.touch ? 30 : 12;
+  const px = (i: HitItem) => i.sizeDeg / o.degPerPx, away = (i: HitItem) => planar(at, i.center) / o.degPerPx;
+  const edge = (i: HitItem, limit: number) => edgeDistance(i, at, limit * o.degPerPx) / o.degPerPx;
+  const tiny = items.filter((i) => px(i) < TINY_PX).map((i) => ({ i, d: away(i) })).filter((x) => x.d <= reach).sort((a, b) => a.d - b.d);
+  const inside = items.find((i) => contains(i, at));
+
+  let hit = inside;
+  if (inside) {
+    const seen = tiny.find((x) => o.dots.has(x.i.id)), dot = seen ?? (tiny[0]?.i.id === o.target ? tiny[0] : undefined);
+    const onDot = !!seen && seen.d <= DOT_PX;
+    if (dot && dot.d < away(inside) && (onDot || (px(dot.i) < MICRO_PX && inside.id !== o.target))) hit = dot.i;
+  } else {
+    let best = reach;
+    for (const i of items) { const d = Math.min(edge(i, reach), px(i) < TINY_PX ? away(i) : Infinity); if (d <= best) { best = d; hit = i; } }
+  }
+  if (!hit) return null;
+
+  const isDot = (i: HitItem) => o.dots.has(i.id) && px(i) < TINY_PX;
+  const chosen = hit, onDot = isDot(chosen) && away(chosen) <= DOT_PX;
+  // With hidden borders a closer look is offered only for small places, never as a hint that a big one hides a microstate.
+  const rival = (o.dots.size > 0 || px(chosen) < finger) && items.some((i) => i !== chosen && (isDot(i)
+    ? away(i) - DOT_PX <= slop
+    : ((px(i) < finger && o.dots.size > 0) || (px(chosen) < finger && !onDot)) && (i === inside || edge(i, slop) <= slop)));
+  return { id: chosen.id, zoomBy: rival ? Math.min(3.5, Math.max(1.5, Math.log2(60 / px(chosen)))) : 0 };
 }

@@ -24,6 +24,8 @@ function forms(name: string): string[] {
   }
   return out;
 }
+/** The same name but for accents, case and spelling of umlauts; no typos. */
+export const sameName = (a: string, b: string) => forms(a).some(f => forms(b).includes(f));
 /** The main name also counts without ", D.C." or "(…)"; aliases do not, as "Korea, Republic of" must not become "Korea". */
 const mainForms = (names: readonly string[]) => (names[0] ? [...forms(names[0]), ...forms(names[0].replace(/\s*(\(.*?\)|,.*$)/g, ''))] : []);
 const allForms = (names: readonly string[]) => [...mainForms(names), ...names.slice(1).flatMap(forms)];

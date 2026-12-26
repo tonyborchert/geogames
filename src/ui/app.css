@@ -143,11 +143,21 @@ small { font-size: .84rem; }
 /* Start stays reachable: a bar at the bottom on small screens, a sticky column on large ones. */
 @media (max-width: 919px) {
   .side:not(.duel-side) { position: sticky; bottom: 0; z-index: 5; margin: 0 -16px -40px; border-radius: var(--r) var(--r) 0 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
-  .side:not(.duel-side) .summary > :not(:first-child) { display: none; }
+  .side:not(.duel-side) .summary > :not(.lead, .few, .stop, .left-out-short) { display: none; }
+  .summary > .left-out-short { display: block; }
   .side:not(.duel-side) .summary .lead { font-size: .95rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .side:not(.duel-side) .side-go { margin-top: 10px; }
 }
 .duel-names { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+
+.few, .known { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 9px 11px; border-radius: var(--r-sm); background: var(--surface-2); font-size: .92rem; }
+.known, .duel-side .few, .duel-tier { margin-top: 12px; }
+.few .btn, .known .btn { flex: none; }
+.left-out-short { display: none; color: var(--muted); font-size: .85rem; }
+.left-out { color: var(--muted); font-size: .9rem; }
+.tile small em { display: block; font-style: normal; color: var(--text); margin-top: 3px; }
+.matrix-row .hint { grid-column: 1 / -1; width: 100%; margin: 4px 0 2px; }
+details.hint summary { cursor: pointer; min-height: 28px; }
 
 /* profiles */
 .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
@@ -164,6 +174,14 @@ small { font-size: .84rem; }
 .room-code b { font-size: clamp(2.4rem, 12vw, 3.4rem); letter-spacing: .12em; line-height: 1; }
 .room-people ul { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .room-people li { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+
+.room-bar { position: fixed; z-index: 40; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); translate: -50% 0; display: flex; align-items: center; gap: 10px; padding: 12px 16px; width: max-content; max-width: calc(100vw - 16px); }
+.room-bar p { font-weight: 600; margin-right: 6px; }
+body:has(.room-bar) :is(.page, .home) { padding-bottom: 110px; }
+body:has(.room-bar) .game ~ .room-bar { bottom: 80px; }
+@media (max-width: 919px) { body:has(.room-bar) .side:not(.duel-side) { bottom: 104px; margin-bottom: 0; } body:has(.room-bar) .page { padding-bottom: 130px; } .room-bar { width: calc(100vw - 16px); min-height: 84px; } .room-bar p { flex: 1; } }
+
+.lost .btn { margin-left: 12px; flex: none; }
 
 /* dialog */
 .dialog { border: 0; color: inherit; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; overflow: auto; }
@@ -217,6 +235,7 @@ small { font-size: .84rem; }
 .clock.low, .hud-energy.low { color: var(--bad); }
 .verdict { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: var(--r-sm); font-weight: 700; white-space: nowrap; }
 .verdict.good { background: var(--good); color: var(--good-text); }
+.verdict.close { background: var(--warn); color: var(--warn-text); }
 .verdict.bad { background: var(--bad); color: var(--bad-text); }
 .hud-energy, .hud-streak { display: flex; align-items: center; gap: 4px; font-weight: 700; }
 .hud-row > :last-child:not(button) { padding-right: 8px; }

@@ -5,7 +5,7 @@ import { MINIGAME_IDS, type GameConfig } from '@shared/types.ts';
 import { Segmented, Switch } from './bits.tsx';
 import { MODES, REGIONS, regionInfo } from './catalog.ts';
 import { Icon } from './icons.tsx';
-import { DIFFICULTIES, TIERS, blocker, describe, fits, relevant, setPerRegion, toggleGame, toggleRegion } from './setup.ts';
+import { DIFFICULTIES, TIERS, blocker, describe, fits, leftOut, list, relevant, setPerRegion, smallPools, toggleGame, toggleRegion, whyNot } from './setup.ts';
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const GROUPS = [...new Set(REGIONS.map((r) => r.group))];
@@ -48,8 +48,15 @@ function Regions({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onCh
   );
 }
 
+/** "Flags (no flags for its Bundesländer)", one entry per reason. */
+function notHere(region: string, tier: GameConfig['tier']): string {
+  const by = new Map<string, string[]>();
+  for (const g of MINIGAME_IDS) { const why = whyNot(g, region, tier); if (why) by.set(why, [...(by.get(why) ?? []), MINIGAMES[g].name]); }
+  return [...by].map(([why, names]) => `${list(names)} (${why})`).join('; ');
+}
+
 function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChange(c: GameConfig): void }) {
-  const possible = (g: (typeof MINIGAME_IDS)[number]) => !c.regions.length || c.regions.some((r) => fits(g, r));
+  const possible = (g: (typeof MINIGAME_IDS)[number]) => !c.regions.length || c.regions.some((r) => fits(g, r, c.tier));
   return (
     <section className="step" aria-labelledby="st-games">
       <div className="step-head">
@@ -64,12 +71,14 @@ function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChan
         <div className="tiles">
           {MINIGAME_IDS.map((id) => {
             const ok = possible(id);
+            const missing = c.regions.filter((r) => !fits(id, r, c.tier));
+            const why = missing[0] && whyNot(id, missing[0], c.tier);
             return (
               <label key={id} className="tile">
                 <input type="checkbox" checked={ok && c.minigames.includes(id)} disabled={!ok} aria-label={MINIGAMES[id].name} aria-describedby={`g-${id}`} onChange={() => onChange(toggleGame(c, id))} />
                 <span className="tile-in">
                   <Icon name={id} size={28} /><strong>{MINIGAMES[id].name}</strong>
-                  <small id={`g-${id}`}>{ok ? MINIGAMES[id].blurb : 'Needs the world or an area as region.'}</small>
+                  <small id={`g-${id}`}>{ok ? MINIGAMES[id].blurb : `Not possible here: ${why}.`}{ok && missing.length > 0 && <em>Not in {list(missing.map((r) => regionInfo(r).name), 3)}.</em>}</small>
                   <span className="tick"><Icon name="check" size={16} /></span>
                 </span>
               </label>
@@ -83,11 +92,12 @@ function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChan
             <fieldset key={r} className="matrix-row">
               <legend>{regionInfo(r).name}</legend>
               {MINIGAME_IDS.map((g) => (
-                <label key={g} title={fits(g, r) ? `${MINIGAMES[g].name}, ${regionInfo(r).name}` : `${MINIGAMES[g].name} needs the world or an area`}>
-                  <input type="checkbox" aria-label={`${MINIGAMES[g].name} in ${regionInfo(r).name}`} disabled={!fits(g, r)} checked={fits(g, r) && gamesFor(c, r).includes(g)} onChange={() => onChange(toggleGame(c, g, r))} />
+                <label key={g} title={`${MINIGAMES[g].name}: ${whyNot(g, r, c.tier) ?? regionInfo(r).name}`}>
+                  <input type="checkbox" aria-label={`${MINIGAMES[g].name} in ${regionInfo(r).name}`} disabled={!fits(g, r, c.tier)} checked={fits(g, r, c.tier) && gamesFor(c, r).includes(g)} onChange={() => onChange(toggleGame(c, g, r))} />
                   <span><Icon name={g} size={20} /><em>{MINIGAMES[g].name}</em></span>
                 </label>
               ))}
+              {notHere(r, c.tier) && <p className="hint">Not here: {notHere(r, c.tier)}.</p>}
             </fieldset>
           ))}
           {!c.regions.length && <p className="hint">Choose regions above to fill this table.</p>}
@@ -181,11 +191,16 @@ export function SetupForm({ config: c, onChange, names, onNames }: { config: Gam
   );
 }
 
-export function Summary({ config }: { config: GameConfig }) {
-  const stop = blocker(config);
+/** With `onChange` it also offers a way out when only a handful of well-known countries are left. */
+export function Summary({ config, onChange }: { config: GameConfig; onChange?(c: GameConfig): void }) {
+  const stop = blocker(config), out = stop ? [] : leftOut(config), few = smallPools(config);
   return (
     <div className="summary" aria-live="polite">
+      {few.length > 0 && (
+        <p className="few"><span>Few well-known countries: {list(few.map((f) => `${f.name} has ${f.count}`), 4)}.</span>{onChange && <button className="btn small" onClick={() => onChange({ ...config, tier: 2 })}>Use all countries</button>}</p>
+      )}
       {stop ? <p className="stop">{stop}</p> : describe(config).map((s, i) => <p key={i} className={i ? '' : 'lead'}>{s}</p>)}
+      {out.length > 0 && <><p className="left-out">Left out: {out.join('; ')}.</p><p className="left-out-short">Some games are left out in some regions. See Minigames.</p></>}
     </div>
   );
 }

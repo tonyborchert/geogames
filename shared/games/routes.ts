@@ -1,6 +1,8 @@
 import type { City, Territory } from '../types.ts';
 import { distanceKm } from '../geo.ts';
 import { connection, shortestRoute, stepsFrom } from '../path.ts';
+import { landmassOf } from '../landmass.ts';
+import { hashString } from '../rng.ts';
 import { capitalOf } from './names.ts';
 import { bigCities } from './places.ts';
 import { clamp01, formatKm, remember, type Ctx, type Difficulty, type GameDef } from './common.ts';
@@ -16,6 +18,30 @@ const BETWEEN: Record<Difficulty, [number, number]> = { 1: [2, 3], 2: [2, 5], 3:
 const neighborsIn = (all: Map<string, Territory>, maxTier = 3) => (id: string) =>
   (all.get(id)?.neighbors ?? []).filter(n => (all.get(n)?.tier ?? 9) <= maxTier);
 const knownTier = (ctx: Ctx) => Math.max(2, ctx.config.tier);
+
+/**
+ * Territories split into the parts one can walk within, see landmass.ts. By plain adjacency Russia links China to Poland, but only
+ * through Kaliningrad. Puzzles are built on this stricter net; a player's own route counts by plain adjacency.
+ * Only a country's main part and the one with its capital take part. Subdivisions have no such data and stay whole.
+ */
+interface Net { parts(id: string): string[]; next(part: string): string[]; owner(part: string): string }
+const landNet = (ctx: Ctx): Net => remember(ctx, 'landNet', () => {
+  if (ctx.region.kind === 'country') return { parts: id => [id], next: neighborsIn(ctx.all), owner: id => id };
+  const links = new Map<string, Set<string>>(), owner = new Map<string, string>(), parts = new Map<string, string[]>();
+  for (const t of ctx.all.values()) {
+    const capital = capitalOf(ctx, t);
+    parts.set(t.id, [...new Set([t.id, capital ? landmassOf(t.id, capital.at) : t.id])]);
+    for (const p of parts.get(t.id)!) { owner.set(p, t.id); links.set(p, new Set()); }
+  }
+  for (const [key, points] of Object.entries(ctx.borders)) {
+    const [a, b] = key.split('|') as [string, string];
+    for (const at of points) {
+      const x = landmassOf(a, at), y = landmassOf(b, at);
+      if (links.has(x) && links.has(y)) { links.get(x)!.add(y); links.get(y)!.add(x); }
+    }
+  }
+  return { parts: id => parts.get(id) ?? [], next: p => [...(links.get(p) ?? [])], owner: p => owner.get(p) ?? p };
+});
 
 /** Named ids that count, or null when one of them does not exist. Naming an end is harmless. */
 function named(ids: string[], all: Map<string, Territory>, from: string, to: string): string[] | null {
@@ -36,11 +62,13 @@ function findEndPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
   const inside: [string, string][] = [], outside: [string, string][] = [], short: { pair: [string, string]; steps: number }[] = [];
   const inPool = new Set(ctx.pool.map(t => t.id));
   const ends = [...ctx.all.values()].filter(t => t.tier <= ctx.config.tier);
+  const net = landNet(ctx), known = (part: string) => (ctx.all.get(net.owner(part))?.tier ?? 9) <= knownTier(ctx);
+  const nextKnown = (part: string) => net.next(part).filter(known);
   for (const from of ctx.pool) {
-    const any = stepsFrom(from.id, neighborsIn(ctx.all)), usual = stepsFrom(from.id, neighborsIn(ctx.all, knownTier(ctx)));
+    const any = stepsFrom([from.id], neighborsIn(ctx.all)), usual = stepsFrom(net.parts(from.id), nextKnown);
     for (const to of ends) {
       const steps = any.get(to.id);
-      if (steps === undefined || steps < 2 || steps > hi + 1 || usual.get(to.id) !== steps) continue;
+      if (steps === undefined || steps < 2 || steps > hi + 1 || !net.parts(to.id).some(p => usual.get(p) === steps)) continue;
       const both = inPool.has(to.id);
       if (both && from.id > to.id) continue;
       const pair: [string, string] = [from.id, to.id];
@@ -56,16 +84,16 @@ function findEndPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
 }
 
 export const countryPath: GameDef = {
-  draw(ctx, rng, difficulty) {
-    const pairs = endPairs(ctx, difficulty);
-    return pairs.length ? rng.shuffle(rng.pick(pairs)).join('|') : null;
-  },
+  // Which end comes first is as good as random, but always the same.
+  every: (ctx, difficulty) => remember(ctx, `country-path/${difficulty}`, () =>
+    endPairs(ctx, difficulty).map(([a, b]) => (hashString(a + b) % 2 ? `${a}|${b}` : `${b}|${a}`))),
   make(ctx, key) {
     const [from, to] = key.split('|').map(id => ctx.all.get(id));
     if (!from || !to) return null;
     const neighborsOf = neighborsIn(ctx.all);
-    const best = bestPath(from.id, to.id, ctx);
-    if (!best || best.length < 1) return null;
+    const best = bestPath(from.id, to.id, ctx), steps = stepsFrom([from.id], neighborsOf).get(to.id);
+    // Not a fair puzzle if jumping over an exclave would beat the best answer.
+    if (!best?.length || best.length + 1 !== steps) return null;
     const optimal = best.length;
     return {
       question: { game: 'country-path', from: from.id, to: to.id, optimal },
@@ -81,20 +109,21 @@ export const countryPath: GameDef = {
   },
 };
 
-/** Territories between the ends of a fewest-steps path, preferring well-known ones among equally short paths. */
+/** Territories between the ends of a fewest-steps path over connected land, preferring well-known ones among equally short paths. */
 function bestPath(from: string, to: string, ctx: Ctx): string[] | null {
-  const toGoal = stepsFrom(to, neighborsIn(ctx.all));
-  if (!toGoal.has(from)) return null;
+  const net = landNet(ctx), toGoal = stepsFrom(net.parts(to), net.next);
+  const length = Math.min(...net.parts(from).map(p => toGoal.get(p) ?? Infinity));
+  if (!Number.isFinite(length)) return null;
   // Walk down the distance field, keeping the cheapest (by tier) predecessor at every step.
-  let layer = new Map<string, { cost: number; path: string[] }>([[from, { cost: 0, path: [] }]]);
-  for (let left = toGoal.get(from)! - 1; left > 0; left--) {
+  let layer = new Map(net.parts(from).filter(p => toGoal.get(p) === length).map(p => [p, { cost: 0, path: [] as string[] }]));
+  for (let left = length - 1; left > 0; left--) {
     const next: typeof layer = new Map();
-    for (const [id, s] of layer) {
-      for (const n of ctx.all.get(id)!.neighbors) {
-        const t = ctx.all.get(n);
+    for (const [part, s] of layer) {
+      for (const n of net.next(part)) {
+        const t = ctx.all.get(net.owner(n));
         if (!t || toGoal.get(n) !== left) continue;
         const cost = s.cost + 10 ** t.tier;
-        if (cost < (next.get(n)?.cost ?? Infinity)) next.set(n, { cost, path: [...s.path, n] });
+        if (cost < (next.get(n)?.cost ?? Infinity)) next.set(n, { cost, path: [...s.path, t.id] });
       }
     }
     layer = next;

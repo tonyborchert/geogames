@@ -1,6 +1,6 @@
 import type { City, LngLat } from '../types.ts';
 import { destination, distanceKm, nearestOnLine, offLineKm, QUARTER_KM, toVec, type Vec3 } from '../geo.ts';
-import { capitalOf } from './names.ts';
+import { capitalOf, givesAway } from './names.ts';
 import { formatKm, gradePoint, scaleKm, type Ctx, type Difficulty, type GameDef, type Round } from './common.ts';
 
 /**
@@ -22,7 +22,11 @@ export function bigCities(cities: City[], floor: number, perCountry: number, atL
 /** Within one country's own map there is no need to spread. */
 const perCountry = (ctx: Ctx, d: Difficulty) => (ctx.region.kind === 'country' ? Infinity : { 1: 3, 2: 5, 3: 8 }[d]);
 
-const placeOf = (ctx: Ctx, c: City) => (ctx.region.kind === 'country' && c.sub && ctx.all.get(c.sub)?.name) || ctx.countries.get(c.country)?.name || '';
+/** The subdivision or country a city is in; empty when that says no more than the city's own name. */
+function placeOf(ctx: Ctx, c: City): string {
+  const t = (ctx.region.kind === 'country' && c.sub && ctx.all.get(c.sub)) || ctx.countries.get(c.country);
+  return t && !givesAway(c.name, t) ? t.name : '';
+}
 
 export const cityLocate: GameDef = {
   items(ctx, difficulty) {
@@ -40,9 +44,11 @@ export const cityLocate: GameDef = {
   make(ctx, key) {
     const c = ctx.cityById.get(key);
     if (!c) return null;
-    const isCapital = ctx.pool.some(t => t.capitalId === c.id);
+    const territoryName = placeOf(ctx, c);
+    // "Where is Vatican City? Capital of Vatican City" helps nobody, so then there is no note at all.
+    const isCapital = territoryName !== '' && ctx.pool.some(t => t.capitalId === c.id);
     return {
-      question: { game: 'city-locate', cityName: c.name, territoryName: placeOf(ctx, c), isCapital },
+      question: { game: 'city-locate', cityName: c.name, territoryName, isCapital },
       solution: { type: 'point', at: c.at, label: c.name },
       label: c.name,
       grade: a => gradePoint(a, c.at, scaleKm(ctx, 700)),

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Dialog, Page } from '../ui/bits.tsx';
 import { Icon } from '../ui/icons.tsx';
 import { SetupForm, Summary } from '../ui/SetupForm.tsx';
-import { blocker, loadProfiles, newId, parseShare, saveProfiles } from '../ui/setup.ts';
+import { blocker, learnProgress, loadProfiles, newId, parseShare, saveProfiles } from '../ui/setup.ts';
 import { useApp } from '../ui/app.ts';
 
 export function SetupScreen({ query }: { query: string }) {
@@ -18,6 +18,7 @@ export function SetupScreen({ query }: { query: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
   const stop = blocker(setup.config);
+  const known = setup.config.mode === 'learn' ? learnProgress(setup.config) : null;
   return (
     <Page title="Set up a game" actions={<a className="btn" href="#/profiles"><Icon name="bookmark" size={18} />Profiles</a>}>
       <div className="with-side">
@@ -27,10 +28,12 @@ export function SetupScreen({ query }: { query: string }) {
           <SetupForm config={setup.config} onChange={(config) => setSetup({ ...setup, config })} names={setup.names} onNames={(names) => setSetup({ ...setup, names })} />
         </main>
         <aside className="side panel" aria-label="Summary">
-          <Summary config={setup.config} />
+          <Summary config={setup.config} onChange={(config) => setSetup({ ...setup, config })} />
+          {known && !stop && <p className="known"><span><b className="num">{known.known.length}</b> of <span className="num">{known.total.toLocaleString('en')}</span> known already.</span>
+            <button className="btn small" onClick={() => play(setup.config, setup.names, { fresh: true })}>Start over</button></p>}
           <div className="side-go">
             <button className="btn" onClick={() => setSaving(true)} disabled={!!stop}><Icon name="bookmark" size={18} /><span>Save<span className="wide-only"> as profile</span></span></button>
-            <button className="btn primary big" disabled={!!stop} onClick={() => play(setup.config, setup.names)}>Start</button>
+            <button className="btn primary big" disabled={!!stop} onClick={() => play(setup.config, setup.names)}>{known ? 'Continue' : 'Start'}</button>
           </div>
         </aside>
       </div>

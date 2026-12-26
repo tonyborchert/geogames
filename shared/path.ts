@@ -42,9 +42,9 @@ export function fewestSteps(from: string, to: string, neighborsOf: NeighborsOf):
   return null;
 }
 
-/** Steps from one territory to every reachable one. */
-export function stepsFrom(from: string, neighborsOf: NeighborsOf): Map<string, number> {
-  const steps = new Map([[from, 0]]);
+/** Steps from the nearest of these territories to every reachable one. */
+export function stepsFrom(starts: Iterable<string>, neighborsOf: NeighborsOf): Map<string, number> {
+  const steps = new Map([...starts].map(id => [id, 0]));
   for (const id of steps.keys()) for (const n of neighborsOf(id)) if (!steps.has(n)) steps.set(n, steps.get(id)! + 1);
   return steps;
 }

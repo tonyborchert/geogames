@@ -1,24 +1,27 @@
 import { useState } from 'react';
 import { quickDuel } from '@shared/config.ts';
 import { MINIGAMES } from '@shared/minigames.ts';
-import { MINIGAME_IDS, type MinigameId } from '@shared/types.ts';
+import { MINIGAME_IDS, type MinigameId, type Tier } from '@shared/types.ts';
 import { useApp } from '../ui/app.ts';
-import { Page } from '../ui/bits.tsx';
-import { REGIONS } from '../ui/catalog.ts';
+import { Page, Segmented } from '../ui/bits.tsx';
+import { regionInfo, REGIONS } from '../ui/catalog.ts';
 import { Icon } from '../ui/icons.tsx';
-import { fits, playerName } from '../ui/setup.ts';
+import { fits, playerName, smallPools, TIERS, whyNot } from '../ui/setup.ts';
 import { read, write } from '../ui/store.ts';
 
 export function Duel() {
   const { setup, setSetup, server, play, join } = useApp();
   const [game, setGame] = useState<MinigameId>(() => read<MinigameId>('duelGame', 'flag-name', (v) => MINIGAME_IDS.includes(v as MinigameId)));
   const [region, setRegion] = useState(() => read<string>('duelRegion', 'world', (v) => REGIONS.some((r) => r.id === v)));
+  const [tier, setTier] = useState<Tier>(() => read<Tier>('duelTier', 1, (v) => v === 1 || v === 2 || v === 3));
   const [error, setError] = useState('');
   const [a = '', b = ''] = setup.names;
-  const place = fits(game, region) ? region : 'world';
-  const config = quickDuel(game, place);
+  const place = fits(game, region, tier) ? region : 'world';
+  const config = { ...quickDuel(game, place), tier };
+  const few = smallPools(config)[0];
+  const impossible = REGIONS.filter((r) => !fits(game, r.id, tier));
   const name = (i: number, v: string) => { const n = [a, b, ...setup.names.slice(2)]; n[i] = v; setSetup({ ...setup, names: n }); };
-  const remember = () => { write('duelGame', game); write('duelRegion', place); };
+  const remember = () => { write('duelGame', game); write('duelRegion', place); write('duelTier', tier); };
   return (
     <Page title="Quick duel">
       <div className="with-side">
@@ -39,10 +42,14 @@ export function Duel() {
           <label className="label" htmlFor="d-region">Region</label>
           <select id="d-region" className="field" value={place} onChange={(e) => setRegion(e.target.value)}>
             {[...new Set(REGIONS.map((r) => r.group))].map((g) => {
-              const items = REGIONS.filter((r) => r.group === g && fits(game, r.id));
+              const items = REGIONS.filter((r) => r.group === g && fits(game, r.id, tier));
               return items.length > 0 && <optgroup key={g} label={g}>{items.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</optgroup>;
             })}
           </select>
+          {place !== region && <p className="hint" role="status">{regionInfo(region).name} does not work with {MINIGAMES[game].name}: {whyNot(game, region, tier)}. Set to World.</p>}
+          {impossible.length > 0 && <details className="hint"><summary>{impossible.length} regions are not offered</summary>{impossible.map((r) => `${r.name}: ${whyNot(game, r.id, tier)}`).join('; ')}.</details>}
+          {regionInfo(place).kind !== 'country' && <div className="duel-tier"><Segmented<Tier> label="Which countries" value={tier} options={[...TIERS]} onChange={setTier} /></div>}
+          {few && <p className="few"><span>{few.name} has only {few.count} well-known countries.</span><button className="btn small" onClick={() => setTier(2)}>Use all countries</button></p>}
           <div className="duel-names">
             <div><label className="label" htmlFor="d-a">First player</label><input id="d-a" className="field" maxLength={24} placeholder="Player 1" value={a} onChange={(e) => name(0, e.target.value)} /></div>
             <div><label className="label" htmlFor="d-b">Second player</label><input id="d-b" className="field" maxLength={24} placeholder="Player 2" value={b} onChange={(e) => name(1, e.target.value)} /></div>

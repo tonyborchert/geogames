@@ -8,9 +8,13 @@ import { matchesEntity } from '../shared/text.ts';
 import { landmassOf } from '../shared/landmass.ts';
 import { shortestRoute } from '../shared/path.ts';
 import { buildCtx, GameSession, isPlayable, learnDeck } from '../shared/session.ts';
-import { flagTwin, type Ctx, type Difficulty } from '../shared/games/common.ts';
+import { drawKey, flagTwin, type Ctx, type Difficulty } from '../shared/games/common.ts';
 import { GAMES } from '../shared/games/index.ts';
 import { MINIGAME_IDS, type Answer, type AnswerMode, type MinigameId, type Tier } from '../shared/types.ts';
+import { playableTable } from '../scripts/build-playable.ts';
+import { quickDuel } from '../shared/config.ts';
+import { itemCount } from '../shared/playable.ts';
+import { PLAYABLE } from '../shared/playable.table.ts';
 import { config, players, rightAnswer } from './fixtures/engine.ts';
 import { landmasses, pieceAt, placesByCountry } from './fixtures/landmass.ts';
 
@@ -56,13 +60,13 @@ describe.runIf(ready)('real data', () => {
         if (answerMode !== 'type' && !['flag-name', 'territory-name', 'capital-name'].includes(game)) continue;
         for (let i = 0; i < (def.items ? Math.min(deck.length, 60) : 6); i++) {
           const t0 = performance.now();
-          const key = def.items ? (deck.length <= 60 ? deck[i]! : rng.pick(def.items(ctx, difficulty))) : def.draw!(ctx, rng, difficulty)!;
+          const key = def.items ? (deck.length <= 60 ? deck[i]! : rng.pick(def.items(ctx, difficulty))) : drawKey(def, ctx, rng, difficulty)!;
           const round = def.make(ctx, key, rng, difficulty);
           slowest = Math.max(slowest, performance.now() - t0);
           const what = `${where} ${key}`;
           expect(round, what).not.toBeNull();
           const { question: q, solution, grade } = round!;
-          expect(JSON.stringify(q), what).not.toMatch(/undefined|NaN|:""/);
+          expect(JSON.stringify(q).replace('"territoryName":""', ''), what).not.toMatch(/undefined|NaN|:""/);
           const right = rightAnswer(q, solution, ctx.allCities);
           expect(grade(right)?.score, `${what} ${JSON.stringify(right)}`).toBeCloseTo(1, 6);
           expect(grade(right)!.detail).toBeTruthy();
@@ -143,6 +147,94 @@ describe.runIf(ready)('real data', () => {
     expect(first.worst).toBeLessThan(first.total / 2);
     expect(second.total).toBeLessThan(first.total / 2);
   }, 60_000);
+
+  it('the table of what can be played is up to date', async () => {
+    const now = await playableTable(data);
+    const stale = Object.keys({ ...now, ...PLAYABLE }).filter(id => JSON.stringify(now[id]) !== JSON.stringify(PLAYABLE[id]));
+    expect(stale, 'shared/playable.table.ts does not fit the data any more. Run: npm run playable').toEqual([]);
+  }, 60_000);
+
+  it('whatever the table offers starts, whatever it does not is an error', async () => {
+    const { regions } = await data.world();
+    for (const { id } of regions) for (const game of MINIGAME_IDS) for (const tier of [1, 2, 3] as const) for (const difficulty of [1, 3] as const) {
+      const s = new GameSession(config({ mode: 'versus', regions: [id], minigames: [game], tier, difficulty }), players(1), { data, now: () => 0, seed: 1 });
+      await s.start();
+      if (itemCount(id, game, tier)) expect(s.view().phase, `${id} ${game} ${tier} ${difficulty}`).toBe('question');
+    }
+    for (const [id, game] of [['caribbean', 'country-path'], ['DEU', 'city-path'], ['atlantis', 'flag-name'], ['constructor', 'flag-name']] as const) expect(itemCount(id, game, 1), id).toBe(0);
+  }, 60_000);
+
+  it('quick duels have enough to ask', () => {
+    expect(quickDuel('territory-click', 'pacific-islands').tier).toBe(2);
+    expect(quickDuel('territory-click', 'europe').tier).toBe(1);
+    for (const ctx of contexts) for (const game of MINIGAME_IDS) {
+      const n = (t: Tier) => itemCount(ctx.region.id, game, t), { tier } = quickDuel(game, ctx.region.id);
+      expect(n(tier) >= 10 || n(tier) === Math.max(n(1), n(2), n(3)), `${ctx.region.id} ${game}`).toBe(true);
+    }
+  });
+
+  it('border hop never needs an exclave', () => {
+    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 2)!;
+    const make = (key: string) => GAMES['country-path'].make(ctx, key, createRng(1), 1);
+    expect(make('CHN|DEU')).toBeNull(); // two by way of Kaliningrad, three on foot
+    expect((make('CHN|SVK')!.solution as { ids: string[] }).ids).toEqual(['RUS', 'UKR']);
+    for (const c of contexts.filter(x => x.region.kind !== 'country')) for (const difficulty of [1, 2, 3] as const) {
+      for (const key of GAMES['country-path'].every!(c, difficulty)) {
+        const [from, to] = key.split('|') as [string, string];
+        expect(new Set([from, to])).not.toEqual(new Set(['RUS', 'DEU']));
+      }
+      for (const key of GAMES['country-path'].every!(c, difficulty).slice(0, 150)) {
+        const r = GAMES['country-path'].make(c, key, createRng(1), difficulty);
+        expect(r, key).not.toBeNull();
+        const { ids } = r!.solution as { ids: string[] }, stops = [key.split('|')[0]!, ...ids, key.split('|')[1]!].join('>');
+        expect(ids).toHaveLength((r!.question as { optimal: number }).optimal);
+        expect(stops).not.toMatch(/RUS>(POL|LTU)|(POL|LTU)>RUS|AGO>COG|COG>AGO|ESP>MAR|MAR>ESP|AZE>TUR|TUR>AZE/);
+      }
+    }
+    // A player may still use one: plain adjacency counts, and is not punished.
+    const r = make('CHN|POL') ?? make('CHN|SVK')!;
+    expect(r.grade({ type: 'path', ids: ['RUS', 'POL'] })!.score).toBe(1);
+  });
+
+  it('questions do not contain their answer', () => {
+    for (const ctx of contexts) {
+      for (const key of GAMES['capital-name'].items!(ctx, 1)) {
+        const q = GAMES['capital-name'].make(ctx, key, createRng(1), 1)!, name = (q.solution as { name: string }).name;
+        const { territoryName } = q.question as { territoryName: string };
+        if (ctx.region.kind === 'country') expect(territoryName.includes(name), `${name} / ${territoryName}`).toBe(false);
+        else expect(territoryName).not.toBe(name);
+      }
+      for (const key of GAMES['city-locate'].items!(ctx, 1)) {
+        const q = GAMES['city-locate'].make(ctx, key, createRng(1), 1)!.question as { cityName: string; territoryName: string; isCapital: boolean };
+        expect(q.territoryName).not.toBe(q.cityName);
+        if (!q.territoryName) expect(q.isCapital).toBe(false);
+      }
+    }
+    const names = (id: string) => { const c = contexts.find(x => x.region.id === id)!; return GAMES['capital-name'].items!(c, 1); };
+    expect(names('RUS')).not.toContain('RU-OMS');
+    expect(names('GBR')).not.toContain('GB-LND');
+    expect(names('ZAF')).toContain('ZA-WC');
+  });
+
+  it('defensible capitals count, but only for their own country', () => {
+    const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!;
+    const score = (id: string, text: string) => GAMES['capital-name'].make(ctx, id, createRng(1), 1)!.grade({ type: 'text', text })!.score;
+    for (const [id, ...ok] of [['IND', 'Delhi', 'New Delhi'], ['BOL', 'La Paz', 'Sucre'], ['ZAF', 'Cape Town', 'Pretoria', 'bloemfontain'], ['NLD', 'The Hague', 'Den Haag', 'Amsterdam'], ['LKA', 'Colombo'], ['MYS', 'Putrajaya']]) {
+      for (const text of ok) expect(score(id!, text), `${text} for ${id}`).toBe(1);
+    }
+    const everyone = GAMES['capital-name'].items!(ctx, 1);
+    for (const [text, own] of [['Delhi', 'IND'], ['La Paz', 'BOL'], ['Cape Town', 'ZAF'], ['The Hague', 'NLD'], ['Jerusalem', 'PSE ISR'], ['Malabo', 'GNQ'], ['Aden', 'YEM'], ['Colombo', 'LKA']] as const) {
+      expect(everyone.filter(id => score(id, text) > 0 && !own.includes(id)), text).toEqual([]);
+    }
+  });
+
+  it('no table of stats can be calculated from itself', () => {
+    const rng = createRng(3);
+    for (const ctx of contexts) for (const difficulty of [1, 2, 3] as const) for (let i = 0; i < 15; i++) {
+      const stats = GAMES['stat-match'].draw!(ctx, rng, difficulty)?.split('|')[0]!.split(',') ?? [];
+      for (const set of [['population', 'area', 'density'], ['gdp', 'population', 'gdpPerCapita']]) expect(set.every(x => stats.includes(x)), stats.join()).toBe(false);
+    }
+  });
 
   it('identical flags are known as such', () => {
     for (const ctx of contexts.filter(c => c.config.tier === 3 && c.region.id === 'world' || c.region.kind === 'country')) {

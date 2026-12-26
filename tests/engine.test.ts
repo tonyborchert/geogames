@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createLocalGame } from '../src/net/local.ts';
 import { GameData } from '../shared/data.ts';
+import { MINIGAMES } from '../shared/minigames.ts';
+import { createRng } from '../shared/rng.ts';
 import { ENERGY, GameSession, type SessionDeps } from '../shared/session.ts';
 import { MINIGAME_IDS, type Answer, type GameConfig, type GameMode, type MinigameId, type SessionView } from '../shared/types.ts';
 import { clock, config, FILES, fixtureData, players, secret, solve } from './fixtures/engine.ts';
@@ -205,22 +207,24 @@ describe('leaving for good', () => {
 describe('survival', () => {
   it('drains only during questions and pays for answers', async () => {
     const { s, time } = await game({ ...flags, mode: 'survival', timeLimit: null }, 2);
+    const spent = 20 * ENERGY.drain;
     time.add(20000);
-    expect(s.view().energy).toMatchObject({ value: 80, drainPerSec: 1 });
+    expect(s.view().energy).toMatchObject({ value: 100 - spent, drainPerSec: ENERGY.drain });
     s.submit('p1', { type: 'text', text: 'Atlantis' }); s.submit('p2', skip);
-    expect(s.view().energy).toMatchObject({ value: 65, lastDelta: -ENERGY.loss });
+    const low = 100 - spent - ENERGY.loss;
+    expect(s.view().energy).toMatchObject({ value: low, lastDelta: -ENERGY.loss });
     time.add(60000); s.tick();
-    expect(s.view().energy!.value).toBe(65);
+    expect(s.view().energy!.value).toBe(low);
     s.next('p1'); s.next('p2');
-    expect(s.view().energy!.drainPerSec).toBeCloseTo(1.06);
+    expect(s.view().energy!.drainPerSec).toBeCloseTo(ENERGY.drain * ENERGY.growth);
     s.submit('p1', solve(s));
-    expect(s.view().energy).toMatchObject({ value: 95, lastDelta: 30 });
-    s.next('p1'); s.next('p2'); s.submit('p2', solve(s));
+    expect(s.view().energy).toMatchObject({ value: low + ENERGY.gain, lastDelta: ENERGY.gain });
+    for (let i = 0; i < 3; i++) { s.next('p1'); s.next('p2'); s.submit('p2', solve(s)); }
     expect(s.view().energy!.value).toBe(100);
   });
   it('drains slower in games that take longer', async () => {
     const { s } = await game({ ...flags, mode: 'survival', minigames: ['country-path'], timeLimit: null });
-    expect(s.view().energy!.drainPerSec).toBeCloseTo(25 / 120);
+    expect(s.view().energy!.drainPerSec).toBeCloseTo((ENERGY.drain * 25) / 120);
   });
   it('ends when drained, showing the answer first', async () => {
     const { s, time } = await game({ ...flags, mode: 'survival', timeLimit: null });
@@ -232,7 +236,30 @@ describe('survival', () => {
   it('a late tick costs no more than the time limit', async () => {
     const { s, time } = await game({ ...flags, mode: 'survival', timeLimit: 10 });
     time.add(500000); s.tick();
-    expect(s.view().energy!.value).toBe(100 - 10 - 15);
+    expect(s.view().energy!.value).toBeCloseTo(100 - 10 * ENERGY.drain - ENERGY.loss);
+  });
+  it('lasts about 8, 20 and 40+ rounds for a weak, an average and a strong player', async () => {
+    // right: chance of a right answer, falling by `harder` with each step of difficulty; time: share of the time limit used.
+    const people = { weak: { right: 0.5, harder: 0.05, time: 0.65 }, average: { right: 0.75, harder: 0.05, time: 0.42 }, strong: { right: 0.95, harder: 0.03, time: 0.22 } };
+    const median: Record<string, number> = {};
+    for (const [name, p] of Object.entries(people)) {
+      const lengths: number[] = [];
+      for (let seed = 1; seed <= 60; seed++) {
+        const rng = createRng(seed * 7919), { s, time } = await game({ mode: 'survival', tier: 3 }, 1, { seed });
+        while (s.view().phase !== 'finished' && s.view().round < 200) {
+          const { question, round } = s.view();
+          time.add(MINIGAMES[question!.game].seconds * 1000 * Math.min(1, Math.max(0.08, p.time * (0.5 + rng.next()))));
+          s.submit('p1', rng.next() < p.right - p.harder * Math.min(2, Math.floor(round / 6)) ? solve(s) : skip);
+          s.tick(); s.next('p1');
+        }
+        lengths.push(s.view().round);
+      }
+      median[name] = lengths.sort((a, b) => a - b)[30]!;
+    }
+    console.log('survival, median rounds', median);
+    expect(median.weak).toBeGreaterThanOrEqual(6); expect(median.weak).toBeLessThanOrEqual(10);
+    expect(median.average).toBeGreaterThanOrEqual(16); expect(median.average).toBeLessThanOrEqual(25);
+    expect(median.strong).toBeGreaterThanOrEqual(40); expect(median.strong).toBeLessThanOrEqual(70);
   });
 });
 
@@ -267,6 +294,44 @@ describe('learn', () => {
     const q = s.view().question as { flag: string };
     s.submit('p1', skip); s.next('p1');
     expect(s.view().question).toMatchObject({ flag: q.flag });
+  });
+});
+
+describe('learn, continued', () => {
+  const learn: Partial<GameConfig> = { mode: 'learn', minigames: ['flag-name', 'stat-guess'] };
+  it('skips what is mastered and lists it for next time', async () => {
+    const first = (await game(learn)).s, total = first.view().totalRounds!;
+    for (let i = 0; i < 5; i++) { first.submit('p1', i === 2 ? skip : solve(first)); first.next('p1'); }
+    const known = first.masteredKeys();
+    expect(known).toHaveLength(4);
+    const { s } = await game(learn, 1, { mastered: [...known, 'flag-name:GONE'], seed: 99 });
+    expect(s.view().learn).toMatchObject({ mastered: 4, total });
+    let n = 0;
+    while (s.view().phase === 'question' && ++n < 100) { s.submit('p1', solve(s)); s.next('p1'); }
+    expect(n).toBe(total - 4);
+    expect(s.view().learn).toMatchObject({ mastered: total, total });
+    expect(new Set(s.masteredKeys()).size).toBe(total + 1);
+    const done = await game(learn, 1, { mastered: s.masteredKeys() });
+    expect(done.s.view()).toMatchObject({ phase: 'finished', learn: { mastered: total, total } });
+  });
+});
+
+describe('no repeats before everything was asked', () => {
+  it.each(['flag-name', 'territory-click', 'stat-guess', 'country-path'] as const)('%s', async g => {
+    for (const regions of [['world'], ['world', 'west']]) {
+      const { s } = await game({ mode: 'casual', minigames: [g], regions });
+      const seen: string[] = [];
+      let size = 0;
+      for (let i = 0; i < 80; i++) {
+        const q = JSON.stringify({ ...s.view().question, id: 0, regionId: 0 });
+        expect(q).not.toBe(seen.at(-1));
+        if (!size && seen.includes(q)) size = new Set(seen).size;
+        seen.push(q);
+        s.submit('p1', skip); s.next('p1');
+      }
+      expect(size).toBe(new Set(seen).size); // the first repeat came only once all had been asked
+      expect(size).toBeGreaterThan(5);
+    }
   });
 });
 

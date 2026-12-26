@@ -1,6 +1,7 @@
 import { DEFAULT_CONFIG, decodeConfig, encodeConfig, gamesFor, validateConfig } from '@shared/config.ts';
 import { MINIGAMES } from '@shared/minigames.ts';
-import { MINIGAME_IDS, type GameConfig, type MinigameId, type Profile, type SessionView } from '@shared/types.ts';
+import { MINIGAME_IDS, type GameConfig, type MinigameId, type Profile, type SessionView, type Tier } from '@shared/types.ts';
+import { itemCount } from '@shared/playable.ts';
 import { modeName, NAME_GAMES, regionInfo } from './catalog.ts';
 import { read, write } from './store.ts';
 
@@ -8,9 +9,48 @@ export interface Setup { config: GameConfig; names: string[] }
 
 // ───────── what a config really samples ─────────
 
-export const fits = (game: MinigameId, regionId: string) => MINIGAMES[game].regionKinds.includes(regionInfo(regionId).kind);
+const fitsKind = (game: MinigameId, regionId: string) => MINIGAMES[game].regionKinds.includes(regionInfo(regionId).kind);
+/** Whether the data has anything to ask. */
+export const fits = (game: MinigameId, regionId: string, tier: Tier) => fitsKind(game, regionId) && itemCount(regionId, game, tier) > 0;
 /** Games asked in this region: chosen and possible there. */
-export const activeGames = (c: GameConfig, regionId: string) => gamesFor(c, regionId).filter((g) => fits(g, regionId));
+export const activeGames = (c: GameConfig, regionId: string) => gamesFor(c, regionId).filter((g) => fits(g, regionId, c.tier));
+
+/** Why a game cannot be played in a region, in a few words; null when it can. */
+export function whyNot(game: MinigameId, regionId: string, tier: Tier): string | null {
+  if (fits(game, regionId, tier)) return null;
+  const { kind, units } = regionInfo(regionId);
+  if (!fitsKind(game, regionId)) return 'needs the world or an area';
+  if (kind !== 'country') for (const t of [2, 3] as const) if (t > tier && itemCount(regionId, game, t) > 0) return t === 2 ? 'needs “All countries”' : 'needs “+ Territories”';
+  if (game === 'flag-name') return `no flags for its ${units}`;
+  if (game === 'country-path' || game === 'city-path') return 'too few land borders';
+  if (game === 'stat-guess' || game === 'stat-match') return `too few figures for its ${units}`;
+  return 'too few places';
+}
+/** Chosen games that cannot be asked somewhere, e.g. "Flags in Germany (no flags for its Bundesländer)". */
+export function leftOut(c: GameConfig): string[] {
+  const groups = new Map<string, { game: MinigameId; why: string; where: string[] }>();
+  for (const r of c.regions) for (const game of gamesFor(c, r)) {
+    const why = whyNot(game, r, c.tier);
+    if (!why) continue;
+    const key = `${game}|${why}`;
+    const g = groups.get(key) ?? { game, why, where: [] };
+    g.where.push(regionInfo(r).name);
+    groups.set(key, g);
+  }
+  return [...groups.values()].map(({ game, why, where }) => `${MINIGAMES[game].name} in ${list(where, 3)} (${why})`);
+}
+
+const FEW = 5;
+/** Regions where the well-known countries alone are so few that questions repeat at once. */
+export const smallPools = (c: GameConfig) => (c.tier > 1 ? [] : c.regions.flatMap((r) => {
+  const count = itemCount(r, 'territory-name', 1);
+  return regionInfo(r).kind !== 'country' && count <= FEW && itemCount(r, 'territory-name', 2) > count ? [{ id: r, name: regionInfo(r).name, count }] : [];
+}));
+/** Roughly how many items learn mode asks; the world already contains the areas, so those are not counted twice. */
+export function learnTotal(c: GameConfig): number {
+  const world = c.regions.includes('world') ? activeGames(c, 'world') : [];
+  return c.regions.reduce((n, r) => n + activeGames(c, r).filter((g) => regionInfo(r).kind !== 'area' || !world.includes(g)).reduce((m, g) => m + itemCount(r, g, c.tier), 0), 0);
+}
 export const usedGames = (c: GameConfig) => MINIGAME_IDS.filter((g) => c.regions.some((r) => activeGames(c, r).includes(g)));
 
 export function relevant(c: GameConfig) {
@@ -66,7 +106,7 @@ export function describe(c: GameConfig): string[] {
   const clock = !r.timed ? '' : c.timeLimit === null ? 'no time limit' : c.timeLimit === 'auto' ? 'time fits each game' : `${c.timeLimit} seconds each`;
   out.push({
     survival: `Ends when the energy runs out; ${clock}.`, casual: 'No clock. Ends when you say so.',
-    versus: `${c.rounds} ${c.rounds === 1 ? 'round' : 'rounds'}, ${clock}.`, learn: 'Ends when every item is known. No clock.',
+    versus: `${c.rounds} ${c.rounds === 1 ? 'round' : 'rounds'}, ${clock}.`, learn: `About ${learnTotal(c).toLocaleString('en')} items. Ends when all are known. No clock.`,
   }[c.mode]);
   return out;
 }
@@ -76,17 +116,18 @@ export function blocker(c: GameConfig): string | null {
   if (!c.regions.length) return 'Choose at least one region.';
   if (usedGames(c).length) return null;
   if (!c.regions.some((r) => gamesFor(c, r).length)) return 'Choose at least one minigame.';
-  return 'The chosen games need a world or area region. Add one, or choose other games.';
+  const why = leftOut(c);
+  return `Nothing to play: ${list(why, 2)}. Add a region or choose other games.`;
 }
 
 export function setPerRegion(c: GameConfig, on: boolean): GameConfig {
-  return { ...c, perRegion: on ? Object.fromEntries(c.regions.map((r) => [r, activeGames(c, r)])) : {} };
+  return { ...c, perRegion: on ? Object.fromEntries(c.regions.map((r) => [r, gamesFor(c, r).filter((g) => fitsKind(g, r))])) : {} };
 }
 export function toggleRegion(c: GameConfig, id: string, matrix: boolean): GameConfig {
   const on = !c.regions.includes(id);
   const regions = on ? [...c.regions, id] : c.regions.filter((r) => r !== id);
   const { [id]: _drop, ...rest } = c.perRegion;
-  return { ...c, regions, perRegion: on && matrix ? { ...rest, [id]: c.minigames.filter((g) => fits(g, id)) } : rest };
+  return { ...c, regions, perRegion: on && matrix ? { ...rest, [id]: c.minigames.filter((g) => fitsKind(g, id)) } : rest };
 }
 export function toggleGame(c: GameConfig, game: MinigameId, regionId?: string): GameConfig {
   const flip = (l: MinigameId[]) => MINIGAME_IDS.filter((g) => (g === game ? !l.includes(g) : l.includes(g)));
@@ -98,7 +139,38 @@ export function toggleGame(c: GameConfig, game: MinigameId, regionId?: string): 
 export function loadSetup(): Setup {
   const s = read<{ config?: unknown; names?: unknown } | null>('setup', null);
   const names = Array.isArray(s?.names) ? s.names.filter((n): n is string => typeof n === 'string').slice(0, 8) : [];
-  return { config: validateConfig(s?.config) ?? structuredClone(DEFAULT_CONFIG), names: names.length ? names : [''] };
+  return { config: repairConfig(s?.config), names: names.length ? names : [''] };
+}
+/** Keeps every field that is valid by itself, so that one bad or empty field does not reset the others. */
+export function repairConfig(raw: unknown): GameConfig {
+  let c = structuredClone(DEFAULT_CONFIG);
+  if (typeof raw !== 'object' || raw === null) return c;
+  const r = raw as Partial<Record<keyof GameConfig, unknown>>;
+  const attempt = (patch: object) => { c = validateConfig({ ...c, ...patch }) ?? c; };
+  for (const k of ['mode', 'regions', 'minigames', 'perRegion', 'tier', 'difficulty', 'rounds', 'timeLimit'] as const) if (k in r) attempt({ [k]: r[k] });
+  if (typeof r.options === 'object' && r.options !== null) for (const [k, v] of Object.entries(r.options)) if (k in c.options) attempt({ options: { ...c.options, [k]: v } });
+  // "Nothing chosen" cannot start, but it is a state the setup screen can be in.
+  const empty = (x: unknown) => Array.isArray(x) && !x.length;
+  if (empty(r.minigames)) c = { ...c, minigames: [] };
+  if (empty(r.regions)) c = { ...c, regions: [], perRegion: {} };
+  return c;
+}
+
+// ───────── learn progress ─────────
+
+interface Progress { key: string; known: string[]; total: number }
+const isProgress = (v: unknown) => Array.isArray(v) && v.every((p: Partial<Progress> | null) => typeof p?.key === 'string' && Array.isArray(p.known) && typeof p.total === 'number');
+/** Same regions, games and tier: how names are answered does not change what is known. */
+const learnKey = (c: GameConfig) => encodeConfig({
+  ...DEFAULT_CONFIG, mode: 'learn', regions: [...c.regions].sort(), minigames: MINIGAME_IDS.filter((g) => c.minigames.includes(g)),
+  perRegion: Object.fromEntries(Object.entries(c.perRegion).sort(([a], [b]) => (a < b ? -1 : 1))), tier: c.tier, difficulty: c.difficulty, options: { ...DEFAULT_CONFIG.options, cities: c.options.cities },
+});
+const loadProgress = () => read<Progress[]>('learn', [], isProgress);
+export const learnProgress = (c: GameConfig): Progress | null => (c.regions.length ? (loadProgress().find((p) => p.key === learnKey(c)) ?? null) : null);
+/** Forgets the progress when nothing or everything is known. */
+export function saveLearn(c: GameConfig, known: string[], total: number): void {
+  const key = learnKey(c), rest = loadProgress().filter((p) => p.key !== key);
+  write('learn', known.length && known.length < total ? [{ key, known, total }, ...rest].slice(0, 20) : rest);
 }
 export const saveSetup = (s: Setup) => write('setup', s);
 export const playerName = () => read('name', '', (v) => typeof v === 'string');
@@ -138,11 +210,10 @@ export function parseShare(text: string): { name: string; config: GameConfig } |
 
 /** What counts as a better run, per mode. */
 export interface Run { value: number; label: string }
-/** `played`: rounds with a solution shown; ending a game early leaves the last question open. */
-export function runOf(v: SessionView, played: number): Run | null {
+export function runOf(v: SessionView): Run | null {
   const top = Math.max(0, ...v.players.map((p) => p.score));
   switch (v.config.mode) {
-    case 'survival': return { value: played, label: played === 1 ? 'round' : 'rounds' };
+    case 'survival': { const n = Math.max(0, ...v.players.map((p) => p.correct)); return { value: n, label: n === 1 ? 'correct answer' : 'correct answers' }; }
     case 'versus': return { value: top, label: 'points' };
     case 'casual': return { value: v.bestStreak, label: 'in a row' };
     case 'learn': return null;
@@ -150,11 +221,11 @@ export function runOf(v: SessionView, played: number): Run | null {
 }
 const bestKey = (c: GameConfig) => encodeConfig({ ...c, regions: [...c.regions].sort() });
 type Bests = Record<string, number>;
-const loadBests = () => read<Bests>('bests', {}, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
+const loadBests = () => read<Bests>('best', {}, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
 export const bestFor = (c: GameConfig): number | null => { const v = loadBests()[bestKey(c)]; return typeof v === 'number' ? v : null; };
 /** Stores the run when it beats the best; returns the best before it. */
 export function recordRun(c: GameConfig, value: number): number | null {
   const before = bestFor(c);
-  if (value > (before ?? 0)) write('bests', { ...loadBests(), [bestKey(c)]: value });
+  if (value > (before ?? 0)) write('best', { ...loadBests(), [bestKey(c)]: value });
   return before;
 }

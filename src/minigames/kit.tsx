@@ -23,6 +23,10 @@ export interface Play {
   reveal: Reveal | null;
   /** Answer sent, or the round is over: controls stay visible but do nothing. */
   locked: boolean;
+  /** What to send if time runs out now. */
+  draft: { current: Answer | null };
+  /** Several people take turns on this device, so nobody is "you". */
+  shared: boolean;
   submit(a: Answer): void;
   assets: Assets;
   globe: Globe | null;
@@ -42,6 +46,16 @@ export function useScene(scene: Scene, onClick?: (c: ClickInfo) => void, onDrag?
   });
   useEffect(() => () => { if (globe) globe.onClick = globe.onDrag = null; }, [globe]);
 }
+
+/** Registers the unsent answer; the stage submits it just before time is up. */
+export function useDraft(answer: Answer | null): void {
+  const { draft } = usePlay();
+  useEffect(() => { draft.current = answer; });
+  useEffect(() => () => { draft.current = null; }, [draft]);
+}
+
+const coarse = typeof matchMedia === 'function' ? matchMedia('(hover: none)') : null;
+export const Tap = () => (coarse?.matches ? 'Tap' : 'Click');
 
 export function useAsync<T>(make: (() => Promise<T>) | null, deps: unknown[]): { value: T | null; failed: boolean; retry(): void } {
   const [state, set] = useState<{ value: T | null; failed: boolean }>({ value: null, failed: false });
@@ -110,20 +124,26 @@ export const Sign = ({ ok }: { ok: boolean }) => (
 export const Swatch = ({ color }: { color: string }) => <i className="gg-swatch" style={{ '--mark': color.startsWith('--') ? `var(${color})` : color } as React.CSSProperties} />;
 
 function Results({ reveal, answerText }: { reveal: Reveal; answerText?: (a: Answer) => string | null }) {
-  const { view, meId } = usePlay();
+  const { view, meId, shared } = usePlay();
   const rows = view.players.flatMap((p) => { const r = reveal.results[p.id]; return r ? [{ p, r }] : []; });
-  const line = (r: AnswerResult) => {
-    const said = r.answer.type === 'skip' ? null : answerText?.(r.answer);
-    return [said, r.detail || (r.answer.type === 'skip' ? 'No answer' : null)].filter(Boolean).join(' · ');
+  const versus = view.config.mode === 'versus', choices = view.question && 'choices' in view.question ? view.question.choices : undefined;
+  const line = (p: PlayerState, r: AnswerResult) => {
+    const a = r.answer, own = a.type === 'skip' ? null : answerText?.(a);
+    // A wrong name is the player's word, not a fact.
+    const word = r.correct ? null : a.type === 'text' ? a.text : a.type === 'territory' ? choices?.find((c) => c.id === a.id)?.label : null;
+    if (word) return `${p.id === meId && !shared ? 'You said' : 'Said'} ${word}`;
+    return [own, r.detail || (a.type === 'skip' ? 'No answer' : null)].filter(Boolean).join(' · ');
   };
+  const points = (r: AnswerResult) => `+${Math.round(r.score * 1000)}`;
   if (rows.length < 2) {
-    const r = rows[0]?.r;
-    return r ? <p className="gg-verdict"><Sign ok={r.correct} /><span>{line(r) || (r.correct ? 'Correct' : 'Not this time')}</span></p> : null;
+    const one = rows[0];
+    return one ? <p className="gg-verdict"><Sign ok={one.r.correct} /><span>{line(one.p, one.r) || (one.r.correct ? 'Correct' : 'Not this time')}{versus && <span className="muted">, {points(one.r)} points</span>}</span></p> : null;
   }
   return (
     <ul className="gg-results">
-      {rows.map(({ p, r }: { p: PlayerState; r: AnswerResult }) => (
-        <li key={p.id} className={p.id === meId ? 'me' : ''}><Swatch color={p.color} /><b>{p.name}</b><span>{line(r)}</span><Sign ok={r.correct} /></li>
+      {rows.map(({ p, r }) => (
+        <li key={p.id} className={p.id === meId && !shared ? 'me' : ''}><Swatch color={p.color} /><b>{p.name}</b><span>{line(p, r)}</span>
+          {versus && <span className="gg-points num"><b>{points(r)}</b><small>{p.score.toLocaleString('en-US')} total</small></span>}<Sign ok={r.correct} /></li>
       ))}
     </ul>
   );
@@ -143,6 +163,7 @@ export const claim = (e: React.KeyboardEvent | React.FormEvent) => { e.preventDe
 export function TextAnswer({ label, onSubmit }: { label: string; onSubmit(text: string): void }) {
   const { locked } = usePlay();
   const [text, setText] = useState('');
+  useDraft(text.trim() ? { type: 'text', text: text.trim() } : null);
   const ref = useRef<HTMLInputElement>(null);
   useTypeAnywhere(ref, locked);
   useEffect(() => focusSoon(ref.current), []);
@@ -179,9 +200,9 @@ export function Choices({ choices, rightId, onPick }: { choices: Choice[]; right
 }
 
 /** Text box with suggestions from two letters on. Enter takes the highlighted one; Enter on an empty box calls onEmptyEnter. */
-export function Combo<T extends { id: string; name: string; aliases: string[] }>({ items, label, hint, onPick, onEmptyEnter, onEmptyBackspace, disabled }: {
+export function Combo<T extends { id: string; name: string; aliases: string[] }>({ items, label, hint, onPick, onActive, onEmptyEnter, onEmptyBackspace, disabled }: {
   items: readonly T[]; label: string; hint?: (item: T, shown: T[]) => string | undefined;
-  onPick(item: T): void; onEmptyEnter?(): void; onEmptyBackspace?(): void; disabled?: boolean;
+  onPick(item: T): void; /** The suggestion Enter would take. */ onActive?(item: T | null): void; onEmptyEnter?(): void; onEmptyBackspace?(): void; disabled?: boolean;
 }) {
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
@@ -190,6 +211,7 @@ export function Combo<T extends { id: string; name: string; aliases: string[] }>
   useTypeAnywhere(ref, !!disabled);
   useEffect(() => focusSoon(ref.current), []);
   const found = useMemo(() => (text.trim().length >= 2 ? search(text, items, names, 7) : []), [text, items]);
+  useEffect(() => { onActive?.(found[active] ?? null); }, [found, active]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (item: T | undefined) => { if (!item || disabled) return; onPick(item); setText(''); setOpen(false); setActive(0); ref.current?.focus({ preventScroll: true }); };
   const shown = open && !disabled && text.trim().length >= 2;
   return (

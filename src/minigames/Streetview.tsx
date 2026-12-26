@@ -3,7 +3,7 @@ import type { LngLat } from '@shared/types';
 import { AttributionControl, Map as GLMap, NavigationControl } from '../map/engine.ts';
 import { getMapsKey, loadStreetView, onKeyRefused } from '../map/google.ts';
 import { isDiscord } from '../net/frame.ts';
-import { Card, usePlay, type Q } from './kit.tsx';
+import { Card, Tap, usePlay, type Q } from './kit.tsx';
 import { Confirm, usePin } from './PlaceGames.tsx';
 
 /** In Discord the URL mapping "/esri" → server.arcgisonline.com is needed; its proxy no longer wants a /.proxy prefix. */
@@ -71,7 +71,7 @@ export function Streetview({ q }: { q: Q<'streetview'> }) {
     {!reveal && <div className="gg-photo-box" style={{ visibility: narrow && open ? 'hidden' : undefined }}>
       {street ? <Panorama pano={q.pano!} onFail={() => setNoPano(true)} /> : <Satellite at={q.at} />}
     </div>}
-    <Card title={reveal ? 'It was here' : 'Where is this?'} note={reveal || locked ? null : open && narrow ? 'Tap the globe to place your pin.' : street ? 'Look around, then place your pin.' : 'Seen from above. Drag and zoom, then place your pin.'}>
+    <Card title={reveal ? 'It was here' : 'Where is this?'} note={reveal || locked ? null : open && narrow ? `${Tap()} the globe to place your pin.` : street ? 'Look around, then place your pin.' : 'Seen from above. Drag and zoom, then place your pin.'}>
       {narrow && !reveal && <div className="gg-row">
         <button type="button" className="btn" aria-pressed={open} onClick={() => setOpen(!open)}>{open ? 'Back to the picture' : 'Open the globe'}</button>
         {open && !locked && <button type="button" className="btn primary" disabled={!pin} onClick={confirm}>Confirm</button>}

@@ -6,10 +6,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DEFAULT_CONFIG, encodeConfig } from '../shared/config.ts';
 import type { GameConfig, SessionView } from '../shared/types.ts';
 import { App } from '../src/App.tsx';
-import { Game } from '../src/screens/Game.tsx';
+import { Game, verdict } from '../src/screens/Game.tsx';
 import { REGIONS } from '../src/ui/catalog.ts';
 import { SetupForm, Summary } from '../src/ui/SetupForm.tsx';
-import { activeGames, blocker, describe as inWords, loadProfiles, loadSetup, parseShare, PRESETS, recordRun, shareLink, toggleRegion } from '../src/ui/setup.ts';
+import { activeGames, blocker, describe as inWords, fits, leftOut, learnProgress, loadProfiles, loadSetup, parseShare, PRESETS, recordRun, repairConfig, saveLearn, shareLink, smallPools, toggleRegion, whyNot } from '../src/ui/setup.ts';
 
 vi.mock('../src/map/index.ts', () => ({ MinigameStage: () => <button aria-disabled="true">Answered</button>, googlePanoResolver: () => undefined }));
 
@@ -51,8 +51,8 @@ test('options that do not apply are hidden', () => {
 test('games that need the wide world are blocked and explained for one country', () => {
   render(<Harness start={cfg({ regions: ['DEU'], minigames: ['line-city'] })} />);
   expect((screen.getByRole('checkbox', { name: 'On the line' }) as HTMLInputElement).disabled).toBe(true);
-  expect(blocker(latest)).toMatch(/world or area/);
-  expect(screen.getByText(/The chosen games need a world or area region/)).toBeTruthy();
+  expect(blocker(latest)).toMatch(/needs the world or an area/);
+  expect(screen.getByText(/Nothing to play/)).toBeTruthy();
 });
 
 test('search finds regions, Enter toggles the first', () => {
@@ -65,12 +65,12 @@ test('search finds regions, Enter toggles the first', () => {
 });
 
 test('different games per region', () => {
-  render(<Harness start={cfg({ regions: ['europe', 'DEU'], minigames: ['flag-name', 'line-city'] })} />);
+  render(<Harness start={cfg({ regions: ['europe', 'DEU'], minigames: ['territory-name', 'line-city'] })} />);
   fireEvent.click(screen.getByRole('switch', { name: 'Different games per region' }));
-  expect(latest.perRegion).toEqual({ europe: ['flag-name', 'line-city'], DEU: ['flag-name'] });
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Flags in Europe' }));
+  expect(latest.perRegion).toEqual({ europe: ['territory-name', 'line-city'], DEU: ['territory-name'] });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Name the shape in Europe' }));
   expect(activeGames(latest, 'europe')).toEqual(['line-city']);
-  expect(activeGames(latest, 'DEU')).toEqual(['flag-name']);
+  expect(activeGames(latest, 'DEU')).toEqual(['territory-name']);
   expect(inWords(latest).join(' ')).toContain('differ by region');
   expect(toggleRegion(latest, 'DEU', true).perRegion).not.toHaveProperty('DEU');
   fireEvent.click(screen.getByRole('checkbox', { name: /^Germany/ }));
@@ -78,6 +78,59 @@ test('different games per region', () => {
   expect(screen.getByRole('switch').getAttribute('aria-checked') ?? (screen.getByRole('switch') as HTMLInputElement).checked).toBeTruthy();
   fireEvent.click(screen.getByRole('switch'));
   expect(latest.perRegion).toEqual({});
+});
+
+test('what the data cannot offer is left out in plain words, not silently', () => {
+  expect(fits('country-path', 'caribbean', 3)).toBe(false);
+  expect(whyNot('country-path', 'caribbean', 3)).toBe('too few land borders');
+  expect(whyNot('stat-match', 'west-africa', 1)).toBe('needs “All countries”');
+  expect(whyNot('stat-match', 'west-africa', 2)).toBeNull();
+  const c = cfg({ regions: ['europe', 'caribbean'], minigames: ['country-path', 'territory-name'] });
+  expect(activeGames(c, 'caribbean')).toEqual(['territory-name']);
+  expect(leftOut(c)).toEqual(['Border hop in Caribbean (too few land borders)']);
+  expect(blocker(cfg({ regions: ['caribbean'], minigames: ['country-path'] }))).toContain('too few land borders');
+  render(<Harness start={c} />);
+  expect(screen.getByText(/Left out: Border hop in Caribbean/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('switch'));
+  expect((screen.getByRole('checkbox', { name: 'Border hop in Caribbean' }) as HTMLInputElement).disabled).toBe(true);
+  expect(screen.getByText(/Not here:.*Border hop.*too few land borders/)).toBeTruthy();
+});
+
+test('small pools are pointed out with a way to widen them', () => {
+  const c = cfg({ regions: ['pacific-islands'], minigames: ['territory-name'] });
+  expect(smallPools(c)).toEqual([{ id: 'pacific-islands', name: 'Pacific Islands', count: 2 }]);
+  expect(smallPools({ ...c, tier: 2 })).toEqual([]);
+  const change = vi.fn();
+  render(<Summary config={c} onChange={change} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Use all countries' }));
+  expect(change).toHaveBeenCalledWith({ ...c, tier: 2 });
+});
+
+test('a setup is restored field by field', () => {
+  expect(repairConfig({ ...cfg({ mode: 'learn', tier: 3 }), regions: [] })).toEqual(cfg({ mode: 'learn', tier: 3, regions: [] }));
+  expect(repairConfig({ ...cfg({ regions: ['DEU'], rounds: 7 }), tier: 9, options: { answerMode: 'choice', borders: 'x' } }))
+    .toEqual(cfg({ regions: ['DEU'], rounds: 7, options: { ...DEFAULT_CONFIG.options, answerMode: 'choice' } }));
+  expect(repairConfig({ ...cfg(), minigames: [] }).minigames).toEqual([]);
+  expect(repairConfig('junk')).toEqual(DEFAULT_CONFIG);
+});
+
+test('learn progress is kept per setup and forgotten when complete', () => {
+  const c = cfg({ mode: 'learn', regions: ['europe', 'asia'] });
+  saveLearn(c, ['flag-name:FRA'], 10);
+  expect(learnProgress({ ...c, regions: ['asia', 'europe'], mode: 'survival', options: { ...c.options, answerMode: 'choice' } })?.known).toEqual(['flag-name:FRA']);
+  expect(learnProgress({ ...c, tier: 2 })).toBeNull();
+  localStorage.setItem('geogames.setup', JSON.stringify({ config: c, names: [''] }));
+  render(<App />);
+  expect(screen.getByRole('button', { name: /Learn.*Continue: 1 of 10 known/ })).toBeTruthy();
+  saveLearn(c, Array.from({ length: 10 }, (_, i) => `k${i}`), 10);
+  expect(learnProgress(c)).toBeNull();
+});
+
+test('partial credit is not called a miss', () => {
+  expect(verdict({ correct: false, score: 0.397 }).word).toBe('Close,');
+  expect(verdict({ correct: false, score: 0.003 }).word).toBe('Far off,');
+  expect(verdict({ correct: false, score: 0 }).word).toBe('Missed');
+  expect(verdict({ correct: true, score: 0.6 }).word).toBe('Correct');
 });
 
 test('presets are playable, links survive a round trip', () => {

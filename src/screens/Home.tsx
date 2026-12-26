@@ -6,9 +6,9 @@ import { MODES } from '../ui/catalog.ts';
 import { DesignButton } from '../ui/DesignPicker.tsx';
 import { Icon } from '../ui/icons.tsx';
 import { MiniGlobe } from '../ui/MiniGlobe.tsx';
-import { bestFor, blocker, DIFFICULTIES, gameCount, regionList, relevant, TIERS } from '../ui/setup.ts';
+import { bestFor, blocker, DIFFICULTIES, gameCount, learnProgress, learnTotal, regionList, relevant, TIERS } from '../ui/setup.ts';
 
-const BEST = { survival: 'rounds', casual: 'in a row', versus: 'points', learn: '' } as const;
+const BEST = { survival: 'correct', casual: 'in a row', versus: 'points', learn: '' } as const;
 
 export function Home() {
   const { setup, server, play } = useApp();
@@ -18,6 +18,8 @@ export function Home() {
     const c = { ...config, mode };
     if (blocker(c)) go('#/setup'); else play(c, names);
   };
+  const known = learnProgress(config);
+  const items = learnTotal(config);
   const lostInvite = server === null && linkedRoom();
   return (
     <div className="home">
@@ -45,7 +47,7 @@ export function Home() {
                 <li key={m.id}>
                   <button className="mode-go" onClick={() => start(m.id)}>
                     <Icon name={m.id} size={26} />
-                    <span><strong>{m.name}</strong><small>{m.blurb}</small></span>
+                    <span><strong>{m.name}</strong><small>{m.id !== 'learn' || !items ? m.blurb : known ? `Continue: ${known.known.length} of ${known.total.toLocaleString('en')} known.` : `About ${items.toLocaleString('en')} items. Misses come back until you know them.`}</small></span>
                     {best !== null ? <span className="best num"><b>{best.toLocaleString('en')}</b> best, {BEST[m.id]}</span> : <span className="go-arrow"><Icon name="next" /></span>}
                   </button>
                 </li>

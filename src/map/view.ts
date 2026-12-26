@@ -1,4 +1,4 @@
-import type { LngLat } from '@shared/types';
+import type { LngLat, Region } from '@shared/types';
 
 /** Camera maths for a north-up globe. MapLibre keeps ground scale equal to Mercator at the centre latitude, hence the cos(lat). */
 const RAD = Math.PI / 180;
@@ -39,13 +39,23 @@ function towards(a: LngLat, b: LngLat, max: number): LngLat {
   return toLngLat([0, 1, 2].map((i) => u[i]! * k + v[i]! * l));
 }
 
+/** Centre of the smallest cap holding all points: steps of shrinking size towards whichever point is farthest. */
+function middle(points: LngLat[], start: LngLat): LngLat {
+  let c = start;
+  for (let i = 1; i <= 80; i++) {
+    const far = points.reduce((a, b) => (ortho(b, c)[2] < ortho(a, c)[2] ? b : a));
+    c = towards(c, far, Math.acos(Math.max(-1, Math.min(1, ortho(far, c)[2]))) / RAD / (i + 1));
+  }
+  return c;
+}
+
 export function globeView(center: LngLat, w: number, h: number, viewportH = h, fill = 0.94): View {
   const s = (Math.min(w, h) / 2) * fill;
   return { center, zoom: zoomFor(radiusForSilhouette(Math.max(s, 40), cameraDistance(viewportH)), center[1]) };
 }
 
 /** Smallest view containing all points in a w × h px window. `minHalf` is the least half-width shown, in degrees. */
-export function fitView(points: LngLat[], w: number, h: number, viewportH = h, minHalf = 4, margin = 0.84): View {
+export function fitView(points: LngLat[], w: number, h: number, viewportH = h, minHalf = 4, margin = 0.84, even = false): View {
   const sum = [0, 0, 0];
   for (const p of points) vec(p).forEach((v, i) => { sum[i]! += v; });
   let c = Math.hypot(...sum) < 1e-6 ? points[0]! : toLngLat(sum);
@@ -63,13 +73,21 @@ export function fitView(points: LngLat[], w: number, h: number, viewportH = h, m
   }
   c = [((c[0] + 540) % 360) - 180, Math.max(-78, Math.min(78, c[1]))];
   // Too far apart to show at once: keep the first point (the answer) well in front, turned towards the others.
-  if (e.back) c = towards(points[0]!, c, 50);
+  if (e.back) c = even ? middle(points, c) : towards(points[0]!, c, 50);
   const whole = globeView(c, w, h, viewportH);
   if (e.back) return whole;
   const min = Math.sin(minHalf * RAD);
   const hx = Math.max(-e.x0, e.x1, min), hy = Math.max(-e.y0, e.y1, min);
   return { center: c, zoom: Math.max(whole.zoom, zoomFor(Math.min((w / 2) / hx, (h / 2) / hy) * margin, c[1])) };
 }
+
+/** Region zooms are meant for a map about 760 px across. */
+export function regionView(region: Pick<Region, 'kind' | 'center' | 'zoom'>, w: number, h: number, viewportH = h): View {
+  if (region.kind === 'world') return globeView([region.center[0], 18], w, h, viewportH);
+  return { center: region.center, zoom: Math.max(globeView(region.center, w, h, viewportH).zoom, region.zoom + Math.log2(Math.min(w, h * 1.25) / 760)) };
+}
+/** Least half-width in degrees worth showing in a region: close-ups in Switzerland must be closer than in Europe. */
+export const closeUp = (region: Pick<Region, 'zoom'>, most: number) => Math.min(most, (0.35 * 267) / 2 ** region.zoom);
 
 export function bboxPoints([w, s, e, n]: [number, number, number, number]): LngLat[] {
   const east = e < w ? e + 360 : e, mid = (w + east) / 2;

@@ -1,5 +1,5 @@
 import type { StatDef, StatId, Territory } from '../types.ts';
-import { clamp01, type Ctx, type Difficulty, type GameDef } from './common.ts';
+import { clamp01, remember, type Ctx, type Difficulty, type GameDef } from './common.ts';
 
 /** Percentages and years live in a narrow range, so they are judged by difference, the rest by ratio. */
 const isBounded = (d: StatDef) => d.unit.includes('%') || /\byears?\b/i.test(d.unit);
@@ -35,14 +35,11 @@ const statScore = (guess: number, truth: number, d: StatDef, range: number) =>
 const HEADLINE: StatId[] = ['population', 'area', 'gdpPerCapita', 'lifeExpectancy', 'elevationMax'];
 
 export const statGuess: GameDef = {
-  draw(ctx, rng, difficulty) {
+  every: (ctx, difficulty) => remember(ctx, `stat-guess/${difficulty}`, () => {
     const defs = ctx.statDefs.filter(d => ctx.pool.some(t => usable(t, d)));
     const easy = defs.filter(d => HEADLINE.includes(d.id));
-    const list = difficulty === 1 && easy.length ? easy : defs;
-    if (!list.length) return null;
-    const d = rng.pick(list);
-    return `${rng.pick(ctx.pool.filter(t => usable(t, d))).id}|${d.id}`;
-  },
+    return (difficulty === 1 && easy.length ? easy : defs).flatMap(d => ctx.pool.filter(t => usable(t, d)).map(t => `${t.id}|${d.id}`));
+  }),
   make(ctx, key) {
     const [id, statId] = key.split('|');
     const t = ctx.all.get(id!), stat = ctx.statDefs.find(d => d.id === statId);
@@ -64,6 +61,9 @@ const TABLE: Record<Difficulty, { rows: number; stats: number; ratio: number; sh
   3: { rows: 5, stats: 4, ratio: 1.4, share: 0.15 },
 };
 
+/** In each of these any two give the third, so a table never has all of them. */
+const DERIVED: StatId[][] = [['population', 'area', 'density'], ['gdp', 'population', 'gdpPerCapita']];
+
 /** Key: stat ids and territory ids, each joined by ",". */
 export const statMatch: GameDef = {
   draw(ctx, rng, difficulty) {
@@ -79,6 +79,7 @@ export const statMatch: GameDef = {
       for (const d of rng.shuffle(ctx.statDefs)) {
         const having = left.filter(t => usable(t, d));
         if (having.length < Math.min(3, rows)) continue;
+        if (DERIVED.some(set => set.includes(d.id) && set.every(id => id === d.id || defs.some(x => x.id === id)))) continue;
         defs.push(d);
         left = having;
         if (defs.length === stats) break;
