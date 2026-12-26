@@ -157,8 +157,8 @@ describe('MinigameStage state', () => {
   it('starts at a side of the world that has nothing to do with the answer', () => {
     const spots = Array.from({ length: 400 }, (_, i) => startAt(`${i % 9}-${(i * 7919).toString(36)}`));
     expect(startAt('3-abc')).toEqual(startAt('3-abc'));
-    expect(spots.every(([x, y]) => x >= -180 && x < 180 && y >= -25 && y < 45)).toBe(true);
-    for (const from of [-180, -90, 0, 90]) expect(spots.filter(([x]) => x >= from && x < from + 90).length).toBeGreaterThan(70);
+    expect(spots.every(([x, y]) => x >= -115 && x < 150 && y >= -20 && y < 45)).toBe(true); // never the open Pacific
+    for (const from of [-115, -50, 15, 80]) expect(spots.filter(([x]) => x >= from && x < from + 65).length).toBeGreaterThan(70);
     expect(new Set(spots.map(String)).size).toBe(400);
   });
   it('tells once when the first map is on the screen', async () => {

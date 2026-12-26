@@ -128,7 +128,9 @@ export function SetupForm({ config: c, onChange, names, onNames, modes, shared }
         <Places c={c} onPick={(id) => onChange(toggleRegion(c, id, matrix))} onClear={() => games({ ...c, regions: [], perRegion: {} }, matrix)} />
         <div className="row under">
           <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setMore(true)}><Icon name="sliders" size={18} />Options</button>
-          {!matrix && <button type="button" className="btn quiet" onClick={() => onChange({ ...c, minigames: c.minigames.length ? [] : [...MINIGAME_IDS] })}>{c.minigames.length ? 'None' : 'All'}</button>}
+          {!matrix && (c.minigames.length
+            ? <button type="button" className="btn quiet square" aria-label="Clear minigames" title="Clear" onClick={() => onChange({ ...c, minigames: [] })}><Icon name="close" size={18} /></button>
+            : <button type="button" className="btn quiet" onClick={() => onChange({ ...c, minigames: [...MINIGAME_IDS] })}>All</button>)}
         </div>
       </div>
       {more && <Dialog title="Options" wide onClose={() => setMore(false)}>

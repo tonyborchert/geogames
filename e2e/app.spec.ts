@@ -17,7 +17,7 @@ const name = (g: MinigameId) => MINIGAMES[g].name;
 /** A versus game on this device with just one minigame, chosen the way a player does. */
 async function versus(page: Page, game: MinigameId): Promise<void> {
   await page.goto('#/customize/versus');
-  await page.getByRole('button', { name: 'None' }).click();
+  await page.getByRole('button', { name: 'Clear minigames' }).click();
   await page.getByRole('checkbox', { name: name(game), exact: true }).press('Space');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
 }

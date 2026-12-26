@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from 'geojson';
 import { feature, merge, mesh } from 'topojson-client';
+import { shortestRoute } from '../shared/land.ts';
 
 type XY = [number, number];
 const W = 160, H = 100, RAD = Math.PI / 180;
@@ -103,14 +104,12 @@ function along([lon, lat]: XY, az: number, deg: number): XY {
   const p = lat * RAD, a = az * RAD, d = deg * RAD, q = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(a));
   return [lon + Math.atan2(Math.sin(a) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(q)) / RAD, q / RAD];
 }
-function between(a: XY, b: XY, n = 24): XY[] {
-  const v = ([lon, lat]: XY) => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)], p = v(a), q = v(b);
-  return Array.from({ length: n + 1 }, (_, i) => { const t = i / n, [x, y, z] = p.map((c, k) => c * (1 - t) + q[k]! * t) as [number, number, number]; return [Math.atan2(y, x) / RAD, Math.atan2(z, Math.hypot(x, y)) / RAD]; });
-}
 
 const name = view([22, 6], 62), capital = view([6, 46.5], 285), pin = view([78, 24], 175, 80, 74), click = view([-62, -18], 98), hop = view([8, 47], 290), trip = view([54, 32], 172), fan = view([58, 14], 74);
 const cairo: XY = [31.2, 30], istanbul: XY = [29, 41], delhi: XY = [77.2, 28.6], AZ = 82, REACH = 76, HALF = 13;
 const ray = (a: number) => Array.from({ length: 20 }, (_, i) => along(cairo, AZ + a, (REACH * i) / 19));
+/** Bends round the water, as the line in the game does. */
+const way = shortestRoute({ at: istanbul, country: 'TUR' }, { at: delhi, country: 'IND' }, JSON.parse(readFileSync(new URL('../public/data/land.json', import.meta.url), 'utf8')), ['IRN', 'PAK'])!;
 const wedge = (h: number) => path([[...ray(-h), ...Array.from({ length: 9 }, (_, i) => along(cairo, AZ - h + (2 * h * i) / 8, REACH)), ...ray(h).reverse()].map((p): XY => { const [x, y] = fan(p); return [x, y]; })], true);
 const out = {
   NAME: { land: land(name), borders: lines(name, borders), hit: shapes(name, ['COD']) },
@@ -118,11 +117,11 @@ const out = {
   PIN: { land: land(pin), borders: lines(pin, borders), city: spot(pin, [77.2, 24]) },
   CLICK: { land: land(click), borders: lines(click, borders), hit: shapes(click, ['BRA']) },
   HOP: { from: shapes(hop, ['ESP']), over: shapes(hop, ['FRA', 'DEU']), to: shapes(hop, ['POL']), borders: lines(hop, bordersOf(['ESP', 'FRA', 'DEU', 'POL'])) },
-  TRIP: { from: shapes(trip, ['TUR']), over: shapes(trip, ['IRN', 'PAK']), to: shapes(trip, ['IND']), borders: lines(trip, bordersOf(['TUR', 'IRN', 'PAK', 'IND'])), line: lines(trip, [between(istanbul, delhi)]), a: spot(trip, istanbul), b: spot(trip, delhi) },
+  TRIP: { from: shapes(trip, ['TUR']), over: shapes(trip, ['IRN', 'PAK']), to: shapes(trip, ['IND']), borders: lines(trip, bordersOf(['TUR', 'IRN', 'PAK', 'IND'])), line: lines(trip, [way.line as XY[]]), a: spot(trip, istanbul), b: spot(trip, delhi) },
   FAN: { land: land(fan), wedge: wedge(HALF), core: wedge(HALF * 0.45), line: lines(fan, [ray(0)]), city: spot(fan, cairo), hit: spot(fan, along(cairo, AZ + 3, 47)) },
   ITALY: alone('ITA', [40, 8, 80, 84], [12.5, 42]),
-  BRAZIL: alone('BRA', [84, 22, 64, 66], [-52, -14], 3),
-  SMALL: [alone('AUS', [8, 9, 44, 25], [134, -26], 2), alone('IND', [8, 36, 44, 26], [80, 22], 2), alone('EGY', [8, 65, 44, 22], [30, 27], 2)],
+  BRAZIL: alone('BRA', [10, 18, 62, 64], [-52, -14], 3),
+  SMALL: [alone('IND', [14, 42, 32, 40], [80, 22], 2), alone('EGY', [114, 44, 32, 36], [30, 27], 2)],
 };
 const file = `/** Real map shapes for the pictures of the minigames, written by scripts/build-scenes.ts. Units: tenths of a 160 x 100 picture. */\n${Object.entries(out).map(([k, v]) => `export const ${k} = ${JSON.stringify(v).replace(/"(\w+)":/g, '$1: ').replace(/"/g, "'")} as const;`).join('\n')}\n`;
 writeFileSync(new URL('../src/ui/scenePaths.ts', import.meta.url), file);

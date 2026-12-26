@@ -101,12 +101,12 @@ export function useRegionScene(phase: string, q: Question): Pick<Scene, 'base' |
   const key = `${q.id}:${phase}`;
   return { base: 'borders', country: region.country, members, camera: region.kind === 'world' ? { key, globe: startAt(q.id) } : { key, region } };
 }
-/** Any side of the world, whatever is asked: the place comes from the question's id alone, so it says nothing about the answer and is the same for everybody. */
+/** Any side of the world but the open Pacific, where next to nothing would show, whatever is asked: the place comes from the question's id alone, so it says nothing about the answer and is the same for everybody. */
 export function startAt(id: string): LngLat {
   let h = 2166136261;
   for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
   const next = () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h = Math.imul(h ^ (h >>> 13), 3266489917); return ((h ^= h >>> 16) >>> 0) / 2 ** 32; };
-  return [next() * 360 - 180, next() * 70 - 25];
+  return [next() * 265 - 115, next() * 65 - 20];
 }
 export const lookAt = (q: Question, phase: string, points: LngLat[], minHalf?: number): Camera => ({ key: `${q.id}:${phase}`, points, minHalf });
 /** One place, always near enough to see its shape. It fills a good part of the free space; a small one keeps some surroundings, an island more. */

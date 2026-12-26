@@ -148,21 +148,20 @@ li > .tile { height: 100%; }
 .sc-lane { fill: var(--surface); }
 .sc-house { fill: var(--map-land-alt); stroke: var(--map-border); stroke-width: 1.2; }
 .sc-rim { fill: none; stroke: var(--surface); stroke-width: 2.4; }
-.sc-bar { fill: var(--text); opacity: .55; }
-.sc-grow { fill: var(--good); opacity: 1; }
-.sc-link { fill: none; stroke: var(--text); stroke-width: 1.8; opacity: .6; }
-.sc-figure text { fill: var(--text); font: 700 15px var(--mono); }
+.sc-card { fill: color-mix(in srgb, var(--surface) 55%, var(--map-sea)); }
+.sc-field, .sc-slot, .sc-filled { fill: var(--surface); stroke: var(--map-border); stroke-width: 1.2; }
+.sc-field, .sc-slot { stroke: var(--accent); stroke-width: 2.4; }
+.sc-word { fill: var(--accent); font: 800 21px var(--font); text-anchor: middle; }
+.sc-figure text { fill: var(--text); font: 700 14px var(--font); text-anchor: middle; }
 /* Each has one move, played once when it is pointed at or pressed. */
 @keyframes sc-drop { 0% { transform: translateY(-34px); } 70% { transform: translateY(2px); } }
 @keyframes sc-draw { from { clip-path: inset(-20px 100% -20px -20px); } to { clip-path: inset(-20px); } }
 @keyframes sc-light { 0%, 50% { fill: var(--map-land); } 25%, 100% { fill: var(--c, var(--map-highlight)); } }
 @keyframes sc-wave { 25% { transform: skewY(2.5deg); } 75% { transform: skewY(-2.5deg); } }
-@keyframes sc-grow { from { transform: scaleY(.15); } }
 @keyframes sc-fan { from { opacity: 0; transform: scale(.4) rotate(-8deg); } }
 @keyframes sc-ask { 40% { transform: scale(1.25); } }
 @keyframes sc-turn { 30% { transform: translateX(-5px); } 70% { transform: translateX(5px); } }
 .sc-drop, .sc-ask, .sc-flag, .sc-shape, .sc-hand { transform-box: fill-box; transform-origin: 50% 50%; }
-.sc-grow { transform-box: fill-box; transform-origin: 50% 100%; }
 .sc-flag { transform-origin: 0 50%; }
 .sc-fan { transform-origin: 55px 38px; }
 .sc-good { --c: var(--good); }
@@ -171,7 +170,6 @@ li > .tile { height: 100%; }
   .sc-route { animation: sc-draw .8s ease-in-out; }
   .sc-light { animation: sc-light .7s ease-out; }
   .sc-flag { animation: sc-wave .9s ease-in-out; }
-  .sc-grow { animation: sc-grow .7s var(--ease-spring); }
   .sc-fan { animation: sc-fan .6s var(--ease-out); }
   :is(.sc-ask, .sc-shape, .sc-hand) { animation: sc-ask .5s var(--ease-out); }
   :is(.sc-hill, .sc-house) { animation: sc-turn .8s ease-in-out; }

@@ -15,6 +15,7 @@
 .gg-card { position: absolute; z-index: 3; left: var(--side); top: calc(var(--hud-h, 64px) + 12px); width: 360px; display: grid; gap: var(--gap); }
 .gg-card.wide { width: min(620px, 55%); max-height: calc(100% - var(--hud-h, 64px) - 36px); overflow: auto; }
 .gg-title { margin: 0; font-family: var(--font-display); font-weight: var(--x-display-weight, 700); letter-spacing: var(--x-display-track, 0); font-size: 26px; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
+.gg-title .num { font-family: inherit; }
 .gg-title:has(> .badge) { display: flex; align-items: center; gap: 10px; }
 .gg-input { display: grid; gap: 10px; }
 .gg-answer { width: 100%; }
