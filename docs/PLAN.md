@@ -17,28 +17,27 @@ Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rou
 
 **The climb.** Everything goes from easy to hard: how well known the places are (`shared/fame.ts`; cities by a hand-made list of 324 world-famous ones first, `shared/famous.ts`), the variant asked (`extra`: distinctive outlines, short routes and simple figures first), and how close an answer has to be (`strictness`). One number 0..1 stands for all of it (`heat()` in `shared/session.ts`): in survival 0 at the first question and 1 at question 30, starting at 1/3 or 2/3 with difficulty 2 or 3; in versus over the rounds and in Learn over the deck 0 → 0.55, 0.15 → 0.8 or 0.35 → 1 by difficulty. Some easier ones always stay in the mix.
 
-**Levels and worth** (`level` in `shared/minigames.ts`, `shared/scoring.ts`).
-| Level | Minigames | Survival: energy × | Versus: perfect answer | Asked in survival |
-|---|---|---|---|---|
-| 1 | Find it, Name it, Flags | 1 | 500 | the only ones for 5 questions, later one in five |
-| 2 | Capitals, Pin the city, Outline | 1.6 | 1000 | from question 6 |
-| 3 | On the line, Border hop, Short trip, Figures, Match up, Where am I? | 2.2 | 1500 | from question 13, up to 40 % |
+**Levels** (`level` in `shared/minigames.ts`) only decide when a minigame is asked in survival: level 1 (Find it, Name it, Flags) alone for 5 questions and later one in five; level 2 (Capitals, Pin the city, Outline) from question 6; level 3 (On the line, Border hop, Short trip, Figures, Match up, Where am I?) from question 13, up to 40 %. Difficulty 2 and 3 start this 6 and 12 questions further on. A level nobody chose is replaced by the next easier one, or else by the easiest there is. Versus runs through the mix of 20 questions in however many rounds it has.
 
-Difficulty 2 and 3 start this 6 and 12 questions further on. A level nobody chose is replaced by the next easier one, or else by the easiest there is. Versus runs through the mix of 20 questions in however many rounds it has.
+**Usual time and what is at stake** (`usualSeconds` in `shared/minigames.ts`, estimated from the steps an answer takes; `shared/scoring.ts`, `ENERGY`). Values of the first question; "plus" is a right answer in the usual time without a boost.
+@@TABLE@@
 
-**What a score earns.** In graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) everything is smooth: points = `0.7 s + 0.3 s^8` of the full worth, so the last bit counts most. Energy uses the same curve from a score of 0.15 up; 0.08 to 0.15 earns nothing, and only below that (a wild guess), or for a skip or no answer, it costs. Shown as perfect from 0.9, good from 0.5, fair from 0.08, else miss. The other games are right or wrong.
+**What a score earns.** In graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) everything is smooth, with a last jump for near-perfect answers (`curve`). Points follow it directly. Energy uses it from a score of 0.15 up; 0.08 to 0.15 earns nothing, and only below that (a wild guess), or for a skip or no answer, it costs. Where hardly anybody is exact (Where am I?, Pin the city, On the line, Figures) a perfect answer wins 1.4 times the usual plus, a good one about the usual. Shown as perfect from 0.9, good from 0.5, fair from 0.08, else miss. The other games are right or wrong.
 
-**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS`, `REVEAL_MS` and `levelMix` in `shared/session.ts`. For question n, counted from 0:
-- drain per second `3 + 0.17 n` (a full bar lasts 33 s at first, 9 s at question 50, and there is no end to it); games longer than 25 s drain in proportion to their length
-- a miss or skip costs `3 + 0.5 n`
-- an answer wins `missing * (1 - exp(-(0.7 + 10 / missing) * worth * boost))` times what its score earns, so a low bar recovers fast, a full one cannot be hoarded, and a harder game or a longer row always brings more
-- the solution shows for 1 s after a good answer, 2 s otherwise, 1 s longer for level 3; the energy stands still, and `next()` from any one player goes on at once
+**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `levelMix` in `shared/session.ts`. T is the usual time, n how long the run has been, counted in questions of 5.5 s:
+- the run starts at 60 of 100
+- the drain takes `24.5 * (T / 5.5)^0.4 * (1 + 0.03 n)` in the time T: idle, the first question ends the run after 12 to 14 s (longer in slow minigames), after 40 questions in 6
+- a miss or skip costs 5 on top
+- an answer wins `1 - exp(-0.54 * (T / 5.5)^0.4 * boost * share)` of what is missing, `share` being what its score earns: low bars recover fast, full ones cannot be hoarded
+- boosts: 1.15, 1.3, 1.5 from 3, 5, 8 in a row
 
-Medians of 75 simulated games with the default setup (tests/engine-data.test.ts): 8 s per question and 50 % right: 3 correct, 54 s; 7 s, 75 %: 10 correct, 95 s; 5 s, 90 %: 26 correct, 2:25, bar full again after 14 % of the answers from question 8 on; 4 s, never wrong: 4:46; guessing: 18 s.
+@@MEDIANS@@
+
+**The solution** is shown after every question in every mode, whatever ended it, and moves on by itself (`REVEAL_MS`): 1 s when right in survival and Learn, else 2 s; 3 s for routes, Match up and versus with several players (2 s when right in survival and Learn); half a second more when the energy is gone. `next()` goes on earlier, not in the first 300 ms, online once everybody connected has called it. In Learn the client can `hold(true)` it until `next()`. Stopping during a question shows its solution as well.
 
 **No quick returns.** In survival, versus and casual no territory, nor a city or capital in it, comes back within 15 questions in any minigame if the pool allows; in small pools it rests as long as possible (`REST` in `shared/session.ts`).
 
-**Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95 (survival: 0.5). Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances (survival: see above); online a 12 s auto-advance backs that up.
+**Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95 (survival: 0.5). Skip counts as an answer with score 0. After the reveal the next question comes by itself (see "The solution").
 
 **Sampling.** Each round draws a level, then one of the allowed (region, minigame) pairs of that level that are playable with the data, then an item as well known as the climb asks for, avoiding recent repeats and cities next to recent ones. Everything uses the injected seeded RNG.
 
@@ -195,7 +194,7 @@ The public site never contains a key. The game server hands one to the clients t
 9. **Easy first, then harder, everywhere.** The rule of point 3 holds for all content (countries, flags, outlines, cities, lines, routes, figures) and all modes: survival without end, versus from the first to the last round (everyone gets the same questions), Learn from the best known to the least known. The chosen difficulty sets where the climb starts and how high it goes.
 10. **On the line** is a direction from a city, not a corridor (user's reference picture). The area is a sector that opens from the city, `halfAngle` (45) degrees to both sides, a quarter of the way round the earth long. The score depends on the angle off the direction seen from the city: `(1 - angle / halfAngle)^2`, 0 outside the sector or nearer than `minKmFromOrigin`. One function in `shared/` gives the score and the strength of the colour, so that the picture never lies. The answer says how many degrees off it was, with the kilometres to the line as the smaller figure.
 11. **Match up ("Which is which?") is rebuilt.**
-   - **Simple statistics.** Start with population and area, then income per person (GDP per person) and life expectancy. City share, internet users and forest come only late. Birth rate, CO₂, density and total GDP are not used here. **Always exactly three places,** from the first to the last round; it gets harder through closer figures, less known places and a third statistic, never through more places. Inside a country with only population and area, two statistics always.
+   - **Simple statistics.** Start with population and area, then income per person (GDP per person) and life expectancy. City share, internet users and forest come only late. Birth rate, CO₂, density and total GDP are not used here. How many places and statistics: see point 22. Inside a country with only population and area, two statistics always.
    - **Clearly different numbers.** The places of one round are chosen so that the figures tell them apart: far from each other in every column, and in different orders from column to column. This is judged automatically by how likely a player with rough knowledge is to solve it (simulated guesses with noise): about 90 % at the start, falling to about 55 % late. Well-known places first. Rounds vary.
    - **Readable numbers.** Two meaningful digits, whole and in words: "84 million", "360,000 km²", "$61,000", "81 years", "33%". One scale and one unit per column where it reads better, no decimals unless a difference would vanish. The same formatting everywhere figures appear (Figures, review, results).
    - **Drag and drop.** Place cards (flag or shape, and name) are dragged onto the figures they belong to. They follow the finger or mouse, targets react, cards snap in, a card dropped on an occupied slot swaps, one dropped outside flies back. **Clicking the places in order works just as well:** the next free slot is marked, a click on a card flies it there and the following slot is marked; a click on a placed card takes it back. Keys 1-4 do the same.
@@ -229,3 +228,9 @@ The public site never contains a key. The game server hands one to the clients t
     The review at the end of a survival run stays.
 20. **Typing and Enter is the answer, at once.** In every game with a text field one Enter, or one click or tap on a suggestion, submits. No second step to confirm, in "On the line" above all, where choosing the city and confirming it used to be two. Enter takes the marked suggestion (the best match, always the first one unless the arrow keys moved it); text that matches nothing shakes the field and costs nothing, the same for a city too close to the start. The "Answer" button remains only as the tap target beside the field for phones. In Border hop and Short trip Enter adds the country in the same way.
 21. **Figures are entered in their natural scale.** The unit stands ready beside the field and already contains the size: "[ 84 ] million", "[ 357 ] thousand km²", "$ [ 61 ] thousand", "[ 81 ] years", "[ 33 ] %". The player types one to three digits, never zeros. The scale is chosen so that the right answer lies between 1 and 999 in it (Germany million, Iceland thousand); that this gives the rough size away is intended. A decimal is allowed ("1.4"), nobody needs one. Whoever types a whole number anyway ("84000000", "84m", "84 million") is understood. Phones show the number pad. The reveal uses the same scale.
+
+22. **Match up grows with the difficulty: as few statistics as needed** (replaces the numbers in point 11).
+    - It starts with **three places and a single statistic** (population of Germany, Iceland, India). One figure is enough whenever it tells the places apart.
+    - A second or third statistic is added **only when it is needed:** when the figures so far are too close for a player with rough knowledge to tell two places apart, the system adds the one that separates exactly these. A statistic that adds nothing is never shown.
+    - Harder rounds have **more places (four, at most five) and, as a consequence, more statistics (up to three),** closer figures and less known places. The climb goes along with all other games.
+    - The same simulated player as in point 11 decides: chosen is the round with the fewest figures that reaches the wanted chance of solving it. The reward grows with the usual time, so with places times statistics.
