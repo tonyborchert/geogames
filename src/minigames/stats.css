@@ -56,6 +56,8 @@
 .gg-card:has(.st-match) > .gg-input { z-index: 1; align-self: end; align-content: center; box-sizing: border-box; height: var(--tray); }
 .gg-card:has(.st-match) > .gg-input:has(.gg-answer) { animation: gg-in .18s ease-out; }
 .st-match[data-done] .st-home { box-shadow: none; }
+/* Four long names in the headline. */
+.st-long { display: block; font-size: .78em; }
 /* While a card is on its way it may leave the question card. */
 .gg-card:has(.st-match) { overflow: visible; }
 
