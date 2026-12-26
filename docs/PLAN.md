@@ -15,19 +15,32 @@ Runs on GitHub Pages alone; online play appears only when a game server answers.
 
 Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rounds, one minigame.
 
-**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `RAMP` in `shared/session.ts`. For question n, counted from 0:
-- drain per second `3 + 0.23 n` (a full bar lasts 33 s at first, 7 s at question 50, and there is no end to it); games longer than 25 s drain in proportion to their length
-- a miss or skip costs `4 + 0.35 n`
-- a right answer wins `(10 + 0.55 * missing) * boost * score`, at most 90 % of what is missing, so a low bar recovers fast and a full one cannot be hoarded
-- places reach their hardest at question 30
+**The climb.** Everything goes from easy to hard: how well known the places are (`shared/fame.ts`; cities by a hand-made list of 324 world-famous ones first, `shared/famous.ts`), the variant asked (`extra`: distinctive outlines, short routes and simple figures first), and how close an answer has to be (`strictness`). One number 0..1 stands for all of it (`heat()` in `shared/session.ts`): in survival 0 at the first question and 1 at question 30, starting at 1/3 or 2/3 with difficulty 2 or 3; in versus over the rounds and in Learn over the deck 0 → 0.55, 0.15 → 0.8 or 0.35 → 1 by difficulty. Some easier ones always stay in the mix.
+
+**Levels and worth** (`level` in `shared/minigames.ts`, `shared/scoring.ts`).
+| Level | Minigames | Survival: energy × | Versus: perfect answer | Asked in survival |
+|---|---|---|---|---|
+| 1 | Find it, Name it, Flags | 1 | 500 | the only ones for 5 questions, later one in five |
+| 2 | Capitals, Pin the city, Outline | 1.6 | 1000 | from question 6 |
+| 3 | On the line, Border hop, Short trip, Figures, Match up, Where am I? | 2.2 | 1500 | from question 13, up to 40 % |
+
+Difficulty 2 and 3 start this 6 and 12 questions further on. A level nobody chose is replaced by the next easier one, or else by the easiest there is. Versus runs through the mix of 20 questions in however many rounds it has.
+
+**What a score earns.** In graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) everything is smooth: points = `0.7 s + 0.3 s^8` of the full worth, so the last bit counts most. Energy uses the same curve from a score of 0.15 up; 0.08 to 0.15 earns nothing, and only below that (a wild guess), or for a skip or no answer, it costs. Shown as perfect from 0.9, good from 0.5, fair from 0.08, else miss. The other games are right or wrong.
+
+**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS`, `REVEAL_MS` and `levelMix` in `shared/session.ts`. For question n, counted from 0:
+- drain per second `3 + 0.17 n` (a full bar lasts 33 s at first, 9 s at question 50, and there is no end to it); games longer than 25 s drain in proportion to their length
+- a miss or skip costs `3 + 0.5 n`
+- an answer wins `missing * (1 - exp(-(0.7 + 10 / missing) * worth * boost))` times what its score earns, so a low bar recovers fast, a full one cannot be hoarded, and a harder game or a longer row always brings more
+- the solution shows for 1 s after a good answer, 2 s otherwise, 1 s longer for level 3; the energy stands still, and `next()` from any one player goes on at once
 
 Medians of 75 simulated games with the default setup (tests/engine-data.test.ts): 8 s per question and 50 % right: 3 correct, 54 s; 7 s, 75 %: 10 correct, 95 s; 5 s, 90 %: 26 correct, 2:25, bar full again after 14 % of the answers from question 8 on; 4 s, never wrong: 4:46; guessing: 18 s.
 
 **No quick returns.** In survival, versus and casual no territory, nor a city or capital in it, comes back within 15 questions in any minigame if the pool allows; in small pools it rests as long as possible (`REST` in `shared/session.ts`).
 
-**Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95. Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances; online a 12 s auto-advance backs that up.
+**Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95 (survival: 0.5). Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances (survival: see above); online a 12 s auto-advance backs that up.
 
-**Sampling.** Each round picks uniformly among allowed (region, minigame) pairs that are playable with the data, then an item, avoiding recent repeats. Everything uses the injected seeded RNG.
+**Sampling.** Each round draws a level, then one of the allowed (region, minigame) pairs of that level that are playable with the data, then an item as well known as the climb asks for, avoiding recent repeats and cities next to recent ones. Everything uses the injected seeded RNG.
 
 ## Regions and pools
 Region kind world/area → countries with that region id and `tier <= config.tier`. Kind country → its subdivisions.
@@ -40,13 +53,13 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 ## Minigames
 | id | What happens | Score (0..1) |
 |---|---|---|
-| streetview | a Google Street View scene to look around in; place a pin on the globe | `exp(-km/s)`, s = 1500 world, scaled by region size |
+| streetview | a Google Street View scene to look around in; place a pin on the globe | `exp(-km/s)`, s = 1950 → 750 with strictness on the world, scaled by region size |
 | flag-name | flag → name (type, 4 choices, or click on the map) | 1 / 0 |
 | territory-name | highlighted shape → name | 1 / 0 |
 | outline-name | the bare outline of a place, nothing around it → name | 1 / 0 |
 | capital-name | marked capital → city name | 1 / 0 |
-| city-locate | city name → click; difficulty lowers the population floor | `exp(-km/s)`, s = 700 world, scaled by region size |
-| line-city | city + quarter great circle; type any city near the line, at least 500 km from the origin; closest to the line is best | band score |
+| city-locate | city name → click; only names that say which city is meant (London, not Birmingham) | `exp(-km/s)`, s = 910 → 350 with strictness on the world, scaled by region size |
+| line-city | city + a direction, a quarter of the way round the earth; type any city in that direction, at least 500 km away | `(1 - angle / halfAngle)^2`, `halfAngle` 45 → 25 degrees with strictness |
 | territory-click | name → click it, with or without borders | 1; a miss gives 0 and says what was clicked |
 | country-path | connect two countries by naming countries; nothing but named countries is drawn | `optimal/used`; 0 if not connected |
 | city-path | connect two cities with the shortest route through countries | `clamp(1 - 2.5*(len/best - 1) - 0.1*unneeded)`, where `unneeded` counts named countries the route does not use; 0 if not connected |
@@ -55,7 +68,7 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 
 **country-path colours.** Start and end have two colours (yellow, blue). A named country connected (through named countries) to the start or end takes that colour; one connected to neither is grey. When both ends join, the puzzle is solved and submits. No coastline or other borders are ever drawn.
 
-**line-city bands.** 50 km → 1.0, 150 → 0.8, 400 → 0.5, 1000 → 0.2, beyond → 0: each band is wider than the last.
+**line-city sector.** The angle is seen from the origin city; `sectorScore` in `shared/geo.ts` gives angle and score, and the colour of the fan. Only directions that run mostly over inhabited land with several known cities within 8 degrees are asked.
 
 **city-path length.** Shortest polyline from A to B whose bends are border sample points (`borders.json`) between consecutive chosen countries; straight great circles inside a country. A country in separate parts (Kaliningrad, Cabinda, Ceuta, Alaska; `shared/landmass.ts`) can only be crossed within one part. Known approximation: a straight line may still cross a bay or a neighbour. The best route is Dijkstra over all countries.
 
@@ -147,14 +160,14 @@ Principle: far less text everywhere. Controls carry a short label and an icon; n
 ## Survival, new rules (user feedback; replaces all earlier rules for survival)
 Fast and without a break. One energy bar is the only clock.
 - **Energy** 0..100, always the same bar with the same maximum. It drains visibly fast from the first question and faster and faster. No timer per question (`msLeft` is null, `timeLimit` is ignored). A right answer refills part of it, a wrong answer or skip costs some.
-- **No pauses.** Submitting leads straight to the next question: no reveal phase, no Next button. The next question is prepared while the current one runs, so nothing is waited for. The menu does not stop the drain, and neither does a hidden tab.
+- **No pauses.** Submitting shows the solution for a moment (see "Fourth pass", point 6), then the next question comes by itself. The next question is prepared while the current one runs, so nothing is waited for. The menu does not stop the drain, and neither does a hidden tab.
 - **Harder and harder**, continuously and in every respect: from famous and large to obscure and small places, from easy to hard variants, up to the chosen limits.
 - **Feedback** is a brief flash (`view.last`), never something to read or dismiss.
 - **The end** comes the moment energy is empty. Then the result, and a review of all questions (`view.history`): right or wrong at a glance, each can be opened on the globe with the correct solution.
 - **Teams** share the bar. The first right answer from anyone moves everyone on; otherwise once all have answered.
 - Looks: no battery icon and no number needed; a big, prominent bar at the top that is impossible to miss, changes as it runs low, and jumps when energy is won or lost. Hardly any text.
 - The default survival setup uses the quick games; the long puzzles can be added in Customize and drain in proportion to their length.
-- **Boost.** Right answers in a row raise a boost level (at 3, 5 and 8 in a row) that multiplies the energy won; a wrong answer or a skip takes energy away and drops the boost to zero. In teams the row belongs to the team.
+- **Boost.** Right answers in a row raise a boost level (at 3, 5 and 8 in a row) that multiplies the energy won; a miss or a skip takes energy away and drops the boost to zero, a fair answer leaves it as it is. In teams the row belongs to the team.
 - **Animation.** The bar is the star and must feel satisfying: a win shoots up with a slight overshoot and a glow running along it; a loss knocks a chunk out that lingers in another colour and then drains away, with a short shake; each boost level visibly charges the bar up; the last quarter pulses, faster as it empties. Only transform and opacity, 60 fps, never delaying input. Reduced motion gets plain colour changes. No sound unless switched on in Settings.
 
 ## Where am I? is Street View only (user feedback; replaces the satellite fallback everywhere)
@@ -199,3 +212,4 @@ The public site never contains a key. The game server hands one to the clients t
 15. **The way in Short trip stays on land and inside its countries.** The line is the shortest way that never leaves the land of the countries it goes through: round bays and gulfs, not across them, and never through a country that is not on the list. This holds for the best way, the player's way, the length shown and the score alike; the older approximation (straight lines inside a country) is replaced.
     - Tolerance only where the map itself is coarse: up to about 5 km of water, so that the Bosphorus or a river mouth is no obstacle. Large lakes the map shows as water count as water.
     - Cities that cannot be reached over land from the other one (Palermo, Copenhagen, Palma) are never asked. Islands with a land border on them (Ireland, Hispaniola, Borneo, New Guinea, Tierra del Fuego, Timor) work within themselves.
+16. **The correct answer is always shown,** in every minigame and every mode, whatever happened: right, wrong, close, skipped, time over, and also after the last question before the results, including the one that used up the energy in survival. It stands in the headline and on the globe at the same time. No saving of text or time may remove it. (Only a Street View scene that failed to load has none.)
