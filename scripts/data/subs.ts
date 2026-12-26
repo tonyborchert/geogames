@@ -1,6 +1,6 @@
 /** First-level subdivisions of the countries in config.ts. */
 import type { Territory } from '../../shared/types';
-import { SUB_COUNTRIES } from './config';
+import { SAME_CITY, SUB_COUNTRIES } from './config';
 import { EXPECTED, IDN_NEW, GEOMETRY_IS_COARSE, LANGS, NOT_ALIASES, NUTS, QIDS, STRIP, STRIP_DE, SUB_ALIASES, SUB_AREA, SUB_CAPITALS, SUB_NAMES, SUB_POPULATION, subId } from './subconfig';
 import { buildTopology, distanceKm, innerPoint, inShape, mainBox, outlineKm, polyArea, shapeArea, sharedBorders, toPolys, type Shape, type Topo } from './geo';
 import { dropAmbiguousAliases, naturalEarth } from './countries';
@@ -45,6 +45,9 @@ function nutsPopulation(j: any, codes: string[]): { value: number; year: number 
   }
 }
 
+/** Precision of the coarse subdivision maps. */
+export const SUB_OPTIONS = { interval: 'Math.max(25, Math.min(700, sz / 260))', minIslandKm2: 1, quantization: 1e5 };
+
 interface Outline { country: string; shapes: Shape[]; simplified: Topo; shared: [string, string][]; props: Map<string, any[]> }
 
 /** Outlines first: cities need them to know which subdivision they are in, and capitals need the cities. */
@@ -63,7 +66,7 @@ export async function subShapes(): Promise<Outline[]> {
       props.set(id, [...(props.get(id) ?? []), f.properties]);
     }
     if (country === 'IDN') features = await indonesia(features);
-    const { topo, shapes, simplified } = await buildTopology(features, { interval: 'Math.max(25, Math.min(700, sz / 260))', minIslandKm2: 1, quantization: 1e5 });
+    const { topo, shapes, simplified } = await buildTopology(features, SUB_OPTIONS);
     if (shapes.length !== EXPECTED[country]) throw new Error(`${country}: ${shapes.length} subdivisions, expected ${EXPECTED[country]}: ${shapes.map((s) => s.id)}`);
     out.push({ country, shapes, simplified, props, shared: [...sharedBorders(topo).keys()].map((k) => k.split('|') as [string, string]) });
   }
@@ -134,7 +137,7 @@ async function one({ country, shapes, simplified, shared, props }: Outline, byCo
         const c = capItems.get(q);
         if (!c) continue;
         const names = Object.values(c.labels).map(key);
-        cap = places.find((p) => p.id === c.geonames && p.code !== 'PPLX')
+        cap = places.find((p) => p.id === (SAME_CITY[c.geonames ?? ''] ?? c.geonames) && p.code !== 'PPLX')
           ?? places.filter((p) => p.country === country && c.at && distanceKm(p.at, c.at) < 25 && p.code !== 'PPLX' && (names.includes(key(p.name)) || names.includes(key(p.ascii)))).sort((a, b) => b.pop - a.pop)[0];
         if (!cap && c.at && c.geonames && !seats.length) {
           cap = { id: c.geonames, name: c.labels.en ?? c.labels.mul ?? q, ascii: '', at: c.at, code: 'PPLA', country, pop: c.pop ?? 0, sub: id };

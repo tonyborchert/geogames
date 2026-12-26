@@ -157,7 +157,8 @@ describe.each(files.map((f) => [f.name, f] as const))('territories: %s', (_name,
     for (const t of list) {
       expect(isPoint(t.center), t.id).toBe(true);
       const s = shapes.get(t.id)!;
-      expect(inShape(t.center, s) || outlineKm(t.center, s) < 1, `${t.id} centre`).toBe(true);
+      // Small places are off on the coarse map; data-detail.test.ts checks them against the fine one.
+      if (t.areaKm2 >= 3000) expect(inShape(t.center, s) || outlineKm(t.center, s) < 1, `${t.id} centre`).toBe(true);
       const [w, so, e, n] = t.bbox;
       expect(n, t.id).toBeGreaterThan(so);
       const within = w <= e ? t.center[0] >= w && t.center[0] <= e : t.center[0] >= w || t.center[0] <= e;
@@ -228,6 +229,9 @@ describe('cities.json', () => {
     }
     expect(missing / total).toBeLessThan(0.002);
     const sub = (name: string, country: string) => cities.find((c) => c.name === name && c.country === country)?.sub;
+    // Close to a border: right only with the finer outlines of build-detail.ts.
+    expect([sub('St. Louis', 'USA'), sub('Holzminden', 'DEU'), sub('Zelenograd', 'RUS'), sub('Uxbridge', 'GBR'), sub('Honda', 'COL')]).toEqual(['US-MO', 'DE-NI', 'RU-MOW', 'GB-UKI', 'CO-TOL']);
+    expect(cities.filter((c) => c.name === 'Fort-de-France')).toHaveLength(1);
     expect([sub('Cologne', 'DEU'), sub('Chicago', 'USA'), sub('Lyon', 'FRA'), sub('Barcelona', 'ESP'), sub('Moscow', 'RUS'), sub('Naples', 'ITA')]).toEqual(['DE-NW', 'US-IL', 'FR-ARA', 'ES-CT', 'RU-MOW', 'IT-72']);
   });
 

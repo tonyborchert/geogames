@@ -6,12 +6,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import type { SubdivisionData, Territory, WorldData } from '../shared/types';
+import type { City, SubdivisionData, Territory, WorldData } from '../shared/types';
 import { cutCell, grid, net, type Net } from './data/cells';
 import { SUB_COUNTRIES } from './data/config';
-import { cached, collection, DEEP_ERROR, fineWorld, SMALL_KM2, type Feature } from './data/fine';
+import { box, cached, collection, DEEP_ERROR, fineWorld, Owners, SMALL_KM2, type Feature } from './data/fine';
 import { fineSubs } from './data/finesubs';
-import { distanceKm, innerPoint, mainBox, polyArea, run, toPolys, type Topo } from './data/geo';
+import { buildTopology, distanceKm, innerPoint, mainBox, polyArea, run, toPolys, type Topo } from './data/geo';
+import { SUB_OPTIONS } from './data/subs';
 import { OUT, readJson, writeOut } from './data/util';
 
 type Box = [number, number, number, number];
@@ -19,6 +20,8 @@ type Box = [number, number, number, number];
 const MID_ERROR = 300;
 /** Width of the largest cells in degrees. */
 const MID_SIZE = 22.5;
+/** Natural Earth draws these subdivisions too roughly even for the coarse map (Busan's centre lies in the next province). */
+const COARSE_TOO = new Set(['KOR']);
 /** Optional: `world` and/or country codes, to build only those. */
 const args = process.argv.slice(2);
 const world = readJson<WorldData>(path.join(OUT, 'world.json')).countries;
@@ -61,6 +64,17 @@ const levels = (mid: Topo, deep: Topo, spots: Box[], deepError: number): Level[]
   { minZoom: 8, maxError: deepError, net: net(deep), unit: (b) => (spots.some((s) => s[0] <= b[2] && s[2] >= b[0] && s[1] <= b[3] && s[3] >= b[1]) ? 1e-5 : 5e-5), size: MID_SIZE / 2 },
 ];
 const wide = (t: Territory): Box => (t.bbox[0] <= t.bbox[2] ? t.bbox : [-180, t.bbox[1], 180, t.bbox[3]]);
+/** On the coarse map a small territory can lie beside its real place (Monaco by a kilometre), so its position is taken from the fine one. */
+function place(territories: Territory[], features: Feature[]): void {
+  for (const t of territories) {
+    if (t.areaKm2 >= SMALL_KM2) continue;
+    const polys = toPolys(features.find((f) => f.properties.id === t.id)!.geometry);
+    const center = innerPoint(polys.reduce((a, b) => (polyArea(b) > polyArea(a) ? b : a))), moved = distanceKm(center, t.center);
+    if (moved > Math.max(1, Math.sqrt(t.areaKm2) / 3)) console.log(`  ${t.id} centre moved ${moved.toFixed(1)} km`);
+    t.center = center;
+    t.bbox = mainBox({ id: t.id, polys });
+  }
+}
 async function writeSmall(file: string, features: Feature[], ids: Set<string>): Promise<void> {
   const list = features.filter((f) => ids.has(f.properties.id)).map((f) => ({ ...f, id: f.properties.id }));
   if (!list.length) return;
@@ -78,28 +92,33 @@ if (!args.length || args.includes('world')) {
   await writeSmall('geo/small.topo.json', fine, new Set(smallSpots.map((t) => t.id)));
 }
 if (!args.length || args.includes('world')) {
-  // On the coarse map a small territory can lie beside its real place (Monaco by a kilometre), so its position is taken from here.
-  const file = path.join(OUT, 'world.json'), data = readJson<WorldData>(file);
-  for (const t of data.countries) {
-    if (t.areaKm2 >= SMALL_KM2) continue;
-    const polys = toPolys(fine.find((f) => f.properties.id === t.id)!.geometry);
-    const big = polys.reduce((a, b) => (polyArea(b) > polyArea(a) ? b : a)), center = innerPoint(big);
-    const moved = distanceKm(center, t.center);
-    if (moved > Math.max(1, Math.sqrt(t.areaKm2) / 3)) console.log(`  ${t.id} centre moved ${moved.toFixed(1)} km`);
-    t.center = center;
-    t.bbox = mainBox({ id: t.id, polys });
-  }
+  const data = readJson<WorldData>(path.join(OUT, 'world.json'));
+  place(data.countries, fine);
   writeOut('world.json', data);
 }
 let subTotal = 0;
+const cities = readJson<City[]>(path.join(OUT, 'cities.json'));
 for (const country of SUB_COUNTRIES) {
   if (args.length && !args.includes(country)) continue;
-  const { territories } = readJson<SubdivisionData>(path.join(OUT, `sub/${country}.json`));
+  const data = readJson<SubdivisionData>(path.join(OUT, `sub/${country}.json`)), { territories } = data;
   const { own, others } = await cached(`sub-${country}`, () => fineSubs(country, fine, territories, MID_SIZE));
   const all = [...own, ...others];
   const deep = await cached(`sub-${country}-deep`, () => topology(all, SUB_DEEP));
   const mid = await cached(`sub-${country}-mid`, () => topology(all, MID));
+  // Natural Earth's lines put about a hundred cities on the wrong side of a border, such as St. Louis.
+  const owners = new Owners(own.flatMap((f) => toPolys(f.geometry).map((poly) => ({ id: f.properties.id as string, poly, box: box(poly[0]!) }))));
+  let moved = 0;
+  for (const c of cities) {
+    if (c.country !== country) continue;
+    const id = owners.at(c.at, 5)?.id;
+    if (id && id !== c.sub) { c.sub = id; moved++; }
+  }
+  console.log(`  ${country}: ${moved} cities put in another subdivision`);
+  if (COARSE_TOO.has(country)) writeOut(`geo/sub-${country}.topo.json`, (await buildTopology(own.map((f) => ({ id: f.properties.id, geometry: f.geometry })), SUB_OPTIONS)).simplified);
+  place(territories, own);
+  writeOut(`sub/${country}.json`, data);
   const small = territories.filter((t) => t.areaKm2 < SMALL_KM2);
   subTotal += writeCells(`geo/detail-${country}`, levels(mid, deep, [...small, ...smallSpots].map(wide), SUB_ERROR), new Set(territories.map((t) => t.id)));
 }
+writeOut('cities.json', cities);
 if (subTotal) console.log(`subdivisions: ${(subTotal / 1e6).toFixed(1)} MB gzipped`);

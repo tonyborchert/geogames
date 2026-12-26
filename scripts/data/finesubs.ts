@@ -2,21 +2,41 @@
 import type { LngLat, Territory } from '../../shared/types';
 import { box, cached, collection, DEEP_ERROR, feature, Owners, shapefile, type Feature, type Part } from './fine';
 import { innerPoint, polyArea, run, toPolys, type Poly, type Shape } from './geo';
-import { IDN_NEW } from './subconfig';
+import { IDN_NEW, QIDS } from './subconfig';
 import { subShapes } from './subs';
 import { downloadJson } from './util';
+import { sparql } from './wikidata';
 
-/** Countries whose own release is finer or more complete than the world set; the pieces are districts that get grouped. */
-const DISTRICTS = new Set(['ITA', 'GBR', 'ARG', 'NOR', 'IDN', 'CHN']);
+/** Countries whose own geoBoundaries release is finer or more complete than the world set. ADM2 pieces are districts that get grouped. */
+const NATIONAL: Record<string, string> = { ITA: 'ADM2', ARG: 'ADM2', NOR: 'ADM2', IDN: 'ADM2', USA: 'ADM1' };
+/** Countries for which geoBoundaries is hardly finer than Natural Earth: OpenStreetMap's boundaries, found by Wikidata's relation numbers. */
+const FROM_OSM = new Set(['BRA', 'CHN', 'GBR', 'KOR', 'SWE']);
 /** French overseas regions are territories of their own on the world map. */
 const OVERSEAS: Record<string, Record<string, string>> = { FRA: { GUF: 'FR-973', MTQ: 'FR-972', GLP: 'FR-971', REU: 'FR-974', MYT: 'FR-976' } };
 
 const outlines = () => cached('sub-shapes', async () => (await subShapes()).map((o) => ({ country: o.country, shapes: o.shapes })));
 
+async function osmPieces(country: string): Promise<Feature[]> {
+  const items = new Map(Object.entries(QIDS).map(([id, q]) => [q, id]));
+  const rows = await sparql('osm-relations', `SELECT ?i ?code ?osm ?end WHERE { { ?i wdt:P300 ?code . FILTER(REGEX(?code,"^(BR|CN|KR|SE)-")) } UNION { VALUES ?i { ${[...items.keys()].map((q) => `wd:${q}`).join(' ')} } } OPTIONAL{?i wdt:P402 ?osm} OPTIONAL{?i wdt:P576 ?end} }`);
+  const ids = (await outlines()).find((o) => o.country === country)!.shapes.map((s) => s.id);
+  const relation = new Map(ids.map((id) => {
+    const found = rows.filter((r) => (items.get(r.i!) ?? r.code) === id && r.osm && !r.end).map((r) => Number(r.osm)).sort((a, b) => a - b)[0];
+    if (!found) throw new Error(`No OpenStreetMap relation for ${id}`);
+    return [found, id] as const;
+  }));
+  const list = await downloadJson<any[]>(`fine/osm-${country}.json`, `https://nominatim.openstreetmap.org/lookup?osm_ids=${[...relation.keys()].map((k) => `R${k}`)}&format=jsonv2&polygon_geojson=1&polygon_threshold=0.0001&accept-language=en`);
+  return list.map((x) => ({ type: 'Feature', properties: { id: relation.get(x.osm_id) }, geometry: x.geojson }));
+}
+
+/** Border data of a country; pieces with a known subdivision carry its `id`. */
 async function pieces(country: string): Promise<Feature[]> {
-  if (DISTRICTS.has(country)) {
-    const meta = await downloadJson(`fine/a2/${country}-meta2.json`, `https://www.geoboundaries.org/api/current/gbOpen/${country}/ADM2/`);
-    return (await downloadJson(`fine/a2/${country}.json`, meta.gjDownloadURL)).features;
+  if (FROM_OSM.has(country)) return osmPieces(country);
+  const level = NATIONAL[country];
+  if (level) {
+    const dir = level === 'ADM1' ? 'national' : 'a2';
+    const meta = await downloadJson(`fine/${dir}/${country}-meta2.json`, `https://www.geoboundaries.org/api/current/gbOpen/${country}/${level}/`);
+    return (await downloadJson(`fine/${dir}/${country}.json`, meta.gjDownloadURL)).features;
   }
   const all = await cached('adm1', async () => {
     const shp = await shapefile('geoBoundariesCGAZ_ADM1');
@@ -38,7 +58,7 @@ export async function fineSubs(country: string, world: Feature[], territories: T
   for (const f of await pieces(country)) {
     const polys = toPolys(f.geometry), big = polys.reduce((a, b) => (polyArea(b) > polyArea(a) ? b : a));
     const rough = big.map((r) => { const step = Math.ceil(r.length / 1500); return r.filter((_, i) => i % step === 0 || i === r.length - 1); });
-    const id = newer.get(f.properties.shapeName) ?? known.at(innerPoint(rough), 60)?.id;
+    const id = f.properties.id ?? newer.get(f.properties.shapeName) ?? known.at(innerPoint(rough), 60)?.id;
     if (id) labelled.push(feature(id, polys));
   }
   const area = Object.fromEntries(territories.map((t) => [t.id, t.areaKm2]));
@@ -63,7 +83,9 @@ export async function fineSubs(country: string, world: Feature[], territories: T
     const votes = vote(p);
     if (!votes.length) throw new Error(`${country}: land far from every subdivision at ${p[0]![0]}`);
     filled += polyArea(p);
-    if (votes.length === 1 || polyArea(p) < 0.02) own.push(feature(votes[0]![0], [p])); else mixed.push(p);
+    // An island beyond every line has no known border, so it stays whole.
+    const apart = votes.length > 1 && p[0]!.every((v) => !near.at(v, 0.15));
+    if (votes.length === 1 || apart || polyArea(p) < 0.02) own.push(feature(votes[0]![0], [p])); else mixed.push(p);
   }
   // Large squares, split further only where the nearest subdivision changes, so that the dividing line is fine.
   const SQUARE = 0.02, FINEST = SQUARE / 16, seen = new Set<string>(), squares: Feature[] = [], asked = new Map<string, string>();

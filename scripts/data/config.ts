@@ -1,5 +1,5 @@
 /** Hand-made decisions: which territories exist, how they are grouped, what they are called. */
-import type { Region, StatDef, StatId } from '../../shared/types';
+import type { LngLat, Region, StatDef, StatId } from '../../shared/types';
 
 const w = (s: string) => s.trim().split(/\s+/);
 
@@ -69,8 +69,12 @@ export const EXTRA_ALIASES: Record<string, string[]> = {
 export const CAPITAL_OVERRIDES: Record<string, string> = { PSE: 'Ramallah', ZAF: 'Pretoria', BOL: 'Sucre', NLD: 'Amsterdam', LKA: 'Sri Jayewardenepura Kotte', BES: 'Kralendijk', ISR: 'Jerusalem', ESH: 'Laayoune' };
 
 // ───────── Cities ─────────
+/** Corrections to GeoNames entries, by id: Sintra lies in the sea there, Smara in Morocco. */
+export const CITY_FIX: Record<string, { at?: LngLat; country?: string }> = { 2262912: { at: [-9.388, 38.8] }, 2461874: { country: 'ESH' } };
+/** Entries that repeat another one: Fort-de-France is listed for France and for Martinique. */
+export const SAME_CITY: Record<string, string> = { 6690660: '3570675' };
 /** Boroughs and districts that GeoNames codes as towns although they are part of the city around them, and small places with a district's population (country:name). */
-export const NOT_CITIES = new Set(`CHN:Pudong|CHN:Bao'an|CHN:Minhang|CHN:Baoshan|CHN:Putuo|CHN:Songjiang|CHN:Qingpu|CHN:Yangpu|CHN:Xuhui|CHN:Changning|CHN:Hongkou|CHN:Huangpu|CHN:Dachang|CHN:Banan|CHN:Tongshan|CHN:Xiuying
+export const NOT_CITIES = new Set(`ISR:Ariel|ISR:Modiin Ilit|CHN:Pudong|CHN:Bao'an|CHN:Minhang|CHN:Baoshan|CHN:Putuo|CHN:Songjiang|CHN:Qingpu|CHN:Yangpu|CHN:Xuhui|CHN:Changning|CHN:Hongkou|CHN:Huangpu|CHN:Dachang|CHN:Banan|CHN:Tongshan|CHN:Xiuying
 USA:Brooklyn|USA:Queens|USA:Manhattan|USA:The Bronx|USA:Staten Island|USA:Bronx|MEX:Iztapalapa|MEX:Gustavo Adolfo Madero|MEX:Cuauhtémoc|HKG:Victoria|IRQ:Sadr City|IRQ:Abu Ghraib|ZAF:Soweto|IND:Rasapūdipalem|IND:Pimpri|IND:Najafgarh
 TUR:Çankaya|TUR:Küçükçekmece|TUR:Bağcılar|TUR:Nilüfer|TUR:Karabağlar|TUR:Bornova|TUR:Muratpaşa|TUR:Konak|IRN:Three Castles|PHL:Budta|MYS:Kampung Baru Subang|MYS:Bukit Rahman Putra|AGO:Mulenvos|AGO:Kikolo|AGO:Maianga|AGO:Camama|AGO:Golfe|TWN:Fongshan District|DZA:Bab Ezzouar|GBR:Washington
 IND:Hanjishart|IND:Kallakurichi|IND:Nowrangapur|IND:Kanayannur|IND:Borivali|IND:Narela|JPN:Aihara|GIN:Camayenne|SAU:Sulţānah|CHN:Pujiang|CHN:Wuzhong|CHN:Jiading|PHL:Malingao|PAK:Arifwala|PAK:Battagram|PAK:Chunian|AGO:Calumbo|AGO:Viana|AGO:Hoji ya Henda

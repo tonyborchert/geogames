@@ -1,1 +1,0 @@
-{"type":"Topology","transform":{"scale":[0.00005,0.00005],"translate":[-78.7363,39.8575]},"arcs":[[[0,0],[0,28124],[56250,0],[0,-28124],[-56250,0]]],"objects":{"territories":{"type":"GeometryCollection","geometries":[{"type":"MultiPolygon","id":"US-PA","arcs":[[[0]]]}]},"lines":{"type":"GeometryCollection","geometries":[]}}}

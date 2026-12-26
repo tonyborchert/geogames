@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import type { City, LngLat, Territory } from '../../shared/types';
-import { CAPITAL_OVERRIDES, CITY_ALIASES, CITY_NAMES, CITY_POP, KEEP_SUBURBS, NOT_CITIES, SUB_COUNTRIES } from './config';
+import { CAPITAL_OVERRIDES, CITY_ALIASES, CITY_FIX, CITY_NAMES, CITY_POP, KEEP_SUBURBS, NOT_CITIES, SAME_CITY, SUB_COUNTRIES } from './config';
 import { distanceKm, inShape, outlineKm, type Shape } from './geo';
 import { aliasList, CACHE, download, key, readJson, round, unzip } from './util';
 
@@ -16,8 +16,8 @@ export async function loadPlaces(iso2: Map<string, string>): Promise<Place[]> {
   return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => {
     const c = l.split('\t');
     const f = (i: number) => c[i] ?? '';
-    return { id: f(0), name: f(1), ascii: f(2), at: [round(+f(5), 4), round(+f(4), 4)] as LngLat, code: f(7), country: iso2.get(f(8)) ?? f(8), pop: +f(14) };
-  });
+    return { id: f(0), name: f(1), ascii: f(2), at: [round(+f(5), 4), round(+f(4), 4)] as LngLat, code: f(7), country: iso2.get(f(8)) ?? f(8), pop: +f(14), ...CITY_FIX[f(0)] };
+  }).filter((p) => !(p.id in SAME_CITY));
 }
 
 interface AltName { lang: string; name: string; preferred: boolean; short: boolean }

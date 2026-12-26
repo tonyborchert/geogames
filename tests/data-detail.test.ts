@@ -79,7 +79,7 @@ describe.each(maps)('fine map of $name', ({ dir, coarse, own }) => {
   it('continues across the edges of the cells', () => {
     for (const [l, cells] of levels.entries()) {
       const unit = l ? 5e-5 : 1e-4, ends: { at: LngLat; file: string; key: string }[] = [], grid = new Map<string, typeof ends>();
-      const key = (x: number, y: number) => `${Math.round(x / 0.01)} ${Math.round(y / 0.01)}`;
+      const key = (x: number, y: number, i = 0, j = 0) => `${Math.floor(x / 0.01) + i} ${Math.floor(y / 0.01) + j}`;
       for (const { file, bbox: [w, s, e, n], topo } of cells) for (const f of (feature(topo as never, topo.objects.lines as never) as unknown as { features: { properties: { a: string; b?: string }; geometry: { coordinates: LngLat[][] } }[] }).features) {
         for (const line of f.geometry.coordinates) for (const at of [line[0]!, line.at(-1)!]) {
           const on = (v: number, edge: number) => Math.abs(v - edge) < unit * 0.6 && Math.abs(edge) !== 180;
@@ -89,10 +89,12 @@ describe.each(maps)('fine map of $name', ({ dir, coarse, own }) => {
           (grid.get(key(...at)) ?? grid.set(key(...at), []).get(key(...at))!).push(x);
         }
       }
+      // The tip of a bay can end exactly on the edge, so that one side has a coast and the other the border it leads to.
+      const same = (x: string, y: string) => x.split('|').some((i) => i && y.split('|').includes(i));
       const loose = ends.filter(({ at, file, key: k }) => {
         const other = cells.filter((c) => c.file !== file && at[0] >= c.bbox[0] - unit && at[0] <= c.bbox[2] + unit && at[1] >= c.bbox[1] - unit && at[1] <= c.bbox[3] + unit);
         if (!other.length) return false; // the coarse map continues here
-        for (const dx of [-0.01, 0, 0.01]) for (const dy of [-0.01, 0, 0.01]) if (grid.get(key(at[0] + dx, at[1] + dy))?.some((o) => o.file !== file && o.key === k && Math.hypot(o.at[0] - at[0], o.at[1] - at[1]) < unit * 3)) return false;
+        for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) if (grid.get(key(...at, i, j))?.some((o) => o.file !== file && same(o.key, k) && Math.hypot(o.at[0] - at[0], o.at[1] - at[1]) < unit * 3)) return false;
         return true;
       });
       expect(loose.slice(0, 5)).toEqual([]);
@@ -106,9 +108,10 @@ describe.each(maps)('fine map of $name', ({ dir, coarse, own }) => {
       for (const c of cells) for (const [id, p] of shapesOf(c.topo)) fine.set(id, [...(fine.get(id) ?? []), ...p]);
       for (const t of own) {
         const f = fine.get(t.id)!, r = rough.get(t.id)!, ratio = area(f) / area(r);
-        const size = Math.sqrt(t.areaKm2);
-        // Small shapes are caricatures on the coarse map: they are measured against the stated area below.
-        if (size > 100 && Math.abs(Math.log(ratio)) > 0.12) wrong.push(`${t.id} area ${ratio.toFixed(2)}`);
+        const size = Math.sqrt(t.areaKm2), off = (a: number) => Math.abs(Math.log(area(f) / a));
+        // Some coarse outlines are poor (Turkish provinces are off by up to 25 %), so agreement with the stated area is as good.
+        // Small shapes are caricatures on the coarse map: they are measured below.
+        if (size > 100 && Math.min(off(area(r)), off(t.areaKm2)) > 0.12) wrong.push(`${t.id} area ${ratio.toFixed(2)}`);
         const d = away(t.center, f);
         if (d > Math.max(0.1, size / 10)) wrong.push(`${t.id} centre ${d.toFixed(1)} km outside`);
       }

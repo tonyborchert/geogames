@@ -1,0 +1,1 @@
+{"levels":[{"minZoom":5.5,"maxError":300,"cells":[{"file":"geo/detail-CHE/0-0.json","bbox":[0.0137,41.2637,11.2637,52.5137]}]},{"minZoom":8,"maxError":90,"cells":[{"file":"geo/detail-CHE/1-1.json","bbox":[0.0137,41.2637,11.2637,46.8887]},{"file":"geo/detail-CHE/1-2.json","bbox":[5.6387,46.8887,11.2637,52.5137]}]}]}
