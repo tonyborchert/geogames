@@ -1,7 +1,6 @@
 /**
  * Finds a Street View panorama through the metadata endpoint, which is free of charge.
- * The server only looks up ids; showing one needs a Maps JavaScript key in the player's browser. Players without a key
- * get the satellite view of the same place, because a streetview question always carries `at`.
+ * The server only looks up ids; the player's browser shows them, with the key from GET /api/maps.
  */
 import type { LngLat } from '../shared/types';
 

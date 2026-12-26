@@ -3,7 +3,8 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ServerOptions } from '../server/app';
 import { googlePanos } from '../server/streetview';
 import { parseMessage } from '../server/protocol';
 import { DEFAULT_CONFIG } from '../shared/config';
@@ -401,6 +402,40 @@ describe('http', () => {
       expect([path, r.status]).toEqual([path, 404]);
       expect(r.body.toString()).not.toContain('secret');
     }
+  });
+
+  it('lends the Maps key to browsers, but nowhere else', async () => {
+    const lookup = 'LOOKUP-KEY-0123456789', browser = 'BROWSER_KEY-0123456789';
+    const site = join(dist, 'site');
+    const logged: unknown[] = [];
+    const spies = (['log', 'warn', 'error'] as const).map((k) => vi.spyOn(console, k).mockImplementation((...a) => { logged.push(...a); }));
+    try {
+      const refuse = (async () => Response.json({ status: 'REQUEST_DENIED' })) as unknown as typeof fetch;
+      const both = await serve({ dist: site, googleMapsKey: lookup, googleMapsBrowserKey: browser, fetch: refuse });
+      const health = async (port: number) => (await get(port, '/health')).body.toString();
+      const maps = await get(both.port, '/api/maps');
+      expect(maps.body.toString()).toBe(JSON.stringify({ key: browser }));
+      expect(maps.headers).toMatchObject({ 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+      expect(await health(both.port)).toContain('"streetview":true');
+      expect(await health(both.port)).not.toContain('KEY');
+      expect((await get(both.port, '/api/maps', {}, 'POST')).status).toBe(404);
+      expect(await both.checkStreetView()).toBe(false); // Google refuses
+      expect(await health(both.port)).toContain('"streetview":false');
+
+      const cases: [Partial<ServerOptions>, string | null, boolean][] = [
+        [{ googleMapsKey: lookup }, lookup, true], [{ googleMapsBrowserKey: browser }, browser, false], [{}, null, false], [{ googleMapsKey: 'not a key' }, null, false],
+      ];
+      for (const [opts, key, on] of cases) {
+        const { port } = await serve({ dist: site, ...opts });
+        expect(JSON.parse((await get(port, '/.proxy/api/maps')).body.toString())).toEqual({ key });
+        expect(await health(port)).toContain(`"streetview":${on}`);
+      }
+      const status = [];
+      for (let i = 0; i < 70; i++) status.push((await get(both.port, '/api/maps')).status);
+      expect(status[0]).toBe(200);
+      expect(status.at(-1)).toBe(429);
+      expect(logged.join(' ')).not.toMatch(/KEY-0123/);
+    } finally { for (const s of spies) s.mockRestore(); }
   });
 
   it('exchanges Discord codes without revealing the secret', async () => {

@@ -10,7 +10,7 @@ import type { GameConfig, SessionView } from '../shared/types';
 import { createLocalGame, type LocalGameClient } from '../src/net/local';
 import { ConnectError, RoomConnection, resumable } from '../src/net/online';
 import { cleanName } from '../src/net/players';
-import { findServer, inviteLink, linkedRoom, normalizeServerUrl, probeServer, tryServer } from '../src/net/serverUrl';
+import { fetchMapsKey, findServer, inviteLink, linkedRoom, normalizeServerUrl, probeServer, tryServer } from '../src/net/serverUrl';
 
 const root = resolve(import.meta.dirname, '..');
 const data = diskData(root);
@@ -56,6 +56,21 @@ describe('with a server', () => {
     vi.stubGlobal('fetch', (_: string, i: RequestInit) => new Promise((_ok, no) => i.signal!.addEventListener('abort', () => no(new Error('aborted')))));
     expect(await probeServer(url, 100)).toBeNull();
     expect(Date.now() - at).toBeLessThan(1000);
+  });
+
+  it('takes only something that looks like a Maps key', async () => {
+    expect(await fetchMapsKey(url)).toBeNull(); // this server has none
+    expect(await fetchMapsKey('javascript:1')).toBeNull();
+    expect(await fetchMapsKey('http://127.0.0.1:1')).toBeNull();
+    const reply = (body: unknown, status = 200) => vi.stubGlobal('fetch', async () => Response.json(body, { status }));
+    const key = 'AIza_test-key-0123456789';
+    reply({ key });
+    expect(await fetchMapsKey(url)).toBe(key);
+    for (const bad of [null, {}, { key: 5 }, { key: 'short' }, { key: `${key}&callback=alert` }, { key: `${key}\n` }, { key: 'x'.repeat(101) }]) { reply(bad); expect(await fetchMapsKey(url)).toBeNull(); }
+    reply({ key }, 429);
+    expect(await fetchMapsKey(url)).toBeNull();
+    vi.stubGlobal('fetch', (_: string, i: RequestInit) => new Promise((_ok, no) => i.signal!.addEventListener('abort', () => no(new Error('aborted')))));
+    expect(await fetchMapsKey(url, 50)).toBeNull();
   });
 
   it('remembers a linked server only once the player has joined there, and keeps naming it', async () => {

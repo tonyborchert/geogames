@@ -20,7 +20,10 @@ export interface ServerOptions {
   /** Defaults to <root>/dist. */
   dist?: string;
   data?: GameData;
+  /** Looks up Street View places. */
   googleMapsKey?: string;
+  /** Handed to players' browsers by GET /api/maps, so it is public while the server runs. Defaults to googleMapsKey. */
+  googleMapsBrowserKey?: string;
   discord?: DiscordCredentials;
   limits?: Partial<Limits>;
   heartbeatMs?: number;
@@ -30,7 +33,12 @@ export interface ServerOptions {
   trustProxy?: TrustProxy;
   fetch?: typeof fetch;
 }
-export interface RunningServer { port: number; close(): Promise<void> }
+export interface RunningServer {
+  port: number;
+  /** Tries one lookup. False without keys or when Google refuses; /health says the same afterwards. */
+  checkStreetView(): Promise<boolean>;
+  close(): Promise<void>;
+}
 
 const TICK_MS = 200;
 const JOIN_WITHIN_MS = 15_000;
@@ -43,9 +51,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const doFetch = opts.fetch ?? fetch;
   const site = new StaticSite(opts.dist ?? join(opts.root, 'dist'));
   const panos = opts.googleMapsKey ? googlePanos(opts.googleMapsKey, doFetch) : null;
+  // Clients accept nothing else, so a mangled key counts as none.
+  const browserKey = [opts.googleMapsBrowserKey ?? opts.googleMapsKey ?? ''].find((k) => /^[\w-]{20,100}$/.test(k)) ?? null;
+  const streetview = (): boolean => browserKey !== null && (panos?.ok ?? false);
   const perIp = new IpLimits();
   const rooms = new Rooms(
-    { data: opts.data ?? diskData(opts.root), resolvePano: panos ? (near) => panos.resolve(near) : undefined },
+    { data: opts.data ?? diskData(opts.root), resolvePano: panos && browserKey ? (near) => panos.resolve(near) : undefined },
     perIp,
     { ...DEFAULT_LIMITS, ...opts.limits },
   );
@@ -59,7 +70,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const read = req.method === 'GET' || req.method === 'HEAD';
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS).end(); return; }
     if (path === '/health' && read) {
-      return reply(res, 200, { ok: true, app: 'geogames', v: PROTOCOL_VERSION, streetview: panos?.ok ?? false } satisfies HealthResponse);
+      return reply(res, 200, { ok: true, app: 'geogames', v: PROTOCOL_VERSION, streetview: streetview() } satisfies HealthResponse);
+    }
+    if (path === '/api/maps' && read) {
+      return perIp.take('maps', clientIp(req, opts.trustProxy)) ? reply(res, 200, { key: browserKey }) : reply(res, 429, { error: 'rate' });
     }
     if (path === '/api/discord/token') {
       if (read) return reply(res, 200, { enabled: !!opts.discord, clientId: opts.discord?.clientId ?? null });
@@ -173,6 +187,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   return {
     port: (http.address() as AddressInfo).port,
+    async checkStreetView() {
+      return streetview() && (await panos!.resolve([2.2945, 48.8584])) !== null; // the Eiffel Tower always has some
+    },
     async close() {
       clearInterval(ticker);
       clearInterval(heartbeat);

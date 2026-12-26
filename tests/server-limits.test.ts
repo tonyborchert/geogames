@@ -165,11 +165,11 @@ it('reads .env.local over .env, and the real environment over both', () => {
   const dir = mkdtempSync(join(tmpdir(), 'geogames-env-'));
   const saved = { ...process.env };
   try {
-    for (const k of ['PORT', 'HOST', 'SITE_URL', 'TRUST_PROXY', 'GOOGLE_MAPS_API_KEY']) delete process.env[k];
+    for (const k of ['PORT', 'HOST', 'SITE_URL', 'TRUST_PROXY', 'GOOGLE_MAPS_API_KEY', 'GOOGLE_MAPS_BROWSER_KEY']) delete process.env[k];
     process.env.GOOGLE_MAPS_API_KEY = ''; // set but empty switches it off
-    writeFileSync(join(dir, '.env'), 'PORT=1111\nHOST=1.1.1.1\nSITE_URL=https://a.example/\nGOOGLE_MAPS_API_KEY=k\n');
+    writeFileSync(join(dir, '.env'), 'PORT=1111\nHOST=1.1.1.1\nSITE_URL=https://a.example/\nGOOGLE_MAPS_API_KEY=k\nGOOGLE_MAPS_BROWSER_KEY=b\n');
     writeFileSync(join(dir, '.env.local'), 'PORT=2222\nTRUST_PROXY=X-Forwarded-For\n');
-    expect(optionsFromEnv(dir)).toMatchObject({ port: 2222, host: '1.1.1.1', trustProxy: { header: 'x-forwarded-for' }, googleMapsKey: undefined });
+    expect(optionsFromEnv(dir)).toMatchObject({ port: 2222, host: '1.1.1.1', trustProxy: { header: 'x-forwarded-for' }, googleMapsKey: undefined, googleMapsBrowserKey: 'b' });
     expect(process.env.SITE_URL).toBe('https://a.example/');
   } finally {
     process.env = saved;

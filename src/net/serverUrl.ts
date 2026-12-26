@@ -127,6 +127,20 @@ export async function findServer(): Promise<FoundServer | null> {
   return null;
 }
 
+/**
+ * The Google Maps key the server lends out, or null. Keep it in memory only. Never throws.
+ * Checked strictly: the server may come from a link, and the key ends up in the address of a script.
+ */
+export async function fetchMapsKey(serverUrl: string, timeoutMs = 4000): Promise<string | null> {
+  try {
+    const base = normalizeServerUrl(serverUrl);
+    if (!base) return null;
+    const res = await fetch(`${base}/api/maps`, { signal: AbortSignal.timeout(timeoutMs), cache: 'no-store', credentials: 'omit' });
+    const key = res.ok ? ((await res.json()) as { key?: unknown } | null)?.key : null;
+    return typeof key === 'string' && /^[\w-]{20,100}$/.test(key) ? key : null;
+  } catch { return null; }
+}
+
 /** For an address typed in by hand: checks it, and saves it when it answers. */
 export async function tryServer(input: string): Promise<FoundServer | null> {
   const url = normalizeServerUrl(input);

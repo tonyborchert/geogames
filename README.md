@@ -5,7 +5,7 @@ Twelve geography minigames on one 3D globe. Pick regions, pick games, play alone
 **Play: <https://tonyborchert.github.io/geogames/>**
 
 ## What you can play
-Street view drop, flags, name the shape, name the outline, capitals, pin the city, on the line, find it on the map, border hop, shortest trip, guess the figure, match the stats.
+Street View, flags, name the shape, name the outline, capitals, pin the city, on the line, find it on the map, border hop, shortest trip, guess the figure, match the stats.
 
 - **Where:** the world (well-known countries, all 197, or territories too), 19 areas from Europe to the Pacific islands, and the subdivisions of 26 countries (German Bundesländer, US states and so on).
 - **How:** Survival (keep your energy up, it gets harder), Just for fun (no clock), Versus (most points after a set number of rounds) and Learn (every item until you know it).
@@ -30,11 +30,11 @@ npm run server   # optional: online play on port 8787, found by the dev site aut
 | `npm run data` | Rebuilds the geography data from its sources |
 
 ## Street View
-Without a Google Maps key that game shows satellite images. With one it shows real Street View:
-1. In Google Cloud, enable the **Maps JavaScript API** (and the **Street View Static API** if you host online games).
-2. Enter the key in the app's Settings, or put `VITE_GOOGLE_MAPS_KEY=…` in `.env.local` before building. Online games look up places with `GOOGLE_MAPS_API_KEY=…` in `.env`.
+"Where am I?" drops you into a Google Street View scene. It needs a Google Maps key, which is never part of the public site: the game server hands it to its players while somebody hosts.
+1. In Google Cloud, enable the **Maps JavaScript API** and the **Street View Static API**, and set a daily quota.
+2. Put `GOOGLE_MAPS_API_KEY=…` in `.env`, then run `npm run host`.
 
-A key in a published page is visible to everyone. Restrict it to your site's address and set a daily quota.
+Without a server the game is marked unavailable; everything else works. Players can also enter a key of their own in Settings. More in [Hosting](docs/HOSTING.md).
 
 ## More
 [Hosting](docs/HOSTING.md) · [Discord Activity](docs/DISCORD.md) · [Data sources and licences](docs/DATA.md) · [Game rules and architecture](docs/PLAN.md) · [Design system](docs/DESIGN.md)

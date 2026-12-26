@@ -73,7 +73,7 @@ export class Bucket {
 }
 
 /** How often one address may do the expensive things: [burst, per second]. Roomy, because a household or Discord's proxy is one address. */
-const COSTS: Record<'join' | 'start' | 'login', [number, number]> = { join: [40, 0.5], start: [10, 0.25], login: [40, 0.5] };
+const COSTS: Record<'join' | 'start' | 'login' | 'maps', [number, number]> = { maps: [60, 1], join: [40, 0.5], start: [10, 0.25], login: [40, 0.5] };
 
 export class IpLimits {
   private buckets = new Map<string, Bucket>();

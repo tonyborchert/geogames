@@ -11,10 +11,11 @@ import { optionsFromEnv } from '../server/env';
 const opts = { ...optionsFromEnv(), trustProxy: { header: 'cf-connecting-ip', loopbackOnly: true } };
 const SITE = process.env.SITE_URL || 'https://tonyborchert.github.io/geogames/'; // after optionsFromEnv, which reads .env
 
+// Built without a Maps key: the server hands one out while it runs, so none has to be in the files.
 // Always rebuilt, so that code changes are never served stale. HOST_SKIP_BUILD=1 reuses an existing build.
 if (!process.env.HOST_SKIP_BUILD || !existsSync(join(opts.root, 'dist/index.html'))) {
   console.log('Building the site first…');
-  const built = spawnSync(process.execPath, [join(opts.root, 'node_modules/vite/bin/vite.js'), 'build'], { cwd: opts.root, stdio: 'inherit' });
+  const built = spawnSync(process.execPath, [join(opts.root, 'node_modules/vite/bin/vite.js'), 'build'], { cwd: opts.root, stdio: 'inherit', env: { ...process.env, VITE_GOOGLE_MAPS_KEY: '' } });
   if (built.status !== 0) console.warn('The build failed. The server still works for players who open the GitHub Pages site.');
 }
 
@@ -41,6 +42,7 @@ process.on('exit', killTunnel);
 
 const lan = Object.values(networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => `http://${n!.address}:${server.port}`);
 console.log(`\nServer running.\n  On this computer:  http://localhost:${server.port}${lan.length ? `\n  In this network:   ${lan.join('  ')}` : ''}`);
+console.log(`  Street View:       ${!opts.googleMapsKey ? 'off, because GOOGLE_MAPS_API_KEY is not set' : await server.checkStreetView() ? 'on' : 'off, because looking up a place with GOOGLE_MAPS_API_KEY failed'}`);
 
 /**
  * A new tunnel name takes 10 to 30 seconds to appear in the DNS. Whoever asks too early gets "no such name", and every

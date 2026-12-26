@@ -17,7 +17,6 @@ The activity opens even when nobody is hosting; online play appears when the ser
 
 | Prefix | Target |
 |---|---|
-| `/esri` | `server.arcgisonline.com` |
 | `/backend` | your server, e.g. `some-words.trycloudflare.com` |
 | `/` | `tonyborchert.github.io/geogames` |
 
@@ -28,10 +27,9 @@ Fewer parts, but the activity does not open without the server.
 
 | Prefix | Target |
 |---|---|
-| `/esri` | `server.arcgisonline.com` |
 | `/` | your server |
 
-`/esri` carries the satellite imagery. Everything else (fonts, flags, map data) comes from the site itself, because Discord blocks all other hosts. Google Street View cannot run inside Discord, so that game uses satellite images there.
+Fonts, flags and map data come from the site itself, because Discord blocks all other hosts. Google Street View cannot run inside Discord, so "Where am I?" is not offered there.
 
 ## 3. Turn it on
 **Activities → Settings → Enable Activities**, and tick the platforms you want. Discord creates a "Launch" command by itself.
@@ -52,5 +50,4 @@ Everybody in the same activity lands in the same room; no code is needed.
 ## If something is wrong
 - **Blank page:** the `/` target must be exactly as above, without `https://` and without a file name.
 - **No online play:** open `https://<your server>/health`. If it answers, check `/backend` and that it stands above `/`.
-- **No satellite images:** the `/esri` mapping is missing or below `/`.
 - **"Invalid OAuth2 redirect_uri":** step 1.3 is missing.
