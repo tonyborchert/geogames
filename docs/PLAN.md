@@ -257,5 +257,5 @@ The public site never contains a key. The game server hands one to the clients t
     - A chain counts as complete only over parts that touch each other. Poland, Russia, Kazakhstan is no way; Poland, Belarus, Russia, Kazakhstan is. The same for the fewest possible countries, the shortest way, the score and the solution shown.
     - Start and end mean the main part (marked and named as such); their separate parts are grey as well until linked. Countries without a clear main part (Malaysia, Indonesia) are not used as start or end.
     - A country counts once, however many of its parts the way uses.
-    - Islands that border nobody (Sicily, Hokkaido, Zealand) cannot be linked by anything and cannot help: they always take the colour of their country's main part.
+    - Islands that border nobody (Sicily, Hokkaido, Zealand) cannot be linked by anything and cannot help: they take the colour of the part of their country they lie beside: Sicily that of the main part, Kodiak and the Aleutians that of Alaska.
     - The same inside countries (Bremen and Bremerhaven, enclaves of regions).
