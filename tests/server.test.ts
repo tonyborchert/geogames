@@ -120,7 +120,7 @@ describe('rooms', () => {
     const { port } = await serve();
     const [a, b] = await duo(port, cfg());
     a.send({ t: 'start' });
-    await b.phase('question', 1);
+    await Promise.all([a.phase('question', 1), b.phase('question', 1)]);
     a.answer({ type: 'skip' });
     await b.until(() => b.view!.players[0]!.answered);
     b.ws.terminate();
@@ -147,7 +147,7 @@ describe('rooms', () => {
     const { port } = await serve({ limits: { roundGraceMs: 1200 } });
     const [a, b] = await duo(port, cfg());
     a.send({ t: 'start' });
-    await b.phase('question', 1);
+    await Promise.all([a.phase('question', 1), b.phase('question', 1)]);
     a.answer({ type: 'skip' });
     await b.until(() => b.view!.players[0]!.answered);
     b.ws.terminate();

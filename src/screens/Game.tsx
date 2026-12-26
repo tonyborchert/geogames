@@ -121,7 +121,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
       <div className="stage" inert={waitingTurn || paused || undefined}>
         <StageBoundary>
           <Suspense fallback={<p className="wait" role="status">Loading the globe…</p>}>
-            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} />
+            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} paused={waitingTurn || paused} />
           </Suspense>
         </StageBoundary>
       </div>
@@ -236,7 +236,7 @@ function Hud({ view, viewTime, meId, hotseat, paused, onMenu, showPlayers, onPla
           {view.learn ? <><b>{view.learn.mastered}</b>/{view.learn.total}<small>known</small></> : <><b>{round}</b>{view.totalRounds ? `/${view.totalRounds}` : ''}<small>round</small></>}
         </span>
         <span className="hud-mid">
-          {result && !hotseat ? <span className={`verdict ${verdict(result).tone}`}><Icon name={result.correct ? 'check' : 'close'} size={18} />{verdict(result).word}<b className="num">+{Math.round(result.score * 1000)}</b></span>
+          {result && !hotseat ? <span className={`verdict ${verdict(result).tone}`}><Icon name={result.correct ? 'check' : 'close'} size={18} />{verdict(result).word}<b className="num">+{Math.round(result.score * 1000).toLocaleString('en')}</b></span>
             : asking && secs !== null && <span className={`clock num${secs <= 5 ? ' low' : ''}`} role="timer" aria-label={`${secs} seconds left`}>{secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : secs}</span>}
         </span>
         {e && <span className={`hud-energy num${energy < 25 ? ' low' : ''}`} aria-label={`Energy ${Math.round(energy)}`}>
@@ -268,7 +268,7 @@ function Standings({ view, meId }: { view: SessionView; meId: string }) {
         return (
           <li key={p.id} className={p.connected ? '' : 'away'}>
             <i className="dot" style={{ background: p.color }} /><span className="who">{p.name}{p.id === meId && ' (you)'}</span>
-            <span className="muted">{!p.connected ? 'offline' : r ? <>{verdict(r).word.toLowerCase()} <span className="num">+{Math.round(r.score * 1000)}</span></> : view.phase === 'question' ? (p.answered ? 'answered' : 'thinking') : ''}</span>
+            <span className="muted">{!p.connected ? 'offline' : r ? <>{verdict(r).word.toLowerCase()} <span className="num">+{Math.round(r.score * 1000).toLocaleString('en')}</span></> : view.phase === 'question' ? (p.answered ? 'answered' : 'thinking') : ''}</span>
             {versus && <b className="num">{p.score.toLocaleString('en')}</b>}
           </li>
         );
