@@ -186,12 +186,16 @@ export type Solution =
   | { type: 'number'; value: number }
   | { type: 'match'; assign: Record<string, string> };
 
+export type Verdict = 'perfect' | 'good' | 'fair' | 'miss';
+
 export interface AnswerResult {
   answer: Answer;
   /** 0..1 */
   score: number;
   /** score ≥ CORRECT_THRESHOLD */
   correct: boolean;
+  /** How the answer is to be shown; always set by the engine. perfect: gold, good: green, fair: neutral (gained a little or nothing), miss: red, energy was lost. Games with one right answer only know good and miss. */
+  verdict?: Verdict;
   /** Short human text, e.g. "412 km away", "2 countries, best is 2". */
   detail: string;
   /** Extra geometry worth drawing. */
@@ -229,7 +233,7 @@ export interface SessionView {
   /** Ordered as joined. In non-versus modes with several players the team shares the best answer of each round. */
   players: PlayerState[];
   /** survival only: how the previous question went, for the feedback on the bar during and after the brief reveal. */
-  last?: { questionId: string; score: number; correct: boolean; delta: number };
+  last?: { questionId: string; score: number; correct: boolean; verdict?: Verdict; delta: number };
   /** survival only, once finished: every question asked with its solution and answers, in order. */
   history?: { question: Question; reveal: Reveal }[];
   /** survival only. Drains at `drainPerSec` while phase === 'question'; stands still (0) during the reveal. Starts at 100, capped at `max`. */
