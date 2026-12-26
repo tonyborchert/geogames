@@ -228,7 +228,15 @@ export class Globe {
     this.map.on('load', () => { this.ready = true; this.map.addLayer(this.fan, 'glow'); this.look(); this.repaint(); this.sync(); });
     this.map.on('render', () => { this.drawHalo(); if (this.cross.on) this.point(); this.checkDrawn(); });
     this.map.on('move', () => this.look());
-    this.map.on('movestart', (e) => { root.dataset.moving = ''; if ((e as { originalEvent?: Event }).originalEvent) { this.moved = true; this.onTurn?.(); } });
+    this.map.on('movestart', (e) => { root.dataset.moving = ''; if ((e as { originalEvent?: Event }).originalEvent) this.turned(); });
+    // MapLibre does not name the wheel as the cause of a movement. A swipe on a trackpad runs on for a second: what is left of it
+    // when the globe sets off for the next thing would stop it halfway.
+    root.addEventListener('wheel', (e) => {
+      const now = performance.now(), fresh = now - this.wheel.t > 150;
+      this.wheel.t = now;
+      if (fresh) this.wheel.old = false;
+      if (this.wheel.old) { e.preventDefault(); e.stopPropagation(); } else if (!this.bare && e.deltaY) { if (fresh) this.turned(); else this.moved = true; }
+    }, { capture: true, passive: false });
     this.map.on('moveend', () => { delete root.dataset.moving; if (!this.bare) this.setThrow(); this.placeLabels(); if (!this.bare && this.map.getMaxZoom() > MAX_ZOOM && this.map.getZoom() <= MAX_ZOOM) this.map.setMaxZoom(MAX_ZOOM); });
     this.map.on('click', (e) => {
       const at: LngLat = [((e.lngLat.lng + 540) % 360 + 360) % 360 - 180, e.lngLat.lat];
@@ -331,7 +339,8 @@ export class Globe {
     const step = ({ ArrowLeft: [-100, 0], ArrowRight: [100, 0], ArrowUp: [0, -100], ArrowDown: [0, 100] } as Record<string, [number, number]>)[key];
     if (!step || this.bare || !this.ready) return false;
     this.useCross(true);
-    this.cross.fresh = this.moved = true;
+    this.cross.fresh = true;
+    this.turned();
     const canvas = this.map.getCanvas();
     if (document.activeElement === canvas) return false;
     canvas.focus({ preventScroll: true });
@@ -368,10 +377,14 @@ export class Globe {
     this.waiting = null;
   }
 
+  /** The player has turned or zoomed the globe. */
+  private turned(): void { this.moved = true; this.onTurn?.(); }
+  private wheel = { t: -Infinity, old: false };
+
   /** For buttons, keys and double clicks; `around` stays where it is on the screen. */
   zoomBy(by: number, around?: LngLat): void {
     if (this.bare || !this.ready) return;
-    this.moved = true;
+    this.turned();
     const m = this.map, from = { zoom: m.getZoom(), center: m.getCenter() }, zoom = Math.max(-1.5, Math.min(MAX_ZOOM, from.zoom + by));
     let center = from.center;
     if (around) {
@@ -528,7 +541,7 @@ export class Globe {
     if (this.changed('fan', s.fan)) { this.fan.set(s.fan ?? null); this.map.triggerRepaint(); }
     this.drawMarks(s.marks ?? []);
     // A new key always flies there; other changes only re-aim a globe the player has not turned.
-    if (this.changed('camera', s.camera.key)) { this.moved = false; this.aim(s.camera, this.first || this.bare ? 0 : 380); this.first = false; this.changed('view', s.camera); }
+    if (this.changed('camera', s.camera.key)) { this.moved = false; this.wheel.old = true; this.aim(s.camera, this.first || this.bare ? 0 : 380); this.first = false; this.changed('view', s.camera); }
     else if (this.changed('view', s.camera) && (!this.moved || !this.inView(s.camera))) this.aim(s.camera, 300);
   }
 
@@ -821,7 +834,7 @@ export class Globe {
   private aim(cam: Camera, duration: number, again = false): void {
     const W = this.root.clientWidth, H = this.root.clientHeight;
     if (!W || !H) return;
-    if (!again) this.stopGlide();
+    if (!again) { this.stopGlide(); this.map.stop(); } // a turn of the wheel eases out for 200 ms and would win over the flight
     const i = this.insets('points' in cam || 'shape' in cam || 'place' in cam), w = Math.max(120, W - i.left - i.right), h = Math.max(120, H - i.top - i.bottom);
     const own = 'shape' in cam ? cam.shape : 'place' in cam ? cam.place : null, shape = own === null ? null : this.features.get(own)?.geometry;
     if (shape === undefined) return; // comes with setGeo

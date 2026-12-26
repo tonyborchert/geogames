@@ -403,6 +403,21 @@ describe('MinigameStage state', () => {
     expect(colours()).toMatchObject({ DEU: '--path-start', POL: '--good', BLR: '--good', RUS: '--path-end', 'RUS/1': '--path-end' });
   });
 
+  it('tells when the player looks round on the solution, but not for a swipe left over from the question', async () => {
+    const q: Question = { id: 'w1', regionId: 'world', game: 'territory-name', territoryId: 'AAA', answerMode: 'type' }, onTurn = vi.fn();
+    const at = (phase: 'question' | 'reveal') => <MinigameStage view={viewOf(q, { phase, players: [player('me', phase === 'reveal')], ...(phase === 'reveal' ? { reveal: { solution: { type: 'territory', id: 'AAA', name: 'Aland' }, results: {} } as unknown as Reveal } : {}) })} meId="me" data={data} onSubmit={submit} onTurn={onTurn} />;
+    const r = render(at('question')), wheel = () => fireEvent.wheel(document.querySelector('.gg-globe')!, { deltaY: -20 });
+    await settle(); act(() => live()[0]!.fire('load')); await settle();
+    wheel(); r.rerender(at('reveal')); await settle();
+    expect(wheel()).toBe(false); // swallowed, or it would stop the flight to the solution
+    expect(onTurn).not.toHaveBeenCalled();
+    await act(() => new Promise((f) => setTimeout(f, 200)));
+    expect(wheel()).toBe(true);
+    expect(onTurn).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(onTurn).toHaveBeenCalledTimes(2);
+  });
+
   // One system: whatever is played, the same card in the same order, and always the answer.
   describe('all twelve minigames', () => {
     const at: LngLat = [3, 4], stat = { id: 'area', label: 'Area', unit: 'km²', decimals: 0, source: 'X' } as never, base = { regionId: 'world' };
