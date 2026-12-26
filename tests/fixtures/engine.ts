@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import type { LandFile } from '../../shared/land.ts';
 import { GameData } from '../../shared/data.ts';
 import { DEFAULT_CONFIG } from '../../shared/config.ts';
 import type { GameSession } from '../../shared/session.ts';
 import type { Round } from '../../shared/games/common.ts';
-import type { Answer, BorderPoints, City, GameConfig, LngLat, PlayerInfo, Question, Solution, StatDef, Territory, WorldData } from '../../shared/types.ts';
+import type { Answer, City, GameConfig, LngLat, PlayerInfo, Question, Solution, StatDef, Territory, WorldData } from '../../shared/types.ts';
 
 // id, name, capital, centre, capital position, neighbours
 const ROWS: [string, string, string, LngLat, LngLat, string][] = [
@@ -40,11 +42,9 @@ const cities: City[] = [
   ...far.map(([name, at], i): City => ({ id: `w-${i}`, name, aliases: [], at, pop: 2e7 - i * 1e5, country: 'XXX', capitalOf: [] })),
   ...ROWS.map(([id, , name, , at], i): City => ({ id: `c-${id}`, name, aliases: [], at, pop: 3e6 - i, country: id, capitalOf: [id] })),
 ];
-const borders: BorderPoints = {};
-for (const a of countries) for (const n of a.neighbors) {
-  const b = countries.find(c => c.id === n)!;
-  if (a.id < n) borders[`${a.id}|${n}`] = [-1, 0, 1].map((d): LngLat => [(a.center[0] + b.center[0]) / 2 + d, (a.center[1] + b.center[1]) / 2 + d / 2]);
-}
+// The real land of these countries.
+const real = JSON.parse(readFileSync(new URL('../../public/data/land.json', import.meta.url), 'utf8')) as LandFile;
+const land: LandFile = { ...real, pieces: Object.fromEntries(ROWS.map(([id]) => [id, real.pieces[id] ?? []])) };
 const world: WorldData = {
   statDefs: STATS, countries,
   regions: [
@@ -63,12 +63,12 @@ const sub = {
 };
 const topo = { type: 'Topology', arcs: [[[0, 0], [1, 0], [1, 1], [0, 0]]], objects: { territories: { type: 'GeometryCollection', geometries: [{ type: 'Polygon', id: 'FRA', arcs: [[0]] }] } } };
 
-export const FILES: Record<string, unknown> = { 'world.json': world, 'cities.json': cities, 'borders.json': borders, 'sub/DEU.json': sub, 'geo/world.topo.json': topo };
+export const FILES: Record<string, unknown> = { 'world.json': world, 'cities.json': cities, 'land.json': land, 'sub/DEU.json': sub, 'geo/world.topo.json': topo };
 export const fixtureData = () => new GameData(async path => {
   if (!(path in FILES)) throw new Error(`404 ${path}`);
   return FILES[path];
 });
-export { borders, cities, countries };
+export { cities, countries };
 
 export const config = (over: Partial<GameConfig> = {}): GameConfig => ({ ...structuredClone(DEFAULT_CONFIG), ...over });
 export const players = (n: number): PlayerInfo[] => Array.from({ length: n }, (_, i) => ({ id: `p${i + 1}`, name: `Player ${i + 1}`, color: '#fff' }));
@@ -96,3 +96,9 @@ export function rightAnswer(q: Pick<Question, 'game'> & { answerMode?: string },
 /** What the session keeps to itself during a question. */
 export const secret = (s: GameSession): Round => (s as unknown as { round: Round }).round;
 export const solve = (s: GameSession, all = cities) => rightAnswer(s.view().question!, secret(s).solution, all);
+
+/** Next, as if the solution had been looked at for long enough. */
+export function go(s: GameSession, id = 'p1'): void {
+  (s as unknown as { revealedAt: number }).revealedAt = -Infinity;
+  s.next(id);
+}

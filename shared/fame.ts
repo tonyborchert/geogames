@@ -7,9 +7,13 @@ import { normalize } from './text.ts';
 import { remember, type Ctx } from './games/common.ts';
 
 const log = (x: number | undefined, fallback: number) => Math.log10(Math.max(1, x ?? fallback));
-/** People, land and above all wealth say well enough who is widely known; the tiers were made by hand and count on top. */
+/** Where the figures mislead: about as well known in Europe as that other country, which is not in this list itself. */
+const KNOWN_LIKE: Record<string, string> = Object.fromEntries(`HRV GRC|ISL DNK|TWN HUN|PRK HUN|VAT BGR|MCO SRB|LUX SVK|JAM CUB|CYP SRB|MLT SRB|EST SRB|LTU SRB|SVN SRB
+LVA JOR|ALB JOR|BIH JOR|LBN JOR|GEO JOR|MNE PAN|MKD PAN|XKX PAN|MDA PAN|ARM PAN|AND PAN|LIE PAN|SMR PAN|MDV PAN|BHS PAN|HTI PAN|RWA PAN|NAM PAN
+AGO GHA|COD GHA|TZA GHA|KAZ BOL|BGD VEN|MMR NPL|SDN NPL|GTM PRY|PNG LAO`.split(/[|\n]/).map(s => s.split(' ') as [string, string]));
+/** People, land and above all wealth say well enough who is widely known; the tiers were made by hand and count on top. Dependent territories come last. */
 const fameOf = (t: Territory, people?: number) => (t.kind === 'country'
-  ? 0.6 * log(t.stats.population?.value, 1e4) + 0.5 * log(t.areaKm2, 1) + 1.4 * log(t.stats.gdp?.value, 1e8) - 1.5 * t.tier
+  ? 0.6 * log(t.stats.population?.value, 1e4) + 0.5 * log(t.areaKm2, 1) + 1.4 * log(t.stats.gdp?.value, 1e8) - (t.tier === 3 ? 12 : 1.5 * t.tier)
   : log(t.stats.population?.value, people ?? 1e4) + 0.5 * log(t.areaKm2, 1));
 
 /** Ids by rank, 0..1. */
@@ -20,10 +24,10 @@ function ranked<T>(list: T[], obscure: (x: T) => number, id: (x: T) => string): 
 const poolRanks = (ctx: Ctx) => remember(ctx, 'fame', () => {
   const people = new Map<string, number>();
   for (const c of ctx.cities) if (c.sub) people.set(c.sub, (people.get(c.sub) ?? 0) + c.pop);
-  return ranked(ctx.pool, t => -fameOf(t, people.get(t.id)), t => t.id);
+  return ranked(ctx.pool, t => -fameOf(ctx.countries.get(KNOWN_LIKE[t.id] ?? '') ?? t, people.get(t.id)), t => t.id);
 });
 /** Every country of the world from 0, the best known, to 1, whatever region is played. */
-export const countryRanks = (ctx: Ctx) => remember(ctx, 'fame of countries', () => ranked([...ctx.countries.values()], t => -fameOf(t), t => t.id));
+export const countryRanks = (ctx: Ctx) => remember(ctx, 'fame of countries', () => ranked([...ctx.countries.values()], t => -fameOf(ctx.countries.get(KNOWN_LIKE[t.id] ?? '') ?? t), t => t.id));
 
 const FAMOUS = FAMOUS_CITIES.trim().split(/[|\n]/).map(s => ({ country: s.slice(0, 3), name: s.slice(4).trim() }));
 /** City id → place in the list. Several towns may share a name; the biggest is meant. */

@@ -6,11 +6,16 @@ import earcut from 'earcut';
 import type { City, LngLat, Territory } from '../../shared/types';
 import { toVec, type Vec3 } from '../../shared/geo';
 import type { LandFile } from '../../shared/land';
+import { landmassOf, partNeighbors, partsOf } from '../../shared/landmass';
 import { inPoly, polyArea, run, type Topo } from './geo';
 import { boxOf, groupBy, Near, polysOf, ringOf, STRAIT_KM, type Piece as Bare } from './parts';
 
 /** The coarse map and the finer one disagree about some shores (northern Caspian, Nile delta): land counts when both have some this close. */
 const AGREE_KM = 2;
+/** The same for the water closed after that. */
+const CLOSED_KM = 2.5;
+/** Cities on one landmass in the finer map stay on one, when clipping to the coarse map has made a strait between them wider: up to this width. */
+const CLIPPED_KM = 5;
 /** Inlets and river mouths up to this width are closed. */
 const MOUTH_KM = 3;
 /** Simplification in metres; less for tiny countries. */
@@ -20,8 +25,8 @@ const NEAR_KM = 12;
 
 type Piece = Bare & { cities: City[] };
 
-/** Every polygon with its landmass: pieces that share a border or face each other across a narrow strait. */
-function landmasses(topo: Topo, countries: Territory[], cities: City[]) {
+/** Every polygon with its landmass: pieces that share a border or face each other across a narrow strait. `before`: cities by landmass before clipping. */
+function landmasses(topo: Topo, countries: Territory[], cities: City[], before?: Map<City, number>) {
   const linked = new Set(countries.filter((c) => c.neighbors.length).map((c) => c.id));
   const pieces: Piece[] = topo.objects.territories!.geometries.filter((g) => linked.has(g.id!)).flatMap((g) => polysOf(g).map((arcs) => {
     const poly = arcs.map((r) => ringOf(topo, r));
@@ -47,11 +52,12 @@ function landmasses(topo: Topo, countries: Territory[], cities: City[]) {
   const wanted = pieces.map((p, i) => countriesOf.get(top(i))!.size > 1 || p.area > 100 || p.cities.length > 0);
   const near = new Near();
   pieces.forEach((p, i) => { if (wanted[i]) near.add(p.poly[0]!, i); });
-  const crossings = pieces.flatMap((p, i) => (wanted[i] ? [...near.of(p.poly[0]!, STRAIT_KM)].filter(([j]) => j !== i).map(([j, at]) => ({ i, j, ...at })) : [])).sort((a, b) => a.km - b.km);
+  const crossings = pieces.flatMap((p, i) => (wanted[i] ? [...near.of(p.poly[0]!, before && p.cities.length && p.area < 20_000 ? CLIPPED_KM : STRAIT_KM, i)].map(([j, at]) => ({ i, j, ...at })) : [])).sort((a, b) => a.km - b.km);
   const straits: string[] = [], bridges: { id: string; land: number; ring: LngLat[] }[] = [];
   for (const { i, j, km, from, to } of crossings) {
     if (top(i) === top(j)) continue;
     const [p, q] = [pieces[i]!, pieces[j]!];
+    if (km > STRAIT_KM && (p.id !== q.id || !p.cities.some((c) => q.cities.some((d) => before!.has(c) && before!.get(c) === before!.get(d))))) continue;
     if (Math.min(p.area, q.area) > 2000) straits.push(`${p.id} ${Math.round(p.area)} km² – ${q.id} ${Math.round(q.area)} km²: ${km.toFixed(2)} km`);
     if (p.id !== q.id) { straits.push(`${p.id} – ${q.id} at ${from}`); continue; }
     root[top(i)] = top(j);
@@ -64,7 +70,7 @@ function landmasses(topo: Topo, countries: Territory[], cities: City[]) {
   const coast = new Near();
   for (const p of main) coast.add(p.poly[0]!, 0);
   const islands = pieces.filter((p, i) => wanted[i] && !main.includes(p) && p.cities.length && coast.of(p.poly[0]!, NEAR_KM).size);
-  return { main, islands, straits, bridges };
+  return { main, islands, straits, bridges, byCity: new Map(pieces.flatMap((p) => p.cities.map((c) => [c, p.land] as const))) };
 }
 
 /** A strip 3 km wide from shore to shore and 2 km into the land on both sides. */
@@ -100,11 +106,10 @@ function triangulate(poly: number[][], at: LngLat[], vec: Vec3[]): Tri[] {
       xy.set(i, p); flat.push(...p); ids.push(i);
     }
   });
+  // earcut turns all triangles the same way. Asking each one alone would go wrong for those without area, with three corners in line; flipping removes them.
   const t = earcut(flat, holes), tris: Tri[] = [];
-  for (let i = 0; i < t.length; i += 3) {
-    const [a, b, c] = [ids[t[i]!]!, ids[t[i + 1]!]!, ids[t[i + 2]!]!];
-    tris.push(det(vec[a]!, vec[b]!, vec[c]!) >= 0 ? [a, b, c] : [a, c, b]);
-  }
+  for (let i = 0; i < t.length; i += 3) tris.push([ids[t[i]!]!, ids[t[i + 1]!]!, ids[t[i + 2]!]!]);
+  if (tris.reduce((s, [a, b, c]) => s + det(vec[a]!, vec[b]!, vec[c]!), 0) < 0) for (const q of tris) q.reverse();
   // Flip diagonals until every triangle is as round as possible (Delaunay), the outline stays.
   const N = at.length, edge = (a: number, b: number) => a * N + b;
   const fixed = new Set<number>();
@@ -162,23 +167,52 @@ function merge(tris: Tri[], vec: Vec3[]): number[][] {
   return polys.filter((p) => p !== null);
 }
 
+interface Closed { type: 'Feature'; properties: { id: string }; geometry: unknown }
+
+/** Closing must not join what counts as separate parts of a country: the narrow bay between Pelješac and the rest of Croatia stays water. */
+async function reopen(closed: Closed[], pieces: Piece[]): Promise<Closed[]> {
+  const out: Closed[] = [];
+  for (const f of closed) {
+    const id = f.properties.id, own = pieces.filter((p) => p.id === id), names = own.map((p) => landmassOf(id, p.poly[0]![0]!));
+    if (new Set(names).size < 2) { out.push(f); continue; }
+    const res = await run('-i a.json name=closed -i b.json name=land -erase land target=closed -explode -filter "this.area > 0" -o c.json format=topojson no-quantization target=closed',
+      { 'a.json': { type: 'FeatureCollection', features: [f] }, 'b.json': { type: 'FeatureCollection', features: own.map((p) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: p.poly } })) } });
+    const topo: Topo = JSON.parse(String(res['c.json'])), shores = new Near(), order = [...new Set(names)];
+    own.forEach((p, i) => p.poly.forEach((r) => shores.add(r, order.indexOf(names[i]!))));
+    const fills = Object.values(topo.objects)[0]!.geometries.flatMap((g) => polysOf(g).map((arcs) => ({ arcs, poly: arcs.map((r) => ringOf(topo, r)) })));
+    // Fills that share a side are one stretch of water.
+    const root = fills.map((_, i) => i), top = (i: number): number => (root[i] === i ? i : top(root[i]!)), first = new Map<number, number>();
+    fills.forEach((w, i) => { for (const a of w.arcs.flat()) { const k = a < 0 ? ~a : a, j = first.get(k); if (j === undefined) first.set(k, i); else root[top(i)] = top(j); } });
+    const bad = [...groupBy(fills.map((w, i) => ({ w, i })), ({ i }) => top(i)).values()].filter((g) => new Set(g.flatMap(({ w }) => w.poly.flatMap((r) => [...shores.of(r, 0.05).keys()]))).size > 1).flat();
+    if (!bad.length) { out.push(f); continue; }
+    console.log(`  ${id}: ${bad.length} pieces of water between its parts stay open, near ${bad[0]!.w.poly[0]![0]!.map((x) => x.toFixed(2))}`);
+    const cut = await run('-i a.json name=closed -i b.json name=water -erase water target=closed -o c.json format=geojson target=closed',
+      { 'a.json': { type: 'FeatureCollection', features: [f] }, 'b.json': { type: 'FeatureCollection', features: bad.map(({ w }) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: w.poly } })) } });
+    out.push(...JSON.parse(String(cut['c.json'])).features);
+  }
+  return out;
+}
+
 /** The land with narrow water closed, not yet simplified. `fine` and `coarse` are the outlines the map draws when zoomed in and from afar. */
 export async function closeWater(fine: Topo, coarse: Topo, countries: Territory[], cities: City[]) {
   const agreed = await run(
     `-i coarse.json name=coarse -dissolve2 -buffer ${AGREE_KM}km -i fine.json name=territories -clip coarse -o target=territories t.json format=topojson no-quantization id-field=id`,
     { 'coarse.json': coarse, 'fine.json': fine });
   const topo: Topo = JSON.parse(String(agreed['t.json']));
-  const { main, islands, straits, bridges } = landmasses(topo, countries, cities);
-  const closed = [];
+  const { main, islands, straits, bridges } = landmasses(topo, countries, cities, landmasses(fine, countries, cities).byCity);
+  const closed: Closed[] = [];
   for (const [land, part] of groupBy(main, (p) => p.land)) {
     const strips = bridges.filter((b) => b.land === land).map((b) => ({ type: 'Feature', properties: { id: b.id }, geometry: { type: 'Polygon', coordinates: [b.ring] } }));
     // The strips only fill water: land that is there already keeps its owner.
     const join = strips.length ? '-i s.json name=strips -erase land target=strips -merge-layers target=land,strips force name=land -clean -dissolve2 id' : '';
     const out = await run(`-i a.json name=land ${join} -buffer ${MOUTH_KM}km fill-gaps max-widening=1 merge-islands -clean -o b.json format=geojson`, { 'a.json': layer(topo, part), 's.json': { type: 'FeatureCollection', features: strips } });
-    closed.push(...JSON.parse(String(out['b.json'])).features);
+    closed.push(...(await reopen(JSON.parse(String(out['b.json'])).features, part)));
   }
-  const rest = await run('-i a.json -o b.json format=geojson', { 'a.json': layer(topo, islands) });
-  return { land: { type: 'FeatureCollection', features: [...closed, ...JSON.parse(String(rest['b.json'])).features] }, main, islands, straits };
+  const all = await run(
+    `-i coarse.json name=coarse -dissolve2 -buffer ${CLOSED_KM}km -i a.json name=land -clip coarse -o target=land c.json format=geojson -i b.json -o d.json format=geojson`,
+    { 'coarse.json': coarse, 'a.json': { type: 'FeatureCollection', features: closed }, 'b.json': layer(topo, islands) });
+  const features = ['c.json', 'd.json'].flatMap((f) => JSON.parse(String(all[f])).features);
+  return { land: { type: 'FeatureCollection', features }, main, islands, straits };
 }
 
 export async function simplify(land: unknown): Promise<Topo> {
@@ -231,18 +265,33 @@ export function pack(topo: Topo): { file: LandFile; points: LngLat[]; pieces: Ma
   return { file, points: at, pieces };
 }
 
-/** Throws when the pieces do not fit together: turned or bent inwards, overlapping, or countries that touch although they are no neighbours. */
+/** Throws when the pieces do not fit together: turned or bent inwards, overlapping, or parts of countries that touch otherwise than shared/landmass.table.ts says. */
 export function verify(at: LngLat[], pieces: Map<string, number[][]>, countries: Territory[]): void {
-  const vec = at.map(toVec), owner = new Map<string, string>(), touch = new Set<string>(), problems: string[] = [];
-  for (const [id, list] of pieces) for (const p of list) p.forEach((a, i) => {
-    const b = p[(i + 1) % p.length]!, c = p[(i + 2) % p.length]!;
+  const vec = at.map(toVec), owner = new Map<string, number>(), problems: string[] = [];
+  const list = [...pieces].flatMap(([id, l]) => l.map((p) => ({ id, p })));
+  list.forEach(({ id, p }, n) => p.forEach((a, i) => {
+    const b = p[(i + 1) % p.length]!, c = p[(i + 2) % p.length]!, key = `${a} ${b}`;
     if (det(vec[a]!, vec[b]!, vec[c]!) <= 0) problems.push(`${id}: a piece is bent inwards at ${at[b]}`);
-    if (owner.has(`${a} ${b}`)) problems.push(`${id} and ${owner.get(`${a} ${b}`)} overlap at ${at[a]}`);
-    owner.set(`${a} ${b}`, id);
+    if (owner.has(key)) problems.push(`${id} and ${list[owner.get(key)!]!.id} overlap at ${at[a]}`);
+    owner.set(key, n);
+  }));
+  const beside = list.map(({ p }) => p.map((a, i) => owner.get(`${p[(i + 1) % p.length]} ${a}`)).filter((n) => n !== undefined));
+  // Connected land within one country, named after the part most of its corners lie in.
+  const partOf: string[] = [];
+  list.forEach(({ id }, n) => {
+    if (partOf[n]) return;
+    const land = new Set([n]), votes = new Map<string, number>();
+    for (const m of land) {
+      for (const a of list[m]!.p) { const part = landmassOf(id, at[a]!); votes.set(part, (votes.get(part) ?? 0) + 1); }
+      for (const o of beside[m]!) if (list[o]!.id === id) land.add(o);
+    }
+    const name = [...votes].sort((a, b) => b[1] - a[1])[0]![0];
+    for (const m of land) partOf[m] = name;
   });
-  for (const [side, id] of owner) { const [a, b] = side.split(' '), other = owner.get(`${b} ${a}`); if (other && other !== id) touch.add(id < other ? `${id}|${other}` : `${other}|${id}`); }
-  const neighbors = new Set(countries.flatMap((t) => t.neighbors.map((n) => (t.id < n ? `${t.id}|${n}` : `${n}|${t.id}`))));
-  for (const k of touch) if (!neighbors.has(k)) problems.push(`${k} touch but are no neighbours`);
-  for (const k of neighbors) if (!touch.has(k)) problems.push(`${k} are neighbours but do not touch`);
+  const pair = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`), byId = new Map(countries.map((c) => [c.id, c.neighbors]));
+  const touch = new Set(list.flatMap(({ id }, n) => beside[n]!.filter((o) => list[o]!.id !== id).map((o) => pair(partOf[n]!, partOf[o]!))));
+  const wanted = new Set(countries.flatMap((c) => partsOf(c.id)).flatMap((part) => partNeighbors(part, (id) => byId.get(id) ?? []).map((n) => pair(part, n))));
+  for (const k of touch) if (!wanted.has(k)) problems.push(`${k} touch but should not`);
+  for (const k of wanted) if (!touch.has(k)) problems.push(`${k} should touch`);
   if (problems.length) throw new Error(`${problems.length} problems: ${problems.slice(0, 20).join('; ')}`);
 }

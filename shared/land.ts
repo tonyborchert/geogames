@@ -86,8 +86,10 @@ function read({ points, pieces }: LandFile): Land {
     const twin = waiting.get(b * N + a);
     if (twin === undefined) waiting.set(a * N + b, s);
     else { across[s] = twin; across[twin] = s; }
-    const A = corners[a]!, B = corners[b]!, Z = corners[z]!, ab = chord(A, B), az = chord(A, Z);
-    angle[s] = Math.atan2(det(A, B, Z), (B.x - A.x) * (Z.x - A.x) + (B.y - A.y) * (Z.y - A.y) + (B.z - A.z) * (Z.z - A.z) + 0 * ab * az);
+    const A = corners[a]!, B = corners[b]!, Z = corners[z]!;
+    // On the sphere, not between the chords: those point into the ground, by much on a border of 200 km.
+    const flat = (B.x - A.x) * (Z.x - A.x) + (B.y - A.y) * (Z.y - A.y) + (B.z - A.z) * (Z.z - A.z);
+    angle[s] = Math.atan2(det(A, B, Z), flat - (chord(A, B) * chord(A, Z)) ** 2 / 4);
   }
   const partOf = new Int32Array(countryOf.length).fill(-1), parts: Land['parts'] = [];
   for (let p = 0; p < partOf.length; p++) {
@@ -198,7 +200,6 @@ function search(land: Land, open: Open, start: Place, goal: Place): Way | null {
   if (start.piece === goal.piece) return { length: arc(start.at, goal.at), bends: [], pieces: [start.piece], until: [arc(start.at, goal.at)] };
   const reached = new Float64Array(corners.length).fill(Infinity);
   const heap = new Heap<Step>();
-  let steps = 0;
 
   /** Looks from `root` through part of side `s` into the piece behind it. */
   const look = (root: Point, done: number, s: number, right: Point, left: Point, back: Step | null) => {
@@ -221,7 +222,6 @@ function search(land: Land, open: Open, start: Place, goal: Place): Way | null {
   for (let s = first[start.piece]!, end = first[start.piece + 1]!; s < end; s++) look(start.at, 0, s, corners[at[s]!]!, corners[at[s + 1 < end ? s + 1 : first[start.piece]!]!]!, null);
 
   for (let step = heap.pop(); step; step = heap.pop()) {
-    steps++;
     const { root, left, right, done } = step;
     if (step.side < 0) return finish(step);
     if (root.corner >= 0 && done > reached[root.corner]! + 1e-12) continue;
@@ -282,11 +282,9 @@ function search(land: Land, open: Open, start: Place, goal: Place): Way | null {
       pieces.unshift(pieceOf[s]!);
     }
     if (root !== start.at) bends.unshift(root);
-    stats.steps = steps; stats.log?.push(steps);
     return { length: last.least, bends, pieces, until };
   }
 }
-export const stats: { steps: number; log?: number[] } = { steps: 0 };
 
 /** Whether one can get from part to part through open countries at all. */
 function joined(land: Land, open: Uint8Array, from: number, to: number): boolean {
@@ -298,7 +296,7 @@ function joined(land: Land, open: Uint8Array, from: number, to: number): boolean
 /**
  * The shortest way from city to city that stays on the land of the given countries (both ends' own always count), or null when there is
  * none: a strait lies between, or a country is missing. Without `allowed` any country may be crossed. Exact for the outlines in land.json,
- * which are about 2 km coarse and leave out water narrower than 3 km.
+ * which are about 2 km coarse and leave out water up to about 3 km wide.
  */
 export function shortestRoute(from: RouteEnd, to: RouteEnd, file: LandFile, allowed?: Iterable<string>): Route | null {
   // Always searched in the same direction, so the way back is the way there.

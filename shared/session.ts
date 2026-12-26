@@ -26,12 +26,15 @@ export interface SessionDeps {
 
 /**
  * Survival never lets go: only right answers keep one above water. T is the time a question usually takes (usualSeconds), QUICK that of a typed name.
- * Lost by thinking: `cost * (T / QUICK) ^ stake * (1 + (n / double) ^ bend)` in the time T. n is how long the run has been; at `double` it goes twice as fast. A quick question adds 1, a longer one (T / QUICK) ^ wear.
+ * Lost by thinking: `cost * (T / QUICK) ^ (stake / √pace) * pace * level` in the time T. `pace` is 1 + n / double, n being the usual time of
+ * all questions so far in quick ones: at `double` it goes twice as fast. That slow minigames have more at stake wears off with it, or late
+ * in a run a single one would take the whole bar. `level` follows the bar as it was when the question came, from
+ * `calm` when empty to 1 at `start` and above that when fuller: a full bar runs out fast, a nearly empty one leaves a chance.
  * Lost by a miss on top: `loss`.
- * Won: `1 - exp(-refill * (T / QUICK) ^ stake * boost * share)` of what is missing, `share` being what the answer's closeness earns (scoring.ts).
- * So low bars recover fast and full ones cannot be hoarded. A slow minigame drains slower, but has more at stake both ways.
+ * Won: `1 - exp(-refill * (T / QUICK) ^ stake * boost * share)` of what is missing up to `top`, `share` being what the answer's closeness
+ * earns (scoring.ts). So low bars recover fast, and nobody gets far above the start.
  */
-export const ENERGY = { max: 100, start: 60, cost: 24.5, double: 40, bend: 1.4, wear: 1.5, stake: 0.4, loss: 6, refill: 0.54 };
+export const ENERGY = { max: 100, top: 80, start: 60, cost: 24, double: 31, calm: 0.45, stake: 0.4, loss: 7, refill: 0.75 };
 const QUICK = 5.5;
 const stakes = (r: Round) => (usualSeconds(r.question, r.solution) / QUICK) ** ENERGY.stake;
 /** How long the solution shows (ms) before the next question comes by itself, in every mode. */
@@ -48,9 +51,12 @@ const LONG_LOOK = new Set<MinigameId>(['country-path', 'city-path', 'stat-match'
 /** In every mode: Next means nothing this soon after the solution appeared, or a key pressed a moment too late would swallow it. */
 export const REVEAL_LEAST_MS = 300;
 /** Right answers in a row multiply the energy won by the next one. */
-export const BOOSTS = [{ from: 0, factor: 1 }, { from: 3, factor: 1.15 }, { from: 5, factor: 1.3 }, { from: 8, factor: 1.5 }];
-/** Without an end (survival, casual) the hardest is reached at this question. */
-const CLIMB = 30;
+export const BOOSTS = [{ from: 0, factor: 1 }, { from: 3, factor: 1.1 }, { from: 5, factor: 1.2 }, { from: 8, factor: 1.3 }];
+/**
+ * How far the climb from easy to hard has come at question n (from 0) where there is no end (survival, casual). Things most people have
+ * at least heard of last until question 40; only then come dependent territories, microstates and cities known to few.
+ */
+export const climb = (n: number) => (n < 20 ? 0.0175 * n : n < 40 ? 0.35 + 0.0125 * (n - 20) : Math.min(1, 0.6 + 0.01 * (n - 40)));
 /** Versus climbs over its rounds, Learn over its deck: from where to where, by difficulty. */
 const ROUNDS_CLIMB: Record<Difficulty, [number, number]> = { 1: [0, 0.55], 2: [0.15, 0.8], 3: [0.35, 1] };
 /** Learn: how far down a deck of made-up questions goes. */
@@ -333,11 +339,11 @@ export class GameSession {
 
   // ───────────── Clock ─────────────
 
-  /** Slow games drain more gently in proportion to their length, so a two-minute puzzle costs about as much as a quick flag. */
+  /** The same from the start of a question to its end, so that every client can draw the bar by itself. */
   private drainPerSec() {
     if (this.phase !== 'question') return 0;
-    const r = this.round!;
-    return (ENERGY.cost * stakes(r) * (1 + (this.strain / ENERGY.double) ** ENERGY.bend)) / usualSeconds(r.question, r.solution);
+    const r = this.round!, { cost, double, calm, start } = ENERGY, level = calm + (1 - calm) * (this.energy / start), pace = 1 + this.strain / double;
+    return (cost * stakes(r) ** (1 / Math.sqrt(pace)) * pace * level) / usualSeconds(r.question, r.solution);
   }
 
   private energyNow(now: number) {
@@ -406,11 +412,11 @@ export class GameSession {
     this.bestStreak = Math.max(this.bestStreak, this.streak);
 
     if (mode === 'survival') {
-      const { max, refill, loss } = ENERGY, before = this.energy;
+      const { max, top, refill, loss } = ENERGY, before = this.energy;
       const share = energyShare(game, best);
-      const change = drained ? 0 : share < 0 ? share * loss : (max - before) * (1 - Math.exp(-refill * stakes(round) * factor * share));
+      const change = drained ? 0 : share < 0 ? share * loss : Math.max(0, top - before) * (1 - Math.exp(-refill * stakes(round) * factor * share));
       this.energy = Math.max(0, Math.min(max, before + change));
-      this.strain += (usualSeconds(round.question, round.solution) / QUICK) ** ENERGY.wear;
+      this.strain += usualSeconds(round.question, round.solution) / QUICK;
       this.lastDelta = this.energy - before;
       this.lastAnswer = { questionId: this.question!.id, score: best, correct, verdict, delta: this.lastDelta };
       this.remember();
@@ -575,7 +581,7 @@ export class GameSession {
   private heat(): number {
     const { mode, difficulty } = this.config, { learn } = this;
     const [from, to] = mode === 'versus' || mode === 'learn' ? ROUNDS_CLIMB[difficulty] : [(difficulty - 1) / 3, 1];
-    const progress = mode === 'versus' ? this.progress() : mode === 'learn' ? learn.mastered / Math.max(1, learn.total) : Math.min(1, this.roundNo / CLIMB);
+    const progress = mode === 'versus' ? this.progress() : mode === 'learn' ? learn.mastered / Math.max(1, learn.total) : climb(this.roundNo);
     return from + (to - from) * progress;
   }
 
@@ -718,7 +724,7 @@ export class GameSession {
     const regions = config.regions.map(id => world.regions.find(r => r.id === id)).filter(r => r !== undefined);
     // All downloads at once; the work after them one region at a time.
     const trips = regions.some(r => gamesFor(config, r.id).includes('city-path'));
-    const [land] = await Promise.all([trips ? data.land() : undefined, data.cities(), data.borders(), ...regions.filter(r => r.kind === 'country').map(r => data.sub(r.country!))]);
+    const [land] = await Promise.all([trips ? data.land() : undefined, data.cities(), ...regions.filter(r => r.kind === 'country').map(r => data.sub(r.country!))]);
     const breathe = pacer();
     for (const region of regions) {
       await breathe();
@@ -780,9 +786,9 @@ function cached<T>(data: GameData, key: string, make: () => Promise<T>): Promise
 }
 
 const sharedCtx = (data: GameData) => cached(data, 'shared', async () => {
-  const [world, allCities, borders] = await Promise.all([data.world(), data.cities(), data.borders()]);
+  const [world, allCities] = await Promise.all([data.world(), data.cities()]);
   return {
-    allCities, borders, statDefs: world.statDefs,
+    allCities, statDefs: world.statDefs,
     countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])),
   };
 });
@@ -794,7 +800,7 @@ const regionCtx = (data: GameData, region: Region, tier: Tier): Promise<RegionCt
   return ctx;
 });
 
-type Shared = Pick<Ctx, 'config' | 'allCities' | 'borders' | 'statDefs' | 'countries' | 'cityById'>;
+type Shared = Pick<Ctx, 'config' | 'allCities' | 'land' | 'statDefs' | 'countries' | 'cityById'>;
 
 export function buildCtx(region: Region, shared: Shared, territories: Territory[]): Ctx {
   const pool = region.kind === 'country' ? territories : territories.filter(t => t.regions.includes(region.id) && t.tier <= shared.config.tier);

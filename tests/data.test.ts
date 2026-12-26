@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { feature } from 'topojson-client';
 import { describe, expect, it } from 'vitest';
-import type { BorderPoints, City, LngLat, SubdivisionData, Territory, WorldData } from '../shared/types';
+import type { City, LngLat, SubdivisionData, Territory, WorldData } from '../shared/types';
 import { svgProblem } from '../scripts/data/flags';
 import { distanceKm, inShape, outlineKm, toPolys, type Shape } from '../scripts/data/geo';
 import { key } from '../scripts/data/util';
@@ -15,7 +15,6 @@ const DIR = path.resolve(import.meta.dirname, '../public/data');
 const read = <T>(f: string): T => JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
 const world = read<WorldData>('world.json');
 const cities = read<City[]>('cities.json');
-const borders = read<BorderPoints>('borders.json');
 const byId = new Map(world.countries.map((c) => [c.id, c]));
 const cityById = new Map(cities.map((c) => [c.id, c]));
 const subCountries = world.regions.filter((r) => r.kind === 'country').map((r) => r.country!);
@@ -175,20 +174,6 @@ describe.each(files.map((f) => [f.name, f] as const))('territories: %s', (_name,
   it('has symmetric neighbours', () => {
     const m = new Map(list.map((t) => [t.id, t]));
     for (const t of list) for (const n of t.neighbors) { expect(n).not.toBe(t.id); expect(m.get(n)?.neighbors, `${t.id} ${n}`).toContain(t.id); }
-  });
-});
-
-describe('borders.json', () => {
-  it('has exactly the neighbour pairs, with 1 to 40 points on the border', () => {
-    const pairs = new Set(world.countries.flatMap((c) => c.neighbors.map((n) => [c.id, n].sort().join('|'))));
-    expect(Object.keys(borders).sort()).toEqual([...pairs].sort());
-    const { shapes } = files[0]!;
-    for (const [k, pts] of Object.entries(borders)) {
-      expect(pts.length, k).toBeGreaterThanOrEqual(1);
-      expect(pts.length, k).toBeLessThanOrEqual(40);
-      for (const p of pts) expect(isPoint(p), k).toBe(true);
-      for (const id of k.split('|')) expect(outlineKm(pts[pts.length >> 1]!, shapes.get(id)!), `${k} ${id}`).toBeLessThan(8);
-    }
   });
 });
 

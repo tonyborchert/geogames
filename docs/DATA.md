@@ -1,6 +1,6 @@
 # Data
 
-Everything in `public/data` is made by two scripts, `npm run data` (`scripts/build-data.ts`) and then `npx tsx scripts/build-detail.ts` for the finer geometry (parts of both in `scripts/data/`), in the shapes of `shared/types.ts`. Do not edit the output by hand; change `scripts/data/config.ts`, `subconfig.ts` or `flagconfig.ts` and rebuild.
+Everything in `public/data` is made by scripts (parts of them in `scripts/data/`), in the shapes of `shared/types.ts`: `scripts/build-data.ts`, then `build-detail.ts` for the finer geometry, then `build-parts.ts` and `build-land.ts` for games about ways. Do not edit the output by hand; change `scripts/data/config.ts`, `subconfig.ts` or `flagconfig.ts` and rebuild.
 
 | File | Content |
 |---|---|
@@ -9,7 +9,7 @@ Everything in `public/data` is made by two scripts, `npm run data` (`scripts/bui
 | `geo/detail/`, `geo/detail-<A3>/` | finer outlines of the world and of each country's subdivisions, in cells that load while zooming in |
 | `geo/small.topo.json` | fine, uncut outlines of the 67 territories below 3,000 km² |
 | `geo/small-sub.topo.json` | the same for the 36 subdivisions below 1,000 km² |
-| `borders.json` | up to 40 points along each land border, from the unsimplified outlines |
+| `land.json` | the land that ways in "Short trip" may use, cut into convex pieces (220 kB compressed); format in `shared/land.ts` |
 | `cities.json` | about 26,000 cities, by population |
 | `sub/<A3>.json`, `geo/sub-<A3>.topo.json` | first-level subdivisions of 26 countries |
 | `flags/<id>.svg` or `.png`, `flags/credits.json` | flags; the credits name file, licence and author of each Wikimedia Commons flag |
@@ -41,6 +41,25 @@ npm run data
 Runs three steps in order: the base data, the finer geometry (`npm run data:detail`, which also corrects centres and city regions and so must never be left out) and the table of playable combinations. Needs `unzip` and, the first time, about 300 MB of downloads, plus 1.2 GB for the finer geometry. They are kept in `.cache/dl`, and later runs of the first step take well under a minute. A cached file is never refreshed on its own: delete it (or all of `.cache/dl`) to get newer data.
 Wikimedia limits how many flag originals an anonymous client may fetch; the build waits as long as the server asks, so a first run can take a long time in the flag step. `OFFLINE_FLAGS=1 npm run data` uses only cached flags and leaves the others out.
 The build stops if a country's subdivision count changes, if a shape has no territory or the other way round, or if an expected source polygon is gone. It prints differences between its sources (capitals, areas, borders) for a person to read. `npx vitest run tests/data` checks the shipped files.
+
+### Parts and ways
+
+```
+npx tsx scripts/build-parts.ts     # shared/landmass.table.ts, half a minute
+npx tsx scripts/build-land.ts      # public/data/land.json, two minutes
+```
+
+Both read the finished outlines, so run them after `data:detail`, whenever outlines or neighbours have changed, and `npm run playable` after them.
+
+`shared/landmass.table.ts` lists the separate parts of countries and subdivisions (Kaliningrad is `RUS/1`), with boxes that say which outline belongs to which part, and which part touches which. A part needs a land border and 200 km², or 50 km² when it is a twentieth of the main part, or a neighbour that the main part does not have (Ceuta, Nakhchivan). Water up to 1.5 km across does not separate, and neither do the river mouths of Zeeland and Delaware. Islands without a border belong to the part they lie beside, so the Aleutians go with Alaska; only islands more than 400 km from every part count as the main part. Malaysia, Indonesia and Puducherry have no clear main part and are never a start or an end.
+
+`land.json` is made in these steps:
+1. Land counts where the coarse and the finer world map agree to within 2 km. They differ on the northern Caspian and the Nile delta.
+2. Water up to 3 km across is closed within one country and between neighbours. Straits up to 1.5 km between islands and the mainland are bridged; those of cities that only clipping made wider, up to 5 km.
+3. The result is simplified by 2 km (less for small countries), without gaps between neighbours.
+4. It is cut into triangles along great circles, which are joined to convex pieces. The build stops when a piece is bent inwards or overlaps another, or when the countries that touch are not exactly the neighbours in `world.json`.
+
+Islands without a land border are left out, except those with cities within 12 km of a mainland: they are there without a connection, so that their cities do not count as the mainland's.
 
 ### Finer geometry
 

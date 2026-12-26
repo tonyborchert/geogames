@@ -220,7 +220,7 @@ describe('survival', () => {
 
   /** What a flag drains per second as the first question, and what an answer wins. */
   const DRAIN = ENERGY.cost / usualSeconds({ game: 'flag-name' });
-  const wins = (before: number, factor = 1, stake = 1, share = 1) => (100 - before) * (1 - Math.exp(-ENERGY.refill * factor * stake * share));
+  const wins = (before: number, factor = 1, stake = 1, share = 1) => (ENERGY.top - before) * (1 - Math.exp(-ENERGY.refill * factor * stake * share));
 
   it('shows the solution for a moment, then goes on by itself', async () => {
     const { s, time } = await run({ timeLimit: 3 });
@@ -242,7 +242,8 @@ describe('survival', () => {
     expect(heard).toHaveBeenCalled();
     expect(s.view()).toMatchObject({ phase: 'question', round: 2, players: [{ answered: false }], energy: { value: expect.closeTo(value) } });
     expect(s.view().reveal).toBeUndefined();
-    expect(s.view().energy!.drainPerSec).toBeGreaterThan(DRAIN);
+    // A little faster than before, but gentler for a bar that is down.
+    expect(s.view().energy!.drainPerSec).toBeCloseTo(DRAIN * (1 + usualSeconds({ game: 'flag-name' }) / 5.5 / ENERGY.double) * (ENERGY.calm + (1 - ENERGY.calm) * value / 60));
     s.submit('p1', solve(s), first);
     expect(s.view().players[0]!.answered).toBe(false);
     s.submit('p1', solve(s));
@@ -257,8 +258,8 @@ describe('survival', () => {
       expect(seconds, g).toBeGreaterThan(11.5); expect(seconds, g).toBeLessThan(14.5);
     }
     const { s } = await run();
-    for (let i = 0; i < 40; i++) turn(s, solve(s));
-    expect(60 / energy(s).drainPerSec).toBeGreaterThan(5); expect(60 / energy(s).drainPerSec).toBeLessThan(7);
+    for (let i = 0; i < 40; i++) { s.submit('p1', solve(s)); (s as unknown as { energy: number }).energy = 60; go(s); }
+    expect(idle(s)).toBeGreaterThan(5); expect(idle(s)).toBeLessThan(7);
   });
 
   it('a right answer in the usual time gives back about what the question cost, a quick one more', async () => {
@@ -275,11 +276,25 @@ describe('survival', () => {
     expect(energy(s).value).toBeGreaterThan(60);
   });
 
+  it('one miss from half a bar is never the end, and the bar never stays full', async () => {
+    const { s, time } = await run();
+    const inner = s as unknown as { energy: number };
+    for (let i = 0; i < 30; i++) {
+      s.submit('p1', solve(s));
+      expect(energy(s).value).toBeLessThanOrEqual(ENERGY.top);
+      inner.energy = 50; go(s);
+      const v = s.view().energy!, usual = usualSeconds(s.view().question!);
+      expect(50 - usual * v.drainPerSec - ENERGY.loss, `question ${i + 2}`).toBeGreaterThan(0);
+    }
+    const before = energy(s).drainPerSec;
+    time.add(1000); expect(energy(s).drainPerSec).toBe(before); // steady within a question
+  });
+
   it('a row of right answers boosts, a miss or a skip ends it', async () => {
     const { s } = await run();
     const seen: [number, number, number][] = [];
     for (let i = 0; i < 9; i++) { const { boost } = energy(s); seen.push([boost.level, boost.factor, boost.progress]); turn(s, solve(s)); }
-    expect(seen.map(x => x[1])).toEqual([1, 1, 1, 1.15, 1.15, 1.3, 1.3, 1.3, 1.5]);
+    expect(seen.map(x => x[1])).toEqual([1, 1, 1, 1.1, 1.1, 1.2, 1.2, 1.2, 1.3]);
     expect(seen.map(x => x[0])).toEqual([0, 0, 0, 1, 1, 2, 2, 2, 3]);
     expect(seen[1]![2]).toBeCloseTo(1 / 3); expect(seen[4]![2]).toBeCloseTo(0.5); expect(seen[8]![2]).toBe(1);
     s.submit('p1', skip);
@@ -296,7 +311,7 @@ describe('survival', () => {
       s.submit('p1', answer(s));
       return { ...s.view().last!, before, stake };
     };
-    for (const [row, factor] of [[0, 1], [2, 1], [3, 1.15], [5, 1.3]] as const) { const w = await won('flag-name', row, solve); expect(w.delta).toBeCloseTo(wins(w.before, factor)); }
+    for (const [row, factor] of [[0, 1], [2, 1], [3, 1.1], [5, 1.2]] as const) { const w = await won('flag-name', row, solve); expect(w.delta).toBeCloseTo(wins(w.before, factor)); }
     const trip = await won('city-path', 0, solve);
     expect(trip.stake).toBeGreaterThan(1.4); expect(trip.delta).toBeCloseTo(wins(trip.before, 1, trip.stake));
     // Every bit closer pays; only a wild guess costs energy.

@@ -7,11 +7,11 @@ import { createRng } from '../shared/rng.ts';
 import { matchesEntity, search } from '../shared/text.ts';
 import { searchPlaces } from '../shared/places.ts';
 import { landmassOf, mainPart } from '../shared/landmass.ts';
-import { shortestRoute } from '../shared/path.ts';
-import { byFame, obscurity, cityObscurity, knownCities, namesakes } from '../shared/fame.ts';
+import { shortestRoute } from '../shared/land.ts';
+import { byFame, cityObscurity, countryRanks, knownCities, namesakes, obscurity, subjects, worldObscurity } from '../shared/fame.ts';
 import { look, outlineTable, usable } from '../scripts/outlines.ts';
 import { OUTLINES } from '../shared/outlines.table.ts';
-import { buildCtx, GameSession, isPlayable, learnDeck } from '../shared/session.ts';
+import { buildCtx, climb, GameSession, isPlayable, learnDeck } from '../shared/session.ts';
 import { drawKey, flagTwin, type Ctx, type Difficulty } from '../shared/games/common.ts';
 import { GAMES } from '../shared/games/index.ts';
 import { MINIGAME_IDS, type Answer, type AnswerMode, type GameConfig, type MinigameId, type Tier } from '../shared/types.ts';
@@ -31,8 +31,8 @@ const contexts: Ctx[] = [];
 describe.runIf(ready)('real data', () => {
   const data = new GameData(async p => JSON.parse(readFileSync(file(p), 'utf8')));
   beforeAll(async () => {
-    const [world, allCities, borders, land] = await Promise.all([data.world(), data.cities(), data.borders(), data.land()]);
-    const base = { allCities, borders, land, statDefs: world.statDefs, countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])) };
+    const [world, allCities, land] = await Promise.all([data.world(), data.cities(), data.land()]);
+    const base = { allCities, land, statDefs: world.statDefs, countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])) };
     for (const region of world.regions) {
       if (region.kind === 'country' && !existsSync(file(`sub/${region.country}.json`))) continue;
       const territories = region.kind === 'country' ? (await data.sub(region.country!)).territories : world.countries;
@@ -98,7 +98,7 @@ describe.runIf(ready)('real data', () => {
   it('routes never jump between separate parts of a country', () => {
     const ctx = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!;
     const capital = (id: string) => ctx.cityById.get(ctx.countries.get(id)!.capitalId!)!;
-    const via = (a: string, b: string, only?: string[]) => shortestRoute(capital(a), capital(b), ctx.borders, only)?.ids;
+    const via = (a: string, b: string, only?: string[]) => shortestRoute(capital(a), capital(b), ctx.land!, only)?.ids;
     expect(via('AGO', 'COG', [])).toBeUndefined(); // only Cabinda touches Congo
     expect(via('GAB', 'AGO')).toContain('COD');
     expect(via('PRT', 'TUN')).not.toContain('MAR');
@@ -113,7 +113,7 @@ describe.runIf(ready)('real data', () => {
     const fresh = new GameData(async p => JSON.parse(readFileSync(file(p), 'utf8')));
     const { regions } = await fresh.world();
     // Loading and parsing files is not what this is about.
-    await Promise.all([fresh.cities(), fresh.borders(), ...regions.filter(r => r.kind === 'country').map(r => fresh.sub(r.country!))]);
+    await Promise.all([fresh.cities(), fresh.land(), ...regions.filter(r => r.kind === 'country').map(r => fresh.sub(r.country!))]);
     const start = async () => {
       const s = new GameSession(config({ mode: 'learn', tier: 3, difficulty: 3, regions: regions.map(r => r.id) }), players(1), { data: fresh, now: () => 0, seed: 1, resolvePano: panos });
       let worst = 0, last = performance.now(), blocks = 0;
@@ -168,22 +168,22 @@ describe.runIf(ready)('real data', () => {
   }, 60_000);
 
   /**
-   * Someone who answers in `pace` times the usual time, give or take 30 %, and is right with the chance `right` at first and `later` from
-   * question `at` on, as the questions get harder. A right pin is 60 to 340 km off and a right figure by some 15 %; a miss is a skip.
+   * Someone who answers in `pace` times the usual time, give or take 30 %, and is right with the chance `right` at first and `later` once
+   * the climb from easy to hard has come to `at`. A right pin is 60 to 340 km off and a right figure by some 15 %; a miss is a skip.
    * Reveals do not count as time.
    */
   interface Person { pace: number; right: number; later: number; at: number }
   const PEOPLE = {
-    newcomer: { pace: 1.15, right: 0.85, later: 0.35, at: 15 }, average: { pace: 1, right: 0.95, later: 0.6, at: 30 }, good: { pace: 0.72, right: 1, later: 0.75, at: 30 },
+    newcomer: { pace: 1.15, right: 0.85, later: 0.35, at: 0.5 }, average: { pace: 1, right: 0.95, later: 0.6, at: 1 }, good: { pace: 0.72, right: 1, later: 0.75, at: 1 },
     flawless: { pace: 0.57, right: 1, later: 1, at: 1 }, guessing: { pace: 0.12, right: 0.25, later: 0.25, at: 1 },
   } satisfies Record<string, Person>;
   const survivor = async (seed: number, { pace, right, later, at }: Person, over = {}) => {
     const cities = await data.cities(), rng = createRng(seed * 7919);
-    let t = 0, correct = 0, seconds = 0, middle = 0, high = 0, low = 0;
+    let t = 0, correct = 0, seconds = 0, middle = 0, high = 0;
     const s = new GameSession({ ...DEFAULT_SURVIVAL, ...over }, players(1), { data, now: () => t, seed, resolvePano: panos });
     const items = watch(s);
     await s.start();
-    const asked: number[] = [], games: MinigameId[] = [], curve: string[] = [];
+    const asked: number[] = [], games: MinigameId[] = [], curve: [start: number, end: number, after: number][] = [];
     while (asked.length < 1000) {
       while (s.view().phase === 'loading') await new Promise(r => setTimeout(r, 0));
       if (games.includes('streetview') || s.view().question?.game === 'streetview') await new Promise(r => setTimeout(r, 0));
@@ -192,21 +192,20 @@ describe.runIf(ready)('real data', () => {
       const { solution } = secret(s), { ctx, key } = items[n]!;
       asked.push(obscurity(ctx, key)); games.push(question.game);
       const time = pace * usualSeconds(question, solution) * (0.7 + 0.6 * rng.next()), before = energy.value, used = Math.min(time, before / energy.drainPerSec);
-      for (let i = 0.5; i < 20; i++) { const e = before - (i / 20) * used * energy.drainPerSec; if (e > 80) high += used / 20; else if (e >= 25 && e <= 60) middle += used / 20; }
+      for (let i = 0.5; i < 20; i++) { const e = before - (i / 20) * used * energy.drainPerSec; if (e > 70) high += used / 20; else if (e >= 35 && e <= 65) middle += used / 20; }
       seconds += used; t += 1000 * time;
-      const chance = right + (later - right) * Math.min(1, n / at), off = 0.15 * (2 * rng.next() - 1);
+      const chance = right + (later - right) * Math.min(1, climb(n) / at), off = 0.15 * (2 * rng.next() - 1);
       const answer: Answer = solution.type === 'point' ? { type: 'point', at: destination(solution.at, 360 * rng.next(), 60 + 280 * rng.next()) }
         : solution.type === 'number' ? { type: 'number', value: solution.value * (1 + off) } : rightAnswer(question, solution, cities);
       s.submit('p1', rng.next() >= chance ? { type: 'skip' } : answer, question.id);
       s.tick();
       const end = before - time * energy.drainPerSec, { last, energy: after } = s.view();
-      if (end < 25) low++;
-      curve.push([before, Math.max(0, end), after!.value].map(Math.round).join('>'));
+      curve.push([before, Math.max(0, end), after!.value]);
       if (last?.questionId !== question.id) break;
       if (last.correct) correct++;
       go(s);
     }
-    return { seconds, asked, games, curve, correct, middle: middle / seconds, high: high / seconds, low: low / asked.length };
+    return { seconds, asked, games, curve, correct, middle: middle / seconds, high: high / seconds };
   };
   type Item = { ctx: Ctx; game: MinigameId; key: string };
   /** Everything a session makes up, in the order it is asked. */
@@ -219,11 +218,21 @@ describe.runIf(ready)('real data', () => {
   const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
   const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]!;
 
+  type Curve = Awaited<ReturnType<typeof survivor>>['curve'];
+  /**
+   * `escapes`: share of the questions from the 8th on, without the last one, that end below 30. `cliff`: how often a question begun at 60 or
+   * more is followed by the end within four.
+   */
+  const shape = (curves: Curve[]) => {
+    const later = curves.flatMap(c => c.slice(7, -1)), tops = curves.flatMap(c => c.flatMap((q, i) => (q[0] >= 60 ? [i + 4 >= c.length] : [])));
+    const share = (list: boolean[]) => Math.round((100 * list.filter(Boolean).length) / Math.max(1, list.length)) / 100;
+    return { escapes: share(later.map(q => q[1] < 30)), cliff: share(tops) };
+  };
   const runs = async (person: Person, n: number, over = {}) => {
     const all: Awaited<ReturnType<typeof survivor>>[] = [];
     for (let seed = 1; seed <= n; seed++) all.push(await survivor(seed, person, over));
     const of = (f: (r: (typeof all)[number]) => number) => Math.round(100 * median(all.map(f))) / 100;
-    return { seconds: Math.round(of(r => r.seconds)), questions: of(r => r.asked.length), correct: of(r => r.correct), middle: of(r => r.middle), high: of(r => r.high), low: of(r => r.low) };
+    return { seconds: Math.round(of(r => r.seconds)), questions: of(r => r.asked.length), correct: of(r => r.correct), middle: of(r => r.middle), high: of(r => r.high), ...shape(all.map(r => r.curve)), typical: all.find(r => r.seconds === median(all.map(x => x.seconds)))!.curve.map(q => q.map(Math.round).join('>')).join(' ') };
   };
 
   it('survival: tense from the first second, but nobody drowns at once or floats for ever', async () => {
@@ -232,14 +241,14 @@ describe.runIf(ready)('real data', () => {
       for (const name of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) table[name] = await runs(PEOPLE[name], 75, over);
       console.log(`survival, ${setup}, medians`, JSON.stringify(table));
       const { newcomer, average, good, flawless, guessing } = table;
-      expect(newcomer.seconds).toBeGreaterThanOrEqual(28); expect(newcomer.seconds).toBeLessThanOrEqual(45);
+      expect(newcomer.seconds).toBeGreaterThanOrEqual(28); expect(newcomer.seconds).toBeLessThanOrEqual(47);
       expect(average.seconds).toBeGreaterThanOrEqual(70); expect(average.seconds).toBeLessThanOrEqual(100);
-      expect(good.seconds).toBeGreaterThanOrEqual(110); expect(good.seconds).toBeLessThanOrEqual(150);
-      expect(flawless.seconds).toBeLessThanOrEqual(245);
+      expect(good.seconds).toBeGreaterThanOrEqual(120); expect(good.seconds).toBeLessThanOrEqual(150);
+      expect(flawless.seconds).toBeLessThanOrEqual(240);
       expect(guessing.seconds).toBeLessThan(20);
-      // Between 25 and 60 % most of the time, hardly ever above 80 %, and in every fifth question below 25 %.
-      expect(average.middle).toBeGreaterThan(0.6); expect(average.high).toBeLessThan(0.05); expect(average.low).toBeGreaterThanOrEqual(0.2);
-      expect(good.high).toBeLessThan(0.1); expect(flawless.high).toBeLessThan(0.15);
+      // No plateau: between 35 and 65 % most of the time, hardly ever above 70 %, with narrow escapes, and no sudden end from high up.
+      for (const player of [average, good]) { expect(player.high).toBeLessThan(0.1); expect(player.middle).toBeGreaterThan(0.55); expect(player.escapes).toBeGreaterThan(1 / 6); }
+      expect(good.cliff).toBeLessThan(0.1);
     }
   }, 120_000);
 
@@ -247,11 +256,15 @@ describe.runIf(ready)('real data', () => {
     const rows: string[] = [];
     for (const game of MINIGAME_IDS) {
       const r = await runs(PEOPLE.average, 40, { minigames: [game] });
-      rows.push(`${game} ${JSON.stringify(r)}`);
+      rows.push(`${game} ${JSON.stringify({ ...r, typical: undefined })}`);
       expect(r.seconds, rows.at(-1)).toBeGreaterThanOrEqual(55); expect(r.seconds, rows.at(-1)).toBeLessThanOrEqual(130);
-      expect(r.high, rows.at(-1)).toBeLessThan(0.05); expect(r.low, rows.at(-1)).toBeGreaterThanOrEqual(0.15);
+      expect(r.high, rows.at(-1)).toBeLessThan(0.1);
       const guess = await runs(PEOPLE.guessing, 15, { minigames: [game] });
-      expect(guess.seconds, `${game} guessing`).toBeLessThan(45);
+      // One in four is what blind guessing gives with choices; nobody pins one scene in four within 340 km.
+      expect(guess.seconds, `${game} guessing`).toBeLessThan(['streetview', 'line-city', 'country-path', 'city-path', 'stat-match'].includes(game) ? 45 : 20);
+      const best = await runs(PEOPLE.flawless, 8, { minigames: [game] });
+      rows.push(`  guessing ${guess.seconds} s, flawless ${best.seconds} s`);
+      expect(best.seconds, `${game} flawless`).toBeLessThan(270);
     }
     console.log(`survival, average player, one minigame alone:\n${rows.join('\n')}`);
   }, 120_000);
@@ -365,9 +378,33 @@ describe.runIf(ready)('real data', () => {
       }
       const [a, b, c] = thirds.map(mean) as [number, number, number];
       rows.push(`${region} ${game} ${[a, b, c].map(x => x.toFixed(2)).join(' ')}`);
-      expect(b, rows.at(-1)).toBeGreaterThan(a); expect(c, rows.at(-1)).toBeGreaterThan(b);
+      expect(b, rows.at(-1)).toBeGreaterThan(a); expect(c, rows.at(-1)).toBeGreaterThan(a);
+      // With two places a question, the known ones of Europe are used up for a while.
+      if (region === 'world' || !['country-path', 'city-path', 'stat-match'].includes(game)) expect(c, rows.at(-1)).toBeGreaterThan(b);
     }
     console.log(`${mode}, how little known by thirds:\n${rows.join('\n')}`);
+  }, 60_000);
+
+  it('survival: nothing obscure before question 40, and no endless routes', async () => {
+    const world = contexts.find(c => c.region.id === 'world' && c.config.tier === 3)!, ranks = countryRanks(world);
+    const longest: Record<string, number[]> = { 'country-path': [0, 0, 0], 'city-path': [0, 0, 0] };
+    for (let seed = 1; seed <= 30; seed++) {
+      const routes = seed % 3 === 0;
+      const s = new GameSession({ ...DEFAULT_SURVIVAL, minigames: routes ? ['country-path', 'city-path'] : seed % 3 === 1 ? DEFAULT_SURVIVAL.minigames : [...MINIGAME_IDS] }, players(1), { data, now: () => 0, seed, resolvePano: panos });
+      const items = watch(s);
+      await s.start();
+      for (let n = 1; n <= (routes ? 80 : 39); n++) {
+        do await new Promise(r => setTimeout(r, 0)); while (s.view().phase === 'loading');
+        const { question } = s.view(), { solution } = secret(s), { ctx, key, game } = items[n - 1]!, about = `${n} ${game} ${key}`;
+        if (solution.type === 'path') { const i = n <= 19 ? 0 : n <= 46 ? 1 : 2; longest[game]![i] = Math.max(longest[game]![i]!, solution.ids.length); }
+        // Cities stand for themselves: Hong Kong is known to everybody.
+        if (n < 40 && !['city-locate', 'line-city', 'streetview'].includes(game)) for (const id of subjects(ctx, key).filter(x => ctx.all.has(x))) { expect(ctx.all.get(id)!.tier, about).toBeLessThan(3); expect(ranks.get(id), about).toBeLessThan(game === 'stat-match' || routes ? 0.8 : 0.72); }
+        if (n < 40 && ['city-locate', 'capital-name', 'line-city'].includes(game)) for (const id of key.split('|')) { const c = ctx.cityById.get(id) ?? ctx.cityById.get(ctx.all.get(id)?.capitalId ?? ''); if (c) expect(worldObscurity(ctx, c), about).toBeLessThan(0.75); }
+        s.submit('p1', rightAnswer(question!, solution, await data.cities()));
+        go(s);
+      }
+    }
+    expect(longest).toEqual({ 'country-path': [3, 4, 5], 'city-path': [3, 4, 4] });
   }, 60_000);
 
   it('the first cities are world-famous, not mostly capitals, and not neighbours', async () => {

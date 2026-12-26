@@ -1,6 +1,7 @@
 import type { City, Territory } from '../types.ts';
 import { distanceKm } from '../geo.ts';
-import { connection, fewestSteps, hopsFrom, shortestRoute } from '../path.ts';
+import { connection, fewestSteps, hopsFrom } from '../path.ts';
+import { shortestRoute } from '../land.ts';
 import { countryOf, landmassOf, mainPart } from '../landmass.ts';
 import { hashString } from '../rng.ts';
 import { byFame, pickNear, worldObscurity } from '../fame.ts';
@@ -8,8 +9,8 @@ import { capitalOf } from './names.ts';
 import { bigCities } from './places.ts';
 import { clamp01, formatKm, remember, type Ctx, type Difficulty, type GameDef } from './common.ts';
 
-/** How many territories lie between the two ends. */
-const BETWEEN: Record<Difficulty, [number, number]> = { 1: [2, 3], 2: [2, 5], 3: [4, 6] };
+/** How many territories lie between the two ends. More than five is no fun, and Short trip, where the length counts too, stops at four. */
+const BETWEEN: Record<Difficulty, [number, number]> = { 1: [2, 3], 2: [2, 4], 3: [3, 5] }, MOST_ON_TRIP = 4;
 
 /**
  * Which territories count: every one in the data, of any tier, may be named and used, inside the region or not.
@@ -101,8 +102,8 @@ const UNUSED_PENALTY = 0.1;
 
 export const cityPath: GameDef = {
   draw(ctx, rng, difficulty, heat) {
-    const [lo, hi] = BETWEEN[difficulty];
-    const pairs = rankedPairs(ctx, difficulty);
+    const [lo, most] = BETWEEN[difficulty], hi = Math.min(most, MOST_ON_TRIP);
+    const pairs = remember(ctx, `trips/${difficulty}`, () => rankedPairs(ctx, difficulty).filter(p => stepsOf(ctx).get(p.join('|'))! <= hi + 1));
     // The capital and other known cities; big ones too when it gets harder.
     const ends = remember(ctx, `route ends/${difficulty}`, () => {
       const big = difficulty === 1 ? [] : bigCities(ctx.allCities, difficulty === 2 ? 1e6 : 4e5, difficulty === 2 ? 4 : 10);
@@ -118,17 +119,18 @@ export const cityPath: GameDef = {
     let fallback: string | null = null, longest = 0;
     for (let i = 0; pairs.length && i < 40 && !(fallback && i >= 12); i++) {
       const [from, to] = rng.shuffle(pickNear(pairs, heat, rng)!).map(cityIn);
-      const ids = from && to && shortestRoute(from, to, ctx.borders)?.ids;
-      if (!ids || !ids.length || ids.length > hi + 2 || ids.some(id => (ctx.all.get(id)?.tier ?? 9) > knownTier(ctx))) continue;
+      const ids = from && to && shortestRoute(from, to, ctx.land!)?.ids;
+      if (!ids || !ids.length || ids.length > hi || ids.some(id => (ctx.all.get(id)?.tier ?? 9) > knownTier(ctx))) continue;
       const key = `${from.id}|${to.id}`;
       if (ids.length >= lo) return key;
       if (ids.length > longest) [fallback, longest] = [key, ids.length];
     }
-    return fallback;
+    // In small regions there may be nothing that long and not too long.
+    return fallback ?? (difficulty > 1 ? cityPath.draw!(ctx, rng, (difficulty - 1) as Difficulty, heat) : null);
   },
   make(ctx, key) {
     const [from, to] = key.split('|').map(id => ctx.cityById.get(id));
-    const best = from && to && shortestRoute(from, to, ctx.borders);
+    const best = from && to && shortestRoute(from, to, ctx.land!);
     if (!best || !best.ids.length) return null;
     const end = (c: City) => ({ name: c.name, at: c.at, country: c.country });
     return {
@@ -138,7 +140,7 @@ export const cityPath: GameDef = {
       grade(a) {
         const ids = a.type === 'path' ? named(a.ids, ctx.countries, from.country, to.country) : null;
         if (!ids) return null;
-        const route = shortestRoute(from, to, ctx.borders, ids);
+        const route = shortestRoute(from, to, ctx.land!, ids);
         if (!route) return { score: 0, detail: '' };
         const unused = ids.filter(id => !route.ids.includes(id)).length;
         const score = clamp01(1 - 2.5 * (route.lengthKm / best.lengthKm - 1) - UNUSED_PENALTY * unused);

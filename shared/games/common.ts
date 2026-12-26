@@ -1,4 +1,4 @@
-import type { Answer, AnswerResult, BorderPoints, Choice, City, GameConfig, LngLat, Question, Region, Solution, StatDef, Territory } from '../types.ts';
+import type { Answer, AnswerResult, Choice, City, GameConfig, LngLat, Question, Region, Solution, StatDef, Territory } from '../types.ts';
 import type { LandFile } from '../land.ts';
 import { distanceKm, fromVec, toVec } from '../geo.ts';
 import { normalize } from '../text.ts';
@@ -32,7 +32,6 @@ export interface Ctx {
   cities: City[];
   allCities: City[];
   cityById: Map<string, City>;
-  borders: BorderPoints;
   /** The land that ways may use. Only there when "Short trip" is in the setup. */
   land?: LandFile;
   statDefs: StatDef[];

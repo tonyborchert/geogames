@@ -1,7 +1,7 @@
 /** Countries and territories: shapes, neighbours, names, stats. */
-import type { BorderPoints, StatId, Territory } from '../../shared/types';
+import type { StatId, Territory } from '../../shared/types';
 import { AREA, CRIMEA_POINT, DROP_ADM0, EXTRA_ALIASES, EXTRA_BORDERS, NAMES, REGION_MEMBERS, SOVEREIGN_EXTRA, TIER1, TIER3, UNIT_TO_ID, WB_INDICATORS } from './config';
-import { buildTopology, innerPoint, inPoly, mainBox, polyArea, run, sampleBorder, shapeArea, sharedBorders, toPolys, type Shape, type Topo } from './geo';
+import { buildTopology, innerPoint, inPoly, mainBox, polyArea, run, shapeArea, sharedBorders, toPolys, type Shape, type Topo } from './geo';
 import { loadItems, sparql } from './wikidata';
 import { aliasList, downloadJson, key, round } from './util';
 
@@ -12,7 +12,7 @@ export const loadMledoze = () => downloadJson<any[]>('countries.json', 'https://
 /** Territory id of a Natural Earth map unit; null when it is left out. */
 export const unitId = (p: any): string | null => (DROP_ADM0.has(p.ADM0_A3) ? null : p.GU_A3 in UNIT_TO_ID ? UNIT_TO_ID[p.GU_A3]! : p.ADM0_A3 in UNIT_TO_ID ? UNIT_TO_ID[p.ADM0_A3]! : p.ADM0_A3);
 
-export interface CountryBuild { territories: Territory[]; borders: BorderPoints; shapes: Map<string, Shape>; simplified: Topo; iso2: Map<string, string> }
+export interface CountryBuild { territories: Territory[]; shapes: Map<string, Shape>; simplified: Topo; iso2: Map<string, string> }
 
 async function worldBank(): Promise<Map<string, Territory['stats']>> {
   const out = new Map<string, Territory['stats']>();
@@ -68,8 +68,6 @@ export async function buildCountries(): Promise<CountryBuild> {
 
   const shared = sharedBorders(topo);
   for (const [k, p] of Object.entries(EXTRA_BORDERS)) if (!shared.has(k)) shared.set(k, [[p, p]]);
-  const borders: BorderPoints = {};
-  for (const k of [...shared.keys()].sort()) borders[k] = sampleBorder(shared.get(k)!);
 
   // The World Bank has no figures for Taiwan, the Vatican and most dependent territories.
   const noPop = wanted.filter((id) => !wb.get(id)?.population && id !== 'ATA');
@@ -100,7 +98,7 @@ export async function buildCountries(): Promise<CountryBuild> {
       tier: TIER1.includes(id) ? 1 : sovereign.has(id) ? 2 : 3,
       regions: ['world', ...Object.keys(REGION_MEMBERS).filter((r) => REGION_MEMBERS[r]!.includes(id))],
       center: innerPoint(biggest), bbox: mainBox(shape), areaKm2,
-      neighbors: Object.keys(borders).filter((k) => k.includes(id)).map((k) => k.replace(id, '').replace('|', '')).sort(),
+      neighbors: [...shared.keys()].filter((k) => k.includes(id)).map((k) => k.replace(id, '').replace('|', '')).sort(),
       stats,
     };
   });
@@ -113,7 +111,7 @@ export async function buildCountries(): Promise<CountryBuild> {
     const extra = t.neighbors.filter((x) => !m.includes(x)), missing = m.filter((x) => !t.neighbors.includes(x));
     if (extra.length || missing.length) console.log(`  borders ${t.id}: only here [${extra}] only mledoze [${missing}]`);
   }
-  return { territories, borders, shapes, simplified, iso2: new Map(mledoze.map((c) => [c.cca2, c.cca3 === 'UNK' ? 'XKX' : c.cca3])) };
+  return { territories, shapes, simplified, iso2: new Map(mledoze.map((c) => [c.cca2, c.cca3 === 'UNK' ? 'XKX' : c.cca3])) };
 }
 
 /** An alias may not be another territory's name, nor shared by two territories. */

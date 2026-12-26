@@ -1,7 +1,7 @@
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import type { LandFile } from './land.ts';
-import type { BorderPoints, City, SubdivisionData, WorldData } from './types.ts';
+import type { City, SubdivisionData, WorldData } from './types.ts';
 
 /** `path` is relative to public/data, e.g. "world.json" or "sub/DEU.json". */
 export type LoadJson = (path: string) => Promise<unknown>;
@@ -26,7 +26,6 @@ export class GameData {
 
   world(): Promise<WorldData> { return this.file('world.json'); }
   cities(): Promise<City[]> { return this.file('cities.json'); }
-  borders(): Promise<BorderPoints> { return this.file('borders.json'); }
   /** Only for "Short trip"; about 230 kB compressed. */
   land(): Promise<LandFile> { return this.file('land.json'); }
   async sub(alpha3: string): Promise<SubdivisionData> { return this.file(`sub/${checkCode(alpha3)}.json`); }

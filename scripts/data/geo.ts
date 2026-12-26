@@ -126,25 +126,6 @@ export function sharedBorders(topo: Topo): Map<string, LngLat[][]> {
 }
 export const lineKm = (l: LngLat[]) => l.slice(1).reduce((s, p, i) => s + distanceKm(l[i]!, p), 0);
 
-/** 1..max points spread evenly by length over all pieces of a border. */
-export function sampleBorder(arcs: LngLat[][], max = 40): LngLat[] {
-  const total = arcs.reduce((s, a) => s + lineKm(a), 0);
-  const n = Math.max(1, Math.min(max, Math.ceil(total / 25)));
-  const out: LngLat[] = [];
-  let next = total / n / 2, walked = 0;
-  for (const a of arcs) for (let i = 1; i < a.length; i++) {
-    const from = a[i - 1]!, to = a[i]!, d = distanceKm(from, to);
-    while (out.length < n && next <= walked + d && d > 0) {
-      const t = (next - walked) / d;
-      out.push([round(from[0] + t * (to[0] - from[0]), 4), round(from[1] + t * (to[1] - from[1]), 4)]);
-      next += total / n;
-    }
-    walked += d;
-  }
-  if (!out.length) out.push(arcs[0]![0]!.map((x) => round(x, 4)) as LngLat);
-  return out;
-}
-
 /**
  * Dissolves the input by `id`, returns the exact topology and the simplified one.
  * `interval`: simplification in metres as an expression of a territory's size `sz`, so small ones keep finer outlines.

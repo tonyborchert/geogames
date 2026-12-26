@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG, decodeConfig, encodeConfig, quickDuel, validateConfig } from '../shared/config.ts';
 import { GameData } from '../shared/data.ts';
 import { bearing, destination, distanceKm, greatCircle, offLineKm, QUARTER_KM } from '../shared/geo.ts';
-import { connection, fewestSteps, shortestRoute } from '../shared/path.ts';
+import { connection, fewestSteps } from '../shared/path.ts';
 import { parseAnswer } from '../shared/answer.ts';
 import { matchBest, matchesEntity, matchesName, normalize, search } from '../shared/text.ts';
-import { MINIGAME_IDS, type BorderPoints, type LngLat } from '../shared/types.ts';
-import { borders, countries, fixtureData } from './fixtures/engine.ts';
+import { MINIGAME_IDS, type LngLat } from '../shared/types.ts';
+import { countries, fixtureData } from './fixtures/engine.ts';
 
 it('a skip keeps only a true `failed`, other answers never', () => {
   expect(parseAnswer({ type: 'skip', failed: true, x: 1 })).toEqual({ type: 'skip', failed: true });
@@ -113,24 +113,6 @@ describe('path', () => {
     expect(connection([], 'DEU', 'POL', near).connected).toBe(true);
     expect(fewestSteps('PRT', 'POL', near)).toHaveLength(5);
     expect(fewestSteps('PRT', 'GBR', near)).toBeNull();
-  });
-  it('finds the shortest route and respects the allowed set', () => {
-    const pts: BorderPoints = { 'A|B': [[1, 0], [1, 5]], 'B|C': [[2, 0]], 'A|D': [[1, -9]], 'C|D': [[2, -9]] };
-    const [a, c] = [{ at: [0, 0] as LngLat, country: 'A' }, { at: [3, 0] as LngLat, country: 'C' }];
-    const best = shortestRoute(a, c, pts)!;
-    expect(best.ids).toEqual(['B']);
-    expect(best.lengthKm).toBeCloseTo(distanceKm(a.at, c.at), 3);
-    expect(shortestRoute(a, c, pts, ['D'])!.ids).toEqual(['D']);
-    expect(shortestRoute(a, c, pts, [])).toBeNull();
-    expect(shortestRoute(a, { at: [0, 0], country: 'Z' }, pts)).toBeNull();
-  });
-  it('agrees with brute force', () => {
-    const at = (id: string) => ({ at: countries.find(x => x.id === id)!.center, country: id });
-    const brute = (id: string, p: LngLat, goal: string, seen: string[]): number => (id === goal ? distanceKm(p, at(goal).at)
-      : Math.min(Infinity, ...near(id).filter(n => !seen.includes(n)).flatMap(n => borders[[id, n].sort().join('|')]!.map(b => distanceKm(p, b) + brute(n, b, goal, [...seen, n])))));
-    for (const [f, t] of [['ESP', 'DEU'], ['NLD', 'AUT'], ['FRA', 'CZE']] as const) {
-      expect(shortestRoute(at(f), at(t), borders)!.lengthKm).toBeCloseTo(brute(f, at(f).at, t, [f]), 3);
-    }
   });
 });
 

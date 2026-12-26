@@ -32,7 +32,6 @@ const statDefs = STAT_DEFS.filter((d) => {
   return share >= 0.8;
 });
 writeOut('geo/world.topo.json', world.simplified);
-writeOut('borders.json', world.borders);
 writeOut('cities.json', cities);
 writeOut('world.json', { regions: REGIONS, statDefs, countries: world.territories } satisfies WorldData);
 for (const s of subs) {

@@ -15,7 +15,7 @@ Runs on GitHub Pages alone; online play appears only when a game server answers.
 
 Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rounds, one minigame.
 
-**The climb.** Everything goes from easy to hard: how well known the places are (`shared/fame.ts`; cities by a hand-made list of 324 world-famous ones first, `shared/famous.ts`), the variant asked (`extra`: distinctive outlines, short routes and simple figures first), and how close an answer has to be (`strictness`). One number 0..1 stands for all of it (`heat()` in `shared/session.ts`): in survival 0 at the first question and 1 at question 30, starting at 1/3 or 2/3 with difficulty 2 or 3; in versus over the rounds and in Learn over the deck 0 → 0.55, 0.15 → 0.8 or 0.35 → 1 by difficulty. Some easier ones always stay in the mix.
+**The climb.** Everything goes from easy to hard: how well known the places are (`shared/fame.ts`; cities by a hand-made list of 324 world-famous ones first, `shared/famous.ts`), the variant asked (`extra`: distinctive outlines, short routes and simple figures first), and how close an answer has to be (`strictness`). One number 0..1 stands for all of it (`heat()` in `shared/session.ts`): in survival and casual (`climb`) 0 at the first question, 0.35 at question 20, 0.6 at 40 and 1 at 80, difficulty 2 and 3 starting at 1/3 and 2/3 of that way; in versus over the rounds and in Learn over the deck 0 → 0.55, 0.15 → 0.8 or 0.35 → 1 by difficulty. Some easier ones always stay in the mix. Before question 40 come only places most people have at least heard of (Bolivia, Laos, Tbilisi, Riga); dependent territories, capitals of tiny states and cities known to few follow after that. Where figures mislead about how well known a country is, `KNOWN_LIKE` in `shared/fame.ts` corrects it by hand. Border hop has 2 to 3 countries between at first, up to 4 later and 5 at the very hardest, Short trip never more than 4.
 
 **Levels** (`level` in `shared/minigames.ts`) only decide when a minigame is asked in survival: level 1 (Find it, Name it, Flags) alone for 5 questions and later one in five; level 2 (Capitals, Pin the city, Outline) from question 6; level 3 (On the line, Border hop, Short trip, Figures, Match up, Where am I?) from question 13, up to 40 %. Difficulty 2 and 3 start this 6 and 12 questions further on. A level nobody chose is replaced by the next easier one, or else by the easiest there is. Versus runs through the mix of 20 questions in however many rounds it has.
 
@@ -23,30 +23,31 @@ Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rou
 
 | Minigame | Usual time | Drain per s | Cost in that time | Plus | Idle, over after | Versus, perfect |
 |---|---|---|---|---|---|---|
-| Flags, Name it (choice) | 3.5 s | 5.8 | 20 | +22 | 10 s | 200 |
-| Outline, Capitals (choice) | 4 s | 5.4 | 22 | +23 | 11 s | 300 |
-| Find it | 5 s | 4.7 | 24 | +26 | 13 s | 400 |
-| Flags, Name it (typed) | 5.5 s | 4.5 | 25 | +27 | 13 s | 400 |
-| Outline, Capitals (typed), Pin the city | 6 s | 4.2 | 25 | +28 | 14 s | 400 |
-| Figures | 9 s | 3.3 | 30 | +34 | 18 s | 600 |
-| On the line | 14 s | 2.5 | 36 | +41 | 24 s | 1,000 |
-| Match up, 3 places | 16 s | 2.3 | 38 | +44 | 26 s | 1,100 |
-| Border hop, 2 between | 18 s | 2.2 | 39 | +46 | 27 s | 1,300 |
-| Match up, 4 places | 21 s | 2.0 | 42 | +49 | 30 s | 1,500 |
-| Where am I? | 25 s | 1.8 | 45 | +53 | 33 s | 1,800 |
-| Short trip, 3 between | 26.5 s | 1.7 | 46 | +55 | 35 s | 1,900 |
-| Border hop, 4 between | 28 s | 1.7 | 47 | +56 | 36 s | 2,000 |
+| Flags, Name it (choice) | 3.5 s | 5.7 | 20 | +19 | 10 s | 200 |
+| Outline, Capitals (choice) | 4 s | 5.3 | 21 | +20 | 11 s | 300 |
+| Find it | 5 s | 4.6 | 23 | +22 | 13 s | 400 |
+| Flags, Name it (typed) | 5.5 s | 4.4 | 24 | +23 | 14 s | 400 |
+| Outline, Capitals (typed), Pin the city | 6 s | 4.1 | 25 | +24 | 14 s | 400 |
+| Figures | 9 s | 3.2 | 29 | +29 | 18 s | 600 |
+| On the line | 14 s | 2.5 | 35 | +36 | 24 s | 1,000 |
+| Match up, 3 places | 16 s | 2.3 | 37 | +39 | 26 s | 1,100 |
+| Border hop, 2 between | 18 s | 2.1 | 39 | +41 | 28 s | 1,300 |
+| Match up, 4 places | 21 s | 2.0 | 41 | +44 | 31 s | 1,500 |
+| Where am I? | 25 s | 1.8 | 44 | +48 | 34 s | 1,800 |
+| Short trip, 3 between | 26.5 s | 1.7 | 45 | +49 | 35 s | 1,900 |
+| Border hop, 4 between | 28 s | 1.6 | 46 | +50 | 37 s | 2,000 |
 
 **What a score earns.** In graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) everything is smooth, with a last jump for near-perfect answers (`curve`). Points follow it directly. Energy uses it from a score of 0.15 up; 0.08 to 0.15 earns nothing, and only below that (a wild guess), or for a skip or no answer, it costs. Where hardly anybody is exact (Where am I?, Pin the city, On the line, Figures) a perfect answer wins 1.4 times the usual plus, a good one about the usual. Shown as perfect from 0.9, good from 0.5, fair from 0.08, else miss. The other games are right or wrong.
 
-**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `levelMix` in `shared/session.ts`. T is the usual time, n how long the run has been: each question adds `(T / 5.5)^1.5`, so 1 for a quick one:
+**Survival.** See "Survival, new rules" below. The numbers are `ENERGY`, `BOOSTS` and `levelMix` in `shared/session.ts`. T is the usual time, `pace` = 1 + (usual time of all questions so far / 5.5 s) / 31:
 - the run starts at 60 of 100
-- the drain takes `24.5 * (T / 5.5)^0.4 * (1 + (n / 40)^1.4)` in the time T: idle, the first question ends the run after 12 to 14 s (longer in slow minigames), at n = 40 in half of that
-- a miss or skip costs 6 on top
-- an answer wins `1 - exp(-0.54 * (T / 5.5)^0.4 * boost * share)` of what is missing, `share` being what its score earns: low bars recover fast, full ones cannot be hoarded
-- boosts: 1.15, 1.3, 1.5 from 3, 5, 8 in a row
+- the drain takes `24 * (T / 5.5)^(0.4 / √pace) * pace * level` in the time T: idle, the first question ends the run after 12 to 14 s (longer in slow minigames), later in half of that
+- `level` = 0.45 + 0.55 * bar / 60, by the bar as it was when the question came: a full bar runs out fast, a nearly empty one leaves a chance
+- a miss or skip costs 7 on top; from half a bar a single one is not the end within the first 30 questions
+- an answer wins `1 - exp(-0.75 * (T / 5.5)^0.4 * boost * share)` of what is missing up to 80, `share` being what its score earns: low bars recover fast, and nobody gets far above the start
+- boosts: 1.1, 1.2, 1.3 from 3, 5, 8 in a row
 
-Medians of 75 simulated runs with the default setup (tests/engine-data.test.ts; pace as a share of the usual time, reveals not counted). Newcomer (pace 1.15, right 85 % at first, 35 % from question 15): 38 s. Average (pace 1, 95 → 60 % by question 30): 82 s, two thirds of the time between 25 and 60, never above 80, almost every fourth question ends below 25. Good (0.72, 100 → 75 %): 1:53, with all minigames 2:05. Never wrong and quick (0.57): 3:43. Guessing one of four blindly: 13 s. One minigame alone carries the average player 85 to 125 s.
+Medians of 75 simulated runs with the default setup and, in brackets, with all minigames (tests/engine-data.test.ts; pace as a share of the usual time, reveals not counted). Newcomer (pace 1.15, right 85 % at first, 35 % half way up the climb): 41 s (45). Average (pace 1, 95 → 60 % at the top): 91 s (90). Good (0.72, 100 → 75 %): 2:12 (2:11). Never wrong and quick (0.57): 3:51 (3:22). Guessing one of four blindly: 12 s (15). Average and good players are between 35 and 65 for 70 to 80 % of the time and practically never above 70. One minigame alone carries the average player 85 to 130 s.
 
 **The solution** is shown after every question in every mode, whatever ended it, and moves on by itself (`REVEAL_MS`): 1 s when right in survival and Learn, else 2 s; 3 s for routes, Match up and versus with several players (2 s when right in survival and Learn); half a second more when the energy is gone. `next()` goes on earlier, not in the first 300 ms, online once everybody connected has called it. In Learn the client can `hold(true)` it until `next()`. Stopping during a question shows its solution as well.
 
@@ -84,7 +85,7 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 
 **line-city sector.** The angle is seen from the origin city; `sectorScore` in `shared/geo.ts` gives angle and score, and the colour of the fan. Only directions that run mostly over inhabited land with several known cities within 8 degrees are asked.
 
-**city-path length.** Shortest polyline from A to B whose bends are border sample points (`borders.json`) between consecutive chosen countries; straight great circles inside a country. A country in separate parts (Kaliningrad, Cabinda, Ceuta, Alaska; `shared/landmass.ts`) can only be crossed within one part. Known approximation: a straight line may still cross a bay or a neighbour. The best route is Dijkstra over all countries.
+**city-path length.** The exact shortest way from city to city on the land of the countries named and of both ends (`shortestRoute` in `shared/land.ts`, on `land.json`): great circles that bend only at corners of coasts and closed borders, so it goes round bays, lakes drawn as water and countries that are not on the list. Water up to about 3 km across (Bosphorus, Suez, river mouths) counts as land; the outlines are simplified by 2 km, so a line may lie a few kilometres off the drawn shore. A country that would save less than 1 km is left out. Separate parts (Kaliningrad, Cabinda, Alaska) hang on only over land, see "Fourth pass", point 24. No way over land (Palermo, Copenhagen): such pairs are not asked.
 
 ## Modules and ownership
 Only edit files you own. Need a contract change? Report it instead of editing `shared/types.ts`.
@@ -104,7 +105,7 @@ export type LoadJson = (path: string) => Promise<unknown>;      // path relative
 export class GameData {                                         // caches everything
   constructor(load: LoadJson);
   world(): Promise<WorldData>; sub(alpha3: string): Promise<SubdivisionData>;
-  cities(): Promise<City[]>; borders(): Promise<BorderPoints>;
+  cities(): Promise<City[]>; land(): Promise<LandFile>;             // land.json only for Short trip
   geo(which: 'world' | string /* alpha3 */): Promise<GeoJSON.FeatureCollection>; // topojson decoded, feature.id = Territory.id
 }
 // shared/text.ts:   normalize(s), matchesName(input, names: string[]): boolean (typo tolerant), search<T>(query, items, getNames, limit): T[]
@@ -112,7 +113,9 @@ export class GameData {                                         // caches everyt
 // shared/minigames.ts: MINIGAMES: Record<MinigameId, MinigameMeta>
 // shared/config.ts: DEFAULT_CONFIG, validateConfig(unknown): GameConfig | null (strict, used by the server on untrusted input),
 //                   encodeConfig(c): string (URL safe), decodeConfig(s): GameConfig | null, quickDuel(game, regionId): GameConfig
-// shared/path.ts:   connection(ids, from, to, neighborsOf) → { colorOf(id): 'from'|'to'|'none', connected }, shortestRoute(...)
+// shared/path.ts:   connection(ids, from, to, neighborsOf) → { colorOf(part): 'from'|'to'|'none', connected }, fewestSteps, hopsFrom; all over parts of countries
+// shared/landmass.ts: landmassOf(id, at) → part such as "RUS/1", partsOf(id), countryOf(part), mainPart(id) (null: no clear one), partNeighbors(part, neighborsOf)
+// shared/land.ts:   shortestRoute(from, to, land, allowed?) → { ids, lengthKm, line } | null
 // shared/session.ts:
 export interface SessionDeps { data: GameData; now(): number; seed: number; resolvePano?(near: LngLat): Promise<{ pano: string; at: LngLat } | null> }
 export class GameSession {
@@ -198,7 +201,7 @@ The public site never contains a key. The game server hands one to the clients t
 `geo/world.topo.json` stays small for a quick start. Finer shapes load on demand when the player zooms in and replace the coarse ones without flicker, gaps between neighbours, or a change of colours, hover or hit results. At every zoom a player can reach, coasts and borders look smooth, small countries included. Same for the subdivision maps.
 
 ## Fourth pass: user feedback after playing (overrides everything above)
-1. **Energy bar.** One plain, thick bar and nothing inside or beneath it: the three small boost bars are gone, no marks, no black end cap. The boost is a badge (×1.15, ×1.3, ×1.5) at the end of the bar that appears only while there is one, and the bar itself glows with it.
+1. **Energy bar.** One plain, thick bar and nothing inside or beneath it: the three small boost bars are gone, no marks, no black end cap. The boost is a badge (×1.1, ×1.2, ×1.3) at the end of the bar that appears only while there is one, and the bar itself glows with it.
 2. **Every minigame has a known difficulty.** "Outline" (shape alone) is much harder than "Name it" (marked on the map). `MINIGAMES[id].level` (1 easy and quick … 3 hard or slow) drives both when a game is asked in survival and what it is worth.
 3. **Easy at the start, then harder.** Survival begins with level 1 games about the best-known places. Level 2 comes in after a few questions, level 3 later; places become less known at the same time. If only hard games were chosen, they start with the best-known places.
 4. **Reward follows effort.** Energy won = what the level is worth × how good the answer was × boost. Easy, quick games give clearly less than hard or slow ones. Versus points follow the same levels.

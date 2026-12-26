@@ -33,10 +33,11 @@ export class Near {
       }
     }
   }
-  /** Per land the nearest place within `km` of any point of the ring. */
-  of(ring: LngLat[], km: number): Map<number, { km: number; from: LngLat; to: LngLat }> {
+  /** Per land but `own` the nearest place within `km` of any point of the ring. */
+  of(ring: LngLat[], km: number, own?: number): Map<number, { km: number; from: LngLat; to: LngLat }> {
     const out = new Map<number, { km: number; from: LngLat; to: LngLat }>();
     for (const p of ring) for (const s of this.spots(p, km)) for (const q of this.cells.get(s) ?? []) {
+      if (q.land === own) continue;
       const d = distanceKm(p, q.at);
       if (d <= km && d < (out.get(q.land)?.km ?? Infinity)) out.set(q.land, { km: d, from: p, to: q.at });
     }
