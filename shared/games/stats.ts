@@ -97,7 +97,7 @@ function spread(ctx: Ctx, d: StatDef): number {
 /** Score of an answer that is `near` off, and of one that is `wild` off; between and beyond them it falls without a step. */
 const NEAR = 0.52, WILD = 0.08;
 /** How far off that is, by ratio or as a share of the region's spread, for the first questions and for the strictest. */
-const OFF = { ratio: { near: [Math.log(2), Math.log(1.3)], wild: [Math.log(12), Math.log(4)] }, share: { near: [0.25, 0.1], wild: [0.9, 0.5] } };
+const OFF = { ratio: { near: [Math.log(2), Math.log(1.3)], wild: [Math.log(5), Math.log(3)] }, share: { near: [0.25, 0.1], wild: [0.9, 0.5] } };
 
 /** Score 0..1 of a guess, see scoring.ts. `range`: the region's spread, for percentages and years. */
 export function closeness(guess: number, truth: number, d: Pick<StatDef, 'unit'>, range: number, strictness: number, scale: Scale = 1): number {
