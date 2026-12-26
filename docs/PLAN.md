@@ -28,16 +28,14 @@ Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rou
 | Find it | 5 s | 4.7 | 24 | +26 | 13 s | 400 |
 | Flags, Name it (typed) | 5.5 s | 4.5 | 25 | +27 | 13 s | 400 |
 | Outline, Capitals (typed), Pin the city | 6 s | 4.2 | 25 | +28 | 14 s | 400 |
-| Match up, 3 places, 1 figure each | 8 s | 3.6 | 28 | +32 | 17 s | 600 |
 | Figures | 9 s | 3.3 | 30 | +34 | 18 s | 600 |
-| Match up, 3 places, 2 figures | 12 s | 2.8 | 33 | +38 | 22 s | 800 |
 | On the line | 14 s | 2.5 | 36 | +41 | 24 s | 1,000 |
+| Match up, 3 places | 16 s | 2.3 | 38 | +44 | 26 s | 1,100 |
 | Border hop, 2 between | 18 s | 2.2 | 39 | +46 | 27 s | 1,300 |
-| Match up, 4 places, 3 figures | 21 s | 2.0 | 42 | +49 | 30 s | 1,500 |
-| Border hop, 4 between | 28 s | 1.7 | 47 | +56 | 36 s | 2,000 |
+| Match up, 4 places | 21 s | 2.0 | 42 | +49 | 30 s | 1,500 |
 | Where am I? | 25 s | 1.8 | 45 | +53 | 33 s | 1,800 |
-| Match up, 5 places, 3 figures | 26 s | 1.8 | 46 | +54 | 34 s | 1,800 |
-| Short trip | 28 s | 1.7 | 47 | +56 | 36 s | 2,000 |
+| Short trip, 3 between | 26.5 s | 1.7 | 46 | +55 | 35 s | 1,900 |
+| Border hop, 4 between | 28 s | 1.7 | 47 | +56 | 36 s | 2,000 |
 
 **What a score earns.** In graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) everything is smooth, with a last jump for near-perfect answers (`curve`). Points follow it directly. Energy uses it from a score of 0.15 up; 0.08 to 0.15 earns nothing, and only below that (a wild guess), or for a skip or no answer, it costs. Where hardly anybody is exact (Where am I?, Pin the city, On the line, Figures) a perfect answer wins 1.4 times the usual plus, a good one about the usual. Shown as perfect from 0.9, good from 0.5, fair from 0.08, else miss. The other games are right or wrong.
 
@@ -250,3 +248,7 @@ The public site never contains a key. The game server hands one to the clients t
     - The three statistics are the simple ones of point 11, chosen so that together they tell the places apart as clearly as the stage wants (simulated player). Inside countries that have fewer usable statistics, as many as there are.
     - The number of statistics is one setting in one place. A later version may vary it (start with one, add more only where two places are too similar), so the choice of a round must not assume three.
     - The reward grows with the usual time, so four places give more than three.
+23. **Statistics differ in how much they help** (Match up and Figures). Every statistic has a known helpfulness: how well an ordinary player can place countries by it. As a start: high for population, area, GDP per person, life expectancy; middle for total GDP, internet users, city share; low for forest, population density, birth rate, CO₂.
+    - The simulated player's knowledge is noisier for the less helpful ones, so that the choice of rounds takes it into account by itself.
+    - Match up uses the helpful ones; at least two of the three are always of the high group. One of the middle group may come in harder rounds. The low group is not used there.
+    - Figures starts with the high group, the middle follows later, the low group only at the very end, and there a rough answer is good enough for longer.
