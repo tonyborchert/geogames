@@ -1,4 +1,6 @@
 /** Checks the files that ship in public/data. */
+// @ts-expect-error jsdom ships no type declarations
+import { JSDOM } from 'jsdom';
 import fs from 'node:fs';
 import path from 'node:path';
 import { feature } from 'topojson-client';
@@ -250,6 +252,10 @@ describe('city quality', () => {
   });
 });
 
+/** Countries whose subdivisions all have a flag of their own. The pending ones are still being fetched from Wikimedia Commons. */
+const COMPLETE_FLAGS = ['ARG', 'AUS', 'POL', 'DEU', 'USA', 'CAN'];
+const PENDING_FLAGS = ['AUT', 'CHE', 'ESP', 'ITA', 'NLD', 'BRA', 'JPN'];
+
 describe('flags', () => {
   const all = files.flatMap((f) => f.list);
   it('exist, are images, and hold nothing active or external', () => {
@@ -266,10 +272,18 @@ describe('flags', () => {
     const onDisk = fs.readdirSync(path.join(DIR, 'flags')).filter((f) => f !== 'credits.json').map((f) => `flags/${f}`);
     expect(onDisk.sort()).toEqual([...used].sort());
   });
-  it('cover every sovereign country and the countries known for state flags', () => {
+  it('cover every sovereign country and the countries listed as complete', () => {
     for (const c of world.countries) if (c.tier < 3) expect(c.flag, c.id).toBeTruthy();
     const share = (c: string) => subs.get(c)!.territories.filter((t) => t.flag).length / subs.get(c)!.territories.length;
-    for (const c of ['DEU', 'USA', 'CAN', 'CHE', 'JPN', 'AUT', 'ESP', 'NLD', 'BRA', 'AUS', 'ITA', 'POL']) expect(share(c), c).toBe(1);
+    for (const c of COMPLETE_FLAGS) expect(share(c), c).toBe(1);
+    // Once a pending country is complete it belongs in the other list.
+    expect(PENDING_FLAGS.filter((c) => share(c) === 1)).toEqual([]);
+  });
+  it('are well-formed SVG', () => {
+    const { window } = new JSDOM('');
+    const parser = new window.DOMParser();
+    const broken = all.filter((t) => t.flag?.endsWith('.svg') && parser.parseFromString(fs.readFileSync(path.join(DIR, t.flag), 'utf8'), 'image/svg+xml').querySelector('parsererror'));
+    expect(broken.map((t) => t.id)).toEqual([]);
   });
   it('refuses unsafe SVG', () => {
     const wrap = (s: string) => `<svg xmlns="http://www.w3.org/2000/svg">${s}</svg>`;

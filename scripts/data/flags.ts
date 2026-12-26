@@ -19,7 +19,7 @@ export function svgProblem(svg: string): string | null {
   return null;
 }
 /** Editor leftovers and prologue that only cost bytes. */
-const tidy = (svg: string) => svg.replace(/<\?xml[^>]*\?>|<!--[\s\S]*?-->|<metadata[\s\S]*?<\/metadata>|<sodipodi:namedview[\s\S]*?(?:<\/sodipodi:namedview>|\/>)/g, '').replace(/<!DOCTYPE[^>[]*>/i, '').replace(/>\s+</g, '><').trim();
+const tidy = (svg: string) => svg.replace(/<\?xml[^>]*\?>|<!--[\s\S]*?-->|<(metadata|sodipodi:namedview)\b[^>]*(?:\/>|>[\s\S]*?<\/\1>)/g, '').replace(/<!DOCTYPE[^>[]*>/i, '').replace(/>\s+</g, '><').trim();
 
 const MAX_SVG = 60_000;
 interface Credit { file: string; licence: string; author: string }

@@ -59,6 +59,7 @@ for (const game of MINIGAME_IDS) {
 }
 
 test('a whole pass-and-play duel ends with a ranking', async ({ page }) => {
+  test.setTimeout(180_000); // ten rounds, with software rendering in CI
   await duel(page, 'flag-name');
   for (let round = 1; round <= 10; round++) {
     for (const who of ['Player 1', 'Player 2']) { await turn(page, who); await page.getByRole('button', { name: 'Skip' }).click(); }

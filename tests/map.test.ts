@@ -4,7 +4,7 @@ import { GameData } from '@shared/data';
 import { destination, distanceKm, offLineKm, QUARTER_KM } from '@shared/geo';
 import type { LngLat, Territory } from '@shared/types';
 import { lineParts, unwrap, zoneQuads } from '../src/map/bands.ts';
-import { hitItem, hitTerritory, type HitItem } from '../src/map/hit.ts';
+import { hitItem, hitTerritory, seamLines, type HitItem } from '../src/map/hit.ts';
 import { degPerPx, fitView, globeView, ortho, radiusPx, regionView, silhouette } from '../src/map/view.ts';
 import { parseNumber } from '../src/minigames/number.ts';
 
@@ -143,4 +143,10 @@ describe('line geometry', () => {
     expect(parts.flat().every((p) => Math.abs(p[1]) < 85)).toBe(true);
     expect(distanceKm(over[0]!, over[40]!)).toBeGreaterThan(3900);
   });
+});
+
+it('finds the cut at 180° in an outline and nothing else', () => {
+  const cut: GeoJSON.Geometry = { type: 'Polygon', coordinates: [[[170, 60], [180, 61], [180, 65], [180, 68], [170, 70], [170, 60]]] };
+  expect(seamLines(cut)).toEqual([[[180, 61], [180, 65], [180, 68]]]);
+  expect(seamLines({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] })).toEqual([]);
 });

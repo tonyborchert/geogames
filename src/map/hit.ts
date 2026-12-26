@@ -91,3 +91,16 @@ export function hitTerritory(at: LngLat, items: readonly HitItem[], o: HitOption
     : ((px(i) < finger && o.dots.size > 0) || (px(chosen) < finger && !onDot)) && (i === inside || edge(i, slop) <= slop)));
   return { id: chosen.id, zoomBy: rival ? Math.min(3.5, Math.max(1.5, Math.log2(60 / px(chosen)))) : 0 };
 }
+
+/** The stretches of an outline that run along 180° only because the shape was cut there. */
+export function seamLines(g: GeoJSON.Geometry | null): GeoJSON.Position[][] {
+  const polys = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : [];
+  const at = (p: GeoJSON.Position) => Math.abs(p[0]!) > 179.999;
+  const out: GeoJSON.Position[][] = [];
+  for (const ring of polys.flat()) for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1]!, b = ring[i]!, last = out.at(-1);
+    if (!at(a) || !at(b) || a[1] === b[1]) continue;
+    if (last?.at(-1) === a) last.push(b); else out.push([a, b]);
+  }
+  return out;
+}

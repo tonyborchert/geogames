@@ -66,6 +66,7 @@ SVG flags are refused if they hold scripts, event handlers, embedded images, `fo
 - No highest elevation: no authoritative list was available, so `elevationMax` is not in `statDefs`.
 - Taiwan has population, area and density only.
 - No flags where the file is only the parent state's flag (French overseas parts, Svalbard, Caribbean Netherlands), and none for regions of China, India, Turkey and South Africa, which have no flags in common official use. Some countries have flags for only part of their regions (Mexico, UK).
+- Subdivision flags are incomplete until every file has been fetched from Commons; territories without one have no `flag`. The build log lists them as `not cached`, and `PENDING_FLAGS` in `tests/data.test.ts` names the countries concerned.
 - Some national flags are nearly the same at small size: Chad and Romania, Indonesia and Monaco.
 - Shapes that cross 180° (Russia, Fiji, Antarctica) are split there. A border drawn around each polygon shows a line along the 180th meridian unless segments with both ends at ±180° are skipped.
 - Afghanistan has the flag used at the United Nations.

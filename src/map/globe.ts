@@ -1,7 +1,7 @@
-import { AttributionControl, Map as GLMap, Marker, type DataDrivenPropertyValueSpecification, type GeoJSONSource, type StyleSpecification } from './engine.ts';
+import { AttributionControl, Map as GLMap, Marker, type DataDrivenPropertyValueSpecification, type FilterSpecification, type GeoJSONSource, type StyleSpecification } from './engine.ts';
 import type { LngLat, Region, Territory } from '@shared/types';
 import { lineParts, zoneQuads, type ZoneSpec } from './bands.ts';
-import { hitItem, hitTerritory, sizeDeg, TINY_PX, type Hit, type HitItem } from './hit.ts';
+import { hitItem, hitTerritory, seamLines, sizeDeg, TINY_PX, type Hit, type HitItem } from './hit.ts';
 import { cameraDistance, degPerPx, fitView, globeView, regionView, radiusPx, silhouette, type View } from './view.ts';
 
 /** A theme token such as '--good', or a literal player colour. */
@@ -58,10 +58,14 @@ function toRgba(css: string): string {
 }
 
 const src = (data: GeoJSON.FeatureCollection = EMPTY, extra = {}) => ({ type: 'geojson' as const, data, maxzoom: 9, ...extra });
+// Shapes are cut at 180°. The cut would look like a border, so it is painted over in the land's own colour.
+const SEAM: FilterSpecification = ['==', ['geometry-type'], 'LineString'], SHAPE: FilterSpecification = ['!=', ['geometry-type'], 'LineString'];
+const SEAM_WIDTH: DataDrivenPropertyValueSpecification<number> = ['interpolate', ['linear'], ['zoom'], 0, 1.6, 3, 2, 7, 3];
 const land = (s: string): StyleSpecification['layers'] => [
-  { id: `${s}-fill`, type: 'fill', source: s, paint: { 'fill-antialias': false } },
+  { id: `${s}-fill`, type: 'fill', source: s, filter: SHAPE, paint: { 'fill-antialias': false } },
   // In uniform mode this line has the land's own colour and hides the hairline gaps between neighbouring shapes.
-  { id: `${s}-line`, type: 'line', source: s, layout: { 'line-join': 'round' }, paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.6, 3, 1, 7, 1.8] } },
+  { id: `${s}-line`, type: 'line', source: s, filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.6, 3, 1, 7, 1.8] } },
+  { id: `${s}-seam`, type: 'line', source: s, filter: SEAM, paint: { 'line-width': SEAM_WIDTH } },
 ];
 const style = (): StyleSpecification => ({
   version: 8,
@@ -76,8 +80,9 @@ const style = (): StyleSpecification => ({
     { id: 'grid', type: 'line', source: 'grid', paint: { 'line-width': 0.7, 'line-opacity': 0.22 } },
     ...land('world'), ...land('sub'),
     { id: 'zones', type: 'fill', source: 'zones', paint: { 'fill-antialias': false, 'fill-opacity': ['match', ['get', 'band'], 0, ZONE_OPACITY[0]!, 1, ZONE_OPACITY[1]!, 2, ZONE_OPACITY[2]!, ZONE_OPACITY[3]!] } },
-    { id: 'fills', type: 'fill', source: 'fills', paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false } },
-    { id: 'fills-line', type: 'line', source: 'fills', layout: { 'line-join': 'round' }, paint: { 'line-width': 1.4 } },
+    { id: 'fills', type: 'fill', source: 'fills', filter: SHAPE, paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false } },
+    { id: 'fills-line', type: 'line', source: 'fills', filter: SHAPE, layout: { 'line-join': 'round' }, paint: { 'line-width': 1.4 } },
+    { id: 'fills-seam', type: 'line', source: 'fills', filter: SEAM, paint: { 'line-width': SEAM_WIDTH, 'line-color': ['get', 'color'] } },
     { id: 'line-casing', type: 'line', source: 'lines', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': 4.6, 'line-opacity': 0.8 } },
     { id: 'line-solid', type: 'line', source: 'lines', filter: ['!', ['get', 'dashed']], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': 2.8, 'line-color': ['get', 'color'] } },
     { id: 'line-dashed', type: 'line', source: 'lines', filter: ['get', 'dashed'], paint: { 'line-width': 2.8, 'line-dasharray': [2, 1.6], 'line-color': ['get', 'color'] } },
@@ -97,6 +102,7 @@ export class Globe {
   obstacles: () => DOMRect[] = () => [];
 
   private scene: Scene | null = null;
+  private seams = new Map<string, GeoJSON.Feature[]>();
   private applied = new Map<string, string>();
   private ready = false;
   private moved = false;
@@ -178,11 +184,13 @@ export class Globe {
     const byId = new Map(territories.map((t) => [t.id, t]));
     this.geo[which] = geo;
     this.hits[which] = [];
-    const features = geo.features.map((f) => {
+    const features = geo.features.flatMap((f) => {
       const id = String(f.id), t = byId.get(id), out = { type: 'Feature' as const, properties: { id }, geometry: f.geometry };
+      const cuts = seamLines(f.geometry).map((coordinates) => ({ type: 'Feature' as const, properties: { id }, geometry: { type: 'LineString' as const, coordinates } }));
+      this.seams.set(id, cuts);
       this.features.set(id, out);
       if (t) { this.territories.set(id, t); if (f.geometry) this.hits[which].push(hitItem(t, f.geometry)); }
-      return out;
+      return [out, ...cuts];
     });
     this.whenReady(() => this.source(which).setData({ type: 'FeatureCollection', features }));
     for (const k of ['fills', 'dots']) this.applied.delete(k);
@@ -242,7 +250,7 @@ export class Globe {
     const fills = this.scene?.fills ?? [];
     this.source('fills').setData({
       type: 'FeatureCollection',
-      features: fills.flatMap(({ id, color }) => { const f = this.features.get(id); return f ? [{ ...f, properties: { id, color: this.color(color) } }] : []; }),
+      features: fills.flatMap(({ id, color }) => { const f = this.features.get(id); return f ? [f, ...(this.seams.get(id) ?? [])].map((x) => ({ ...x, properties: { id, color: this.color(color) } })) : []; }),
     });
     this.source('tiny').setData({ type: 'FeatureCollection', features: fills.flatMap(({ id, color }) => this.centre(id, { color: this.color(color) })) });
   }
@@ -263,12 +271,14 @@ export class Globe {
     for (const layer of ['world', 'sub']) {
       const field = (s.country ? 'sub' : 'world') === layer;
       const show = s.base !== 'blank' && (layer === 'world' || field);
-      for (const part of ['fill', 'line']) m.setLayoutProperty(`${layer}-${part}`, 'visibility', show ? 'visible' : 'none');
+      for (const part of ['fill', 'line', 'seam']) m.setLayoutProperty(`${layer}-${part}`, 'visibility', show ? 'visible' : 'none');
       if (!show) continue;
       const bright = field && s.country ? null : s.country ? [s.country] : s.base === 'uniform' ? null : s.members ?? null;
       const base: DataDrivenPropertyValueSpecification<string> = bright ? ['case', ['in', ['get', 'id'], ['literal', bright]], c('--map-land'), c('--map-land-alt')] : c('--map-land');
-      m.setPaintProperty(`${layer}-fill`, 'fill-color', field && s.hover && s.base === 'borders'
-        ? ['case', ['boolean', ['feature-state', 'hover'], false], this.mix('--map-land', '--map-highlight', 0.35), base] : base);
+      const fill: DataDrivenPropertyValueSpecification<string> = field && s.hover && s.base === 'borders'
+        ? ['case', ['boolean', ['feature-state', 'hover'], false], this.mix('--map-land', '--map-highlight', 0.35), base] : base;
+      m.setPaintProperty(`${layer}-fill`, 'fill-color', fill);
+      m.setPaintProperty(`${layer}-seam`, 'line-color', fill);
       m.setPaintProperty(`${layer}-line`, 'line-color', s.base === 'uniform' ? base : c('--map-border'));
     }
   }
