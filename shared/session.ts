@@ -222,8 +222,14 @@ export class GameSession {
   }
 
   finish(): void {
-    if (this.phase === 'finished' || this.phase === 'error' || this.settle()) return;
-    if (this.phase === 'question') { this.stopping = true; this.finishRound(); } else this.end();
+    const over = () => this.phase === 'finished' || this.phase === 'error', shown = () => this.phase === 'reveal';
+    if (over()) return;
+    // Whatever a late tick has left undone, the wish to stop is never lost. A solution that was up already leads straight to the results.
+    if (shown() || this.phase !== 'question') this.end();
+    else if (!this.settle()) { this.stopping = true; this.finishRound(); }
+    // The time of the question had just run out: its solution still shows, but nothing comes after it.
+    else if (shown()) this.stopping = true;
+    else if (!over()) this.end();
     this.emit();
   }
 

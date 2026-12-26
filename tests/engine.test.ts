@@ -632,6 +632,24 @@ describe('loading and errors', () => {
     expect((await game({ regions: ['atlantis'] })).s.view().phase).toBe('error');
     expect((await game({ regions: ['DEU'], minigames: ['city-path', 'flag-name'] })).s.view().phase).toBe('error');
   });
+  it.each(['casual', 'versus', 'survival', 'learn'] as const)('%s: the wish to end is not lost when a tick is late', async mode => {
+    // The solution was up, but no tick had come yet: straight to the results, no other question.
+    const { s, time } = await game({ mode, timeLimit: 10 });
+    s.submit('p1', solve(s));
+    expect(s.view().phase).toBe('reveal');
+    time.add(60_000);
+    const phases: string[] = []; s.onChange = () => phases.push(s.view().phase);
+    s.finish();
+    expect(phases).toEqual(['finished']);
+    if (mode === 'survival') expect(s.view().history).toHaveLength(1);
+    // The time of the question was up, but no tick had come yet: its solution still shows, then it is over.
+    const late = await game({ mode, timeLimit: 10 });
+    late.time.add(60_000);
+    late.s.finish();
+    expect(late.s.view()).toMatchObject({ phase: 'reveal', round: 1, reveal: { solution: {} } });
+    late.time.add(10_000); late.s.tick();
+    expect(late.s.view()).toMatchObject({ phase: 'finished' });
+  });
   it('finishing at any point of a long start stays finished', async () => {
     for (let wait = 0; wait < 30; wait++) {
       const s = new GameSession(config({ mode: 'learn' }), players(1), { data: fixtureData(), now: () => 0, seed: 1, resolvePano: panos });
