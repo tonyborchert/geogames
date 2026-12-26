@@ -155,3 +155,9 @@ The player stands in a real Google Street View scene, can look around 360 degree
 - The engine never emits a streetview question without `pano`. It retries other places; if none is found it picks another game, and if there is no other game it reports an error in plain words.
 - If a scene fails to load for a player, the round does not count against them.
 - Satellite tiles, the Esri attribution and the `/esri` Discord mapping are removed.
+
+### Where the Google key comes from (user decision)
+The public site never contains a key. The game server hands one to the clients that use it: `GET /api/maps` → `{ "key": string | null }`, from `GOOGLE_MAPS_BROWSER_KEY`, else `GOOGLE_MAPS_API_KEY`. The client asks once a server has been found, keeps the key in memory only (`setSessionMapsKey(key | null)` in src/map, never stored or logged), and offers Street View in online and local games while that server is reachable. A key the player entered in Settings still works and comes first. `/health` never contains the key.
+
+## Map detail grows with zoom (user feedback)
+`geo/world.topo.json` stays small for a quick start. Finer shapes load on demand when the player zooms in and replace the coarse ones without flicker, gaps between neighbours, or a change of colours, hover or hit results. At every zoom a player can reach, coasts and borders look smooth, small countries included. Same for the subdivision maps.
