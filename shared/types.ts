@@ -141,8 +141,8 @@ interface QBase { id: string; regionId: string }
 export interface Choice { id: string; label: string }
 
 export type Question = QBase & (
-  /** `pano` set → show Google Street View. Otherwise show satellite imagery centred on `at`, zoomable but not pannable far away. */
-  | { game: 'streetview'; at: LngLat; pano?: string }
+  /** A Google Street View scene to look around in. `at` is where it was taken; clients must not show it before the reveal. */
+  | { game: 'streetview'; at: LngLat; pano: string }
   | { game: 'flag-name'; flag: string; answerMode: AnswerMode; choices?: Choice[] }
   /** Highlight this territory on the globe. Clients must not label it. */
   | { game: 'territory-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }

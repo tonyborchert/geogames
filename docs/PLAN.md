@@ -148,3 +148,10 @@ Fast and without a break. One energy bar is the only clock.
 - The default survival setup uses the quick games; the long puzzles can be added in Customize and drain in proportion to their length.
 - **Boost.** Right answers in a row raise a boost level (at 3, 5 and 8 in a row) that multiplies the energy won; a wrong answer or a skip takes energy away and drops the boost to zero. In teams the row belongs to the team.
 - **Animation.** The bar is the star and must feel satisfying: a win shoots up with a slight overshoot and a glow running along it; a loss knocks a chunk out that lingers in another colour and then drains away, with a short shake; each boost level visibly charges the bar up; the last quarter pulses, faster as it empties. Only transform and opacity, 60 fps, never delaying input. Reduced motion gets plain colour changes. No sound unless switched on in Settings.
+
+## Where am I? is Street View only (user feedback; replaces the satellite fallback everywhere)
+The player stands in a real Google Street View scene, can look around 360 degrees, zoom and move, then places a pin on the globe. Never an image from above.
+- Without a working key, inside Discord, or online when the server cannot look up places, the game is not offered at all; Customize and Learn show it as unavailable ("needs a Google key", linking to Settings). A mix that contains it simply plays the other games.
+- The engine never emits a streetview question without `pano`. It retries other places; if none is found it picks another game, and if there is no other game it reports an error in plain words.
+- If a scene fails to load for a player, the round does not count against them.
+- Satellite tiles, the Esri attribution and the `/esri` Discord mapping are removed.
