@@ -30,3 +30,21 @@ The globe listens for changes of the two attributes (MutationObserver) and repai
 
 The picker groups them: Modern (Meridian, Orbit), Signs (Signpost, Autobahn, Trailhead), Atlas (Expedition, Survey, Nautical).
 No design may put a dashed, dotted or chequered frame round the globe or the page.
+
+## Game feel (user feedback: "more satisfying, logical, and like a game")
+It should feel like a game, not like a web form. Every design shares this behaviour; each gives it its own material.
+
+**Everything answers at once.** Press: the control goes down within one frame and springs back. Hover and focus are visible. Nothing waits for an animation, and input is never blocked by one.
+
+**Motion with a reason.** One small set of timings and springs as tokens (`--t-press`, `--t-pop`, `--t-move`, `--ease-spring`), used everywhere. Screens connect: the globe on Home is the globe you play on, so starting a game flies into it, and leaving flies out again. Cards come from where they belong. Transform and opacity only, 60 fps. Reduced motion gets fades.
+
+**Winning and losing are felt.** Right: the answer locks in, the place lights up on the globe, points fly to the score and count up, the streak grows. Wrong: a short shake, the right answer shown clearly. Closer guesses in distance games get a bigger response, a perfect one a special one. A duel builds up: round intro, lead changes, last round marked, a real ending with the winner. A new record is celebrated. Never the same confetti for everything.
+
+**Sound.** Short, soft sounds made in the browser (no files to load): press, right (rising with the streak), wrong, energy low, boost, win. On by default at low volume, with a mute button on Home and in Settings that is remembered; never before the first press.
+
+**Logical.**
+- One obvious main action per screen, always in the same place, always on Enter.
+- The same thing looks and behaves the same everywhere; what can be pressed looks pressable, what cannot does not.
+- You always know what is asked, how to answer, how it went, and what comes next, without reading a sentence.
+- Back always goes one step back. Starting again after a game is one press.
+- Phone: main actions within reach of the thumb, targets of at least 48 px, the globe never hidden by the keyboard or a card.
