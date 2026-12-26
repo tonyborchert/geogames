@@ -20,7 +20,24 @@ Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rou
 **Levels** (`level` in `shared/minigames.ts`) only decide when a minigame is asked in survival: level 1 (Find it, Name it, Flags) alone for 5 questions and later one in five; level 2 (Capitals, Pin the city, Outline) from question 6; level 3 (On the line, Border hop, Short trip, Figures, Match up, Where am I?) from question 13, up to 40 %. Difficulty 2 and 3 start this 6 and 12 questions further on. A level nobody chose is replaced by the next easier one, or else by the easiest there is. Versus runs through the mix of 20 questions in however many rounds it has.
 
 **Usual time and what is at stake** (`usualSeconds` in `shared/minigames.ts`, estimated from the steps an answer takes; `shared/scoring.ts`, `ENERGY`). Values of the first question; "plus" is a right answer in the usual time without a boost.
-@@TABLE@@
+
+| Minigame | Usual time | Drain per s | Cost in that time | Plus | Idle, over after | Versus, perfect |
+|---|---|---|---|---|---|---|
+| Flags, Name it (choice) | 3.5 s | 5.8 | 20 | +22 | 10 s | 200 |
+| Outline, Capitals (choice) | 4 s | 5.4 | 22 | +23 | 11 s | 300 |
+| Find it | 5 s | 4.7 | 24 | +26 | 13 s | 400 |
+| Flags, Name it (typed) | 5.5 s | 4.5 | 25 | +27 | 13 s | 400 |
+| Outline, Capitals (typed), Pin the city | 6 s | 4.2 | 25 | +28 | 14 s | 400 |
+| Match up, 3 places, 1 figure each | 8 s | 3.6 | 28 | +32 | 17 s | 600 |
+| Figures | 9 s | 3.3 | 30 | +34 | 18 s | 600 |
+| Match up, 3 places, 2 figures | 12 s | 2.8 | 33 | +38 | 22 s | 800 |
+| On the line | 14 s | 2.5 | 36 | +41 | 24 s | 1,000 |
+| Border hop, 2 between | 18 s | 2.2 | 39 | +46 | 27 s | 1,300 |
+| Match up, 4 places, 3 figures | 21 s | 2.0 | 42 | +49 | 30 s | 1,500 |
+| Border hop, 4 between | 28 s | 1.7 | 47 | +56 | 36 s | 2,000 |
+| Where am I? | 25 s | 1.8 | 45 | +53 | 33 s | 1,800 |
+| Match up, 5 places, 3 figures | 26 s | 1.8 | 46 | +54 | 34 s | 1,800 |
+| Short trip | 28 s | 1.7 | 47 | +56 | 36 s | 2,000 |
 
 **What a score earns.** In graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) everything is smooth, with a last jump for near-perfect answers (`curve`). Points follow it directly. Energy uses it from a score of 0.15 up; 0.08 to 0.15 earns nothing, and only below that (a wild guess), or for a skip or no answer, it costs. Where hardly anybody is exact (Where am I?, Pin the city, On the line, Figures) a perfect answer wins 1.4 times the usual plus, a good one about the usual. Shown as perfect from 0.9, good from 0.5, fair from 0.08, else miss. The other games are right or wrong.
 
@@ -31,7 +48,7 @@ Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rou
 - an answer wins `1 - exp(-0.54 * (T / 5.5)^0.4 * boost * share)` of what is missing, `share` being what its score earns: low bars recover fast, full ones cannot be hoarded
 - boosts: 1.15, 1.3, 1.5 from 3, 5, 8 in a row
 
-@@MEDIANS@@
+Medians of 75 simulated runs with the default setup (tests/engine-data.test.ts; pace as a share of the usual time, reveals not counted). Newcomer (pace 1.15, right 85 % at first, 35 % from question 15): 35 s. Average (pace 1, 95 → 60 % by question 30): 74 s, 71 % of the time between 25 and 60, never above 80, every fourth question ends below 25. Good (0.72, 100 → 75 %): 1:45. Never wrong and quick (0.57): 3:53. Guessing one of four blindly: 15 s. One minigame alone carries the average player 77 to 125 s.
 
 **The solution** is shown after every question in every mode, whatever ended it, and moves on by itself (`REVEAL_MS`): 1 s when right in survival and Learn, else 2 s; 3 s for routes, Match up and versus with several players (2 s when right in survival and Learn); half a second more when the energy is gone. `next()` goes on earlier, not in the first 300 ms, online once everybody connected has called it. In Learn the client can `hold(true)` it until `next()`. Stopping during a question shows its solution as well.
 
@@ -229,8 +246,7 @@ The public site never contains a key. The game server hands one to the clients t
 20. **Typing and Enter is the answer, at once.** In every game with a text field one Enter, or one click or tap on a suggestion, submits. No second step to confirm, in "On the line" above all, where choosing the city and confirming it used to be two. Enter takes the marked suggestion (the best match, always the first one unless the arrow keys moved it); text that matches nothing shakes the field and costs nothing, the same for a city too close to the start. The "Answer" button remains only as the tap target beside the field for phones. In Border hop and Short trip Enter adds the country in the same way.
 21. **Figures are entered in their natural scale.** The unit stands ready beside the field and already contains the size: "[ 84 ] million", "[ 357 ] thousand km²", "$ [ 61 ] thousand", "[ 81 ] years", "[ 33 ] %". The player types one to three digits, never zeros. The scale is chosen so that the right answer lies between 1 and 999 in it (Germany million, Iceland thousand); that this gives the rough size away is intended. A decimal is allowed ("1.4"), nobody needs one. Whoever types a whole number anyway ("84000000", "84m", "84 million") is understood. Phones show the number pad. The reveal uses the same scale.
 
-22. **Match up grows with the difficulty: as few statistics as needed** (replaces the numbers in point 11).
-    - It starts with **three places and a single statistic** (population of Germany, Iceland, India). One figure is enough whenever it tells the places apart.
-    - A second or third statistic is added **only when it is needed:** when the figures so far are too close for a player with rough knowledge to tell two places apart, the system adds the one that separates exactly these. A statistic that adds nothing is never shown.
-    - Harder rounds have **more places (four, at most five) and, as a consequence, more statistics (up to three),** closer figures and less known places. The climb goes along with all other games.
-    - The same simulated player as in point 11 decides: chosen is the round with the fewest figures that reaches the wanted chance of solving it. The reward grows with the usual time, so with places times statistics.
+22. **Match up, first version to test** (replaces the numbers in point 11): **always three statistics, and three places at the start, four when it gets harder.** Never fewer than three or more than four places. It also gets harder through closer figures and less known places.
+    - The three statistics are the simple ones of point 11, chosen so that together they tell the places apart as clearly as the stage wants (simulated player). Inside countries that have fewer usable statistics, as many as there are.
+    - The number of statistics is one setting in one place. A later version may vary it (start with one, add more only where two places are too similar), so the choice of a round must not assume three.
+    - The reward grows with the usual time, so four places give more than three.
