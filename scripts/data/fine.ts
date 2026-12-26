@@ -33,7 +33,9 @@ const smallError = (km2: number) => Math.max(1.5, Math.min(DEEP_ERROR, Math.sqrt
 
 const GB = 'https://github.com/wmgeolab/geoBoundaries/raw/main/releaseData/CGAZ/';
 /** OpenStreetMap relations of places whose border is finer than the geoBoundaries line, or missing there. */
-const MICRO: Record<string, string> = { 36989: 'VAT', 54624: 'SMR', 1124039: 'MCO', 1155955: 'LIE', 9407: 'AND', 1278736: 'GIB', 1867188: 'MAC', 913110: 'HKG', 1231790: 'SXM', 1891583: 'MAF', 1154756: 'ESP', 1154757: 'ESP' };
+const MICRO: Record<string, string> = { 36989: 'VAT', 54624: 'SMR', 1124039: 'MCO', 1155955: 'LIE', 9407: 'AND', 1278736: 'GIB', 1867188: 'MAC', 913110: 'HKG', 1231790: 'SXM', 1891583: 'MAF', 1154756: 'ESP~', 1154757: 'ESP~' };
+/** Small places inside a big country that are shown on their own: Ceuta, Melilla, Lakshadweep. `ESP~` keeps their border fine until it joins Spain. */
+const FINE_SPOTS: { box: Box; error: number }[] = [{ box: [-5.39, 35.86, -5.26, 35.93], error: 5 }, { box: [-2.98, 35.25, -2.91, 35.33], error: 5 }, { box: [71.7, 8.2, 74, 12.6], error: 8 }];
 /** States that geoBoundaries joins with their overseas parts; islands are told apart with Natural Earth. */
 const JOINED = new Set(['FRA', 'GBR', 'USA', 'NLD', 'DNK', 'FIN', 'AUS', 'NZL', 'NOR']);
 /** Disputed areas, as in docs/DATA.md; null = left out. */
@@ -152,11 +154,11 @@ async function zones(world: Territory[]): Promise<Feature[]> {
   const own = new Set(['VAT', 'SMR', 'MCO', 'LIE', 'AND', 'GIB']);
   const host: Record<string, string> = { VAT: 'ITA', SMR: 'ITA', MCO: 'FRA', LIE: 'CHE', AND: 'ESP', GIB: 'ESP' };
   for (const id of own) { for (const p of out.get(id) ?? []) put(host[id]!, p); out.delete(id); }
-  const areas = Object.fromEntries(world.map((t) => [t.id, t.areaKm2]));
+  const areas: Record<string, number> = { ...Object.fromEntries(world.map((t) => [t.id, t.areaKm2])), 'ESP~': 15 };
   const done = await run([
     '-i zones.json name=z -i micro.json name=m',
     '-dissolve2 id target=z', '-erase m target=z', '-merge-layers target=z,m force name=z', '-clean', '-dissolve2 id',
-    `-simplify dp variable interval="Math.max(1.5, Math.min(${DEEP_ERROR}, Math.sqrt(AREAS[id] || 1e6) / 0.6))" keep-shapes`, '-clean', '-dissolve2 id', '-o out.json format=geojson',
+    `-simplify dp variable interval="Math.max(1.5, Math.min(${DEEP_ERROR}, Math.sqrt(AREAS[id] || 1e6) / 0.6))" keep-shapes`, `-each "id = id.replace('~', '')"`, '-clean', '-dissolve2 id', '-o out.json format=geojson',
   ].join(' ').replace('AREAS', JSON.stringify(areas).replace(/"/g, "'")), { 'zones.json': collection([...out].map(([id, polys]) => feature(id, polys))), 'micro.json': collection(micro) });
   return JSON.parse(String(done['out.json'])).features;
 }
@@ -171,7 +173,7 @@ export async function fineWorld(world: Territory[]): Promise<Feature[]> {
     const natural = await naturalEarth('ne_10m_admin_0_map_units');
     const units = new Owners(natural.features.flatMap((f: any) => toPolys(f.geometry).map((poly) => ({ id: unitId(f.properties), poly, box: box(poly[0]!) }))));
     // Mainland coasts near a small territory need its finer tolerance.
-    const spots = parts.filter((p) => area.get(p.id)! < SMALL_KM2).map((p) => ({ box: p.box, error: smallError(area.get(p.id)!) }));
+    const spots = parts.filter((p) => area.get(p.id)! < SMALL_KM2).map((p) => ({ box: p.box, error: smallError(area.get(p.id)!) })).concat(FINE_SPOTS);
 
     const zip = await download('fine/land-polygons-complete-4326.zip', 'https://osmdata.openstreetmap.de/download/land-polygons-complete-4326.zip');
     for (const ext of ['shx', 'prj']) unzip(zip, `land-polygons-complete-4326/land_polygons.${ext}`);
@@ -198,7 +200,7 @@ export async function fineWorld(world: Territory[]): Promise<Feature[]> {
       if (!id) { dropped += km2; continue; }
       const size = area.get(id)!;
       if (km2 < Math.max(0.004, Math.min(0.08, size / 25_000))) continue;
-      const p = rings.map((r) => thin(r, smallError(size))).filter((r) => r !== null);
+      const p = rings.map((r) => thin(r, smallError(size), FINE_SPOTS.filter((s) => near(s.box, b)))).filter((r) => r !== null);
       if (p.length) (islands.get(id) ?? islands.set(id, []).get(id)!).push(p);
     }
     say(`${shared.length} land masses with borders, ${[...islands.values()].reduce((a, l) => a + l.length, 0)} islands, ${dropped.toFixed(0)} km2 without an owner`);

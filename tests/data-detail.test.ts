@@ -120,6 +120,26 @@ describe.each(maps)('fine map of $name', ({ dir, coarse, own }) => {
   });
 });
 
+it('puts suburbs and islands into the right subdivision', () => {
+  // Rough lines once gave Bærum to Oslo, Bekasi to Jakarta and Lanús to the city of Buenos Aires.
+  const at: [string, string, LngLat][] = [['NOR', 'NO-32', [10.52, 59.89]], ['NOR', 'NO-03', [10.75, 59.91]], ['IDN', 'ID-JB', [106.99, -6.24]], ['IDN', 'ID-JK', [106.83, -6.2]], ['ARG', 'AR-B', [-58.39, -34.7]], ['ARG', 'AR-C', [-58.44, -34.6]], ['KOR', 'KR-28', [126.465, 37.26]], ['USA', 'US-MO', [-90.25, 38.63]], ['CHN', 'CN-SH', [121.47, 31.23]]];
+  for (const [country, id, p] of at) {
+    const cells = read<Index>(`geo/detail-${country}/index.json`).levels[1]!.cells.filter((c) => p[0] >= c.bbox[0] && p[0] < c.bbox[2] && p[1] >= c.bbox[1] && p[1] < c.bbox[3]);
+    const hit = cells.flatMap((c) => [...shapesOf(read<Topo>(c.file))]).filter(([, polys]) => polys.some((q) => inPoly(p, q))).map(([i]) => i);
+    expect(hit, `${country} ${p}`).toEqual([id]);
+  }
+});
+
+it('lists the neighbours of subdivisions as they are drawn', () => {
+  const near = (country: string, id: string) => subs.find((s) => s.country === country)!.territories.find((t) => t.id === id)!.neighbors;
+  expect(near('NOR', 'NO-32')).toContain('NO-33');
+  expect(near('NOR', 'NO-03')).not.toContain('NO-34');
+  expect(near('IND', 'IN-OD')).not.toContain('IN-TS');
+  expect(near('KOR', 'KR-27')).toContain('KR-48');
+  expect(near('CAN', 'CA-NU')).toEqual(['CA-MB', 'CA-NL', 'CA-NT']);
+  for (const { territories } of subs) for (const t of territories) for (const n of t.neighbors) expect(territories.find((x) => x.id === n)?.neighbors, `${t.id} ${n}`).toContain(t.id);
+});
+
 describe('small territories', () => {
   const file = 'geo/small.topo.json', shapes = shapesOf(read<Topo>(file)), small = world.filter((t) => t.areaKm2 < 3000);
   it('are shipped whole', () => expect([...shapes.keys()].sort()).toEqual(small.map((t) => t.id).sort()));
@@ -131,6 +151,23 @@ describe('small territories', () => {
   it('lie where they really are', () => {
     const at: Record<string, LngLat> = { MCO: [7.425, 43.738], VAT: [12.453, 41.903], GIB: [-5.349, 36.135], SMR: [12.458, 43.942], LIE: [9.55, 47.15], NRU: [166.93, -0.53] };
     for (const [id, p] of Object.entries(at)) { expect(away(p, shapes.get(id)!), id).toBe(0); expect(distanceKm(p, world.find((t) => t.id === id)!.center), id).toBeLessThan(6); }
+  });
+});
+
+describe('small subdivisions', () => {
+  const file = 'geo/small-sub.topo.json', shapes = shapesOf(read<Topo>(file)), small = subs.flatMap((s) => s.territories).filter((t) => t.areaKm2 < 1000);
+  it('are shipped whole in one small file', () => {
+    expect([...shapes.keys()].sort()).toEqual(small.map((t) => t.id).sort());
+    for (const id of ['ES-CE', 'ES-ML', 'US-DC']) expect(shapes.has(id), id).toBe(true);
+    expect(gzipSync(fs.readFileSync(path.join(DATA, file))).length).toBeLessThan(200 * 1024);
+  });
+  it('fill the picture: Ceuta and Melilla come without the islets along Morocco', () => {
+    for (const id of ['ES-CE', 'ES-ML']) for (const poly of shapes.get(id)!) for (const p of poly[0]!) expect(distanceKm(p, small.find((t) => t.id === id)!.center), id).toBeLessThan(9);
+    expect(small.find((t) => t.id === 'ES-CE')!.bbox[0]).toBeGreaterThan(-5.4);
+  });
+  it('have about the stated area and their centre inside', () => {
+    expect(small.filter((t) => Math.abs(Math.log(area(shapes.get(t.id)) / t.areaKm2)) > 0.2).map((t) => `${t.id} ${area(shapes.get(t.id)).toFixed(1)} of ${t.areaKm2}`)).toEqual([]);
+    expect(small.filter((t) => away(t.center, shapes.get(t.id)!) > 0).map((t) => t.id)).toEqual([]);
   });
 });
 

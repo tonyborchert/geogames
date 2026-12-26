@@ -8,6 +8,7 @@ Everything in `public/data` is made by two scripts, `npm run data` (`scripts/bui
 | `geo/world.topo.json` | their outlines, object `territories`, feature id = `Territory.id` |
 | `geo/detail/`, `geo/detail-<A3>/` | finer outlines of the world and of each country's subdivisions, in cells that load while zooming in |
 | `geo/small.topo.json` | fine, uncut outlines of the 67 territories below 3,000 km² |
+| `geo/small-sub.topo.json` | the same for the 36 subdivisions below 1,000 km² |
 | `borders.json` | up to 40 points along each land border, from the unsimplified outlines |
 | `cities.json` | about 26,000 cities, by population |
 | `sub/<A3>.json`, `geo/sub-<A3>.topo.json` | first-level subdivisions of 26 countries |
@@ -23,13 +24,13 @@ Everything in `public/data` is made by two scripts, `npm run data` (`scripts/bui
 | [Wikidata](https://www.wikidata.org) | subdivision names, capitals, areas, population; population of some territories | CC0 | Wikidata |
 | [Eurostat](https://ec.europa.eu/eurostat) `demo_r_pjanaggr3` | population of European and Turkish regions | CC BY 4.0 | Regional population © European Union, Eurostat |
 | [mledoze/countries](https://github.com/mledoze/countries) | country names, areas, UN membership | ODbL 1.0 | Country names and areas: mledoze/countries, ODbL |
-| [OpenStreetMap](https://www.openstreetmap.org/copyright): [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html); boundaries of microstates, eight North American lakes and the subdivisions of Brazil, China, South Korea, Sweden and the UK from [Nominatim](https://nominatim.org) | coasts, small states, lakes and these subdivisions on the finer maps | ODbL 1.0 | © OpenStreetMap contributors (with a link to openstreetmap.org/copyright) |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright): [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html); boundaries of microstates, eight North American lakes and the subdivisions of Argentina, Brazil, China, Indonesia, the Netherlands, Norway, South Korea, Sweden and the UK from [Nominatim](https://nominatim.org) | coasts, small states, lakes and these subdivisions on the finer maps | ODbL 1.0 | © OpenStreetMap contributors (with a link to openstreetmap.org/copyright) |
 | [geoBoundaries CGAZ](https://www.geoboundaries.org) (borders: US Department of State) | borders and most other subdivisions of the finer maps | CC BY 4.0 | Boundaries: geoBoundaries, CC BY 4.0 |
-| geoBoundaries gbOpen, national releases | subdivisions of the finer maps: Indonesia (BPS, WFP, OCHA; also the coarse map) and Argentina (IGN, OCHA) CC BY 3.0 IGO; Italy (ISTAT) CC BY 3.0; Norway CC0; USA (Census Bureau) public domain | as listed | Boundaries: BPS / OCHA, IGN Argentina and ISTAT via geoBoundaries. |
+| geoBoundaries gbOpen, national releases | finer maps of Italy (ISTAT) CC BY 3.0 and the USA (Census Bureau) public domain; Indonesia's provinces (BPS, WFP, OCHA) for neighbours and city regions CC BY 3.0 IGO | as listed | Boundaries: ISTAT and BPS / OCHA via geoBoundaries |
 | [flag-icons](https://flagicons.lipis.dev) | country flags | MIT | Flags: flag-icons (MIT) |
 | [Wikimedia Commons](https://commons.wikimedia.org) | subdivision flags | per file, see `flags/credits.json` | Regional flags: Wikimedia Commons contributors |
 
-ODbL is share-alike for databases: `world.json` contains names and areas from mledoze/countries, so it may be reused under ODbL 1.0. The same holds for `geo/detail*` and `geo/small.topo.json`, whose coasts are from OpenStreetMap.
+ODbL is share-alike for databases: `world.json` contains names and areas from mledoze/countries, so it may be reused under ODbL 1.0. The same holds for `geo/detail*`, `geo/small*.topo.json` and the coarse maps of South Korea, Norway and Indonesia, whose coasts are from OpenStreetMap.
 
 ## Rebuilding
 
@@ -44,11 +45,11 @@ The build stops if a country's subdivision count changes, if a shape has no terr
 ### Finer geometry
 
 ```
-npx tsx scripts/build-detail.ts              # everything
-npx tsx scripts/build-detail.ts world DEU    # only these
+npm run data:detail                    # everything
+npm run data:detail -- world DEU       # only these; `small-sub` for the small subdivisions
 ```
 
-Run it after every `npm run data`: it also puts the true centre and box of small territories into `world.json` and `sub/*.json`, corrects the subdivision of about a hundred cities near a border in `cities.json`, and redraws the coarse map of South Korea, where Natural Earth is too rough. The first run downloads about 1.2 GB (the OpenStreetMap land file) and needs several GB of memory. Finished steps are kept in `.cache/detail`; delete that directory after changing a source, a tolerance or a border decision.
+`npm run data` includes this step. It also puts the true centre and box of small territories into `world.json` and `sub/*.json`, corrects the subdivision of about a hundred cities near a border in `cities.json`, and redraws the coarse maps of South Korea, Norway and Indonesia, where Natural Earth is too rough or out of date. The first run downloads about 1.2 GB (the OpenStreetMap land file) and needs several GB of memory. Finished steps are kept in `.cache/detail`; delete that directory after changing a source, a tolerance or a border decision.
 
 1. Country areas from geoBoundaries, with the border decisions below and microstates from OpenStreetMap, are simplified as one topology and cut with OpenStreetMap's land. Land that the border lines miss goes to the nearest country. Lagoons and estuaries that the coarse map shows as water stay water.
 2. A country's subdivisions divide exactly that land, so both maps have the same coast.

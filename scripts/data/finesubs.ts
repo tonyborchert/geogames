@@ -1,16 +1,16 @@
 /** Fine outlines of a country's subdivisions: the country's own land from fine.ts, divided along geoBoundaries lines. */
 import type { LngLat, Territory } from '../../shared/types';
 import { box, cached, collection, DEEP_ERROR, feature, Owners, shapefile, type Feature, type Part } from './fine';
-import { innerPoint, polyArea, run, toPolys, type Poly, type Shape } from './geo';
-import { IDN_NEW, QIDS } from './subconfig';
+import { innerPoint, outlineKm, polyArea, run, toPolys, type Poly, type Shape } from './geo';
+import { QIDS } from './subconfig';
 import { subShapes } from './subs';
 import { downloadJson } from './util';
 import { sparql } from './wikidata';
 
-/** Countries whose own geoBoundaries release is finer or more complete than the world set. ADM2 pieces are districts that get grouped. */
-const NATIONAL: Record<string, string> = { ITA: 'ADM2', ARG: 'ADM2', NOR: 'ADM2', IDN: 'ADM2', USA: 'ADM1' };
-/** Countries for which geoBoundaries is hardly finer than Natural Earth: OpenStreetMap's boundaries, found by Wikidata's relation numbers. */
-const FROM_OSM = new Set(['BRA', 'CHN', 'GBR', 'KOR', 'SWE']);
+/** Countries whose own geoBoundaries release is finer than the world set. For Italy, its ADM2 holds the regions. */
+const NATIONAL: Record<string, string> = { ITA: 'ADM2', USA: 'ADM1' };
+/** Countries for which geoBoundaries is hardly finer than Natural Earth, or lacks today's provinces: OpenStreetMap's boundaries, found by Wikidata's relation numbers. */
+const FROM_OSM = new Set(['BRA', 'CHN', 'GBR', 'KOR', 'SWE', 'NOR', 'ARG', 'IDN', 'NLD']);
 /** French overseas regions are territories of their own on the world map. */
 const OVERSEAS: Record<string, Record<string, string>> = { FRA: { GUF: 'FR-973', MTQ: 'FR-972', GLP: 'FR-971', REU: 'FR-974', MYT: 'FR-976' } };
 
@@ -18,7 +18,7 @@ const outlines = () => cached('sub-shapes', async () => (await subShapes()).map(
 
 async function osmPieces(country: string): Promise<Feature[]> {
   const items = new Map(Object.entries(QIDS).map(([id, q]) => [q, id]));
-  const rows = await sparql('osm-relations', `SELECT ?i ?code ?osm ?end WHERE { { ?i wdt:P300 ?code . FILTER(REGEX(?code,"^(BR|CN|KR|SE)-")) } UNION { VALUES ?i { ${[...items.keys()].map((q) => `wd:${q}`).join(' ')} } } OPTIONAL{?i wdt:P402 ?osm} OPTIONAL{?i wdt:P576 ?end} }`);
+  const rows = await sparql('osm-relations', `SELECT ?i ?code ?osm ?end WHERE { { ?i wdt:P300 ?code . FILTER(REGEX(?code,"^(BR|CN|KR|SE|NO|AR|ID|NL)-")) } UNION { VALUES ?i { ${[...items.keys()].map((q) => `wd:${q}`).join(' ')} } } OPTIONAL{?i wdt:P402 ?osm} OPTIONAL{?i wdt:P576 ?end} }`);
   const ids = (await outlines()).find((o) => o.country === country)!.shapes.map((s) => s.id);
   const relation = new Map(ids.map((id) => {
     const found = rows.filter((r) => (items.get(r.i!) ?? r.code) === id && r.osm && !r.end).map((r) => Number(r.osm)).sort((a, b) => a - b)[0];
@@ -53,12 +53,11 @@ const parse = (b: Buffer | undefined) => (JSON.parse(String(b)).features ?? []) 
 export async function fineSubs(country: string, world: Feature[], territories: Territory[], cell: number): Promise<{ own: Feature[]; others: Feature[] }> {
   const shapes: Shape[] = (await outlines()).find((o) => o.country === country)!.shapes;
   const known = new Owners(toParts(shapes));
-  const newer = new Map(country === 'IDN' ? Object.entries(IDN_NEW).flatMap(([id, l]) => l.map((n) => [n, id] as const)) : []);
   const labelled: Feature[] = [];
   for (const f of await pieces(country)) {
     const polys = toPolys(f.geometry), big = polys.reduce((a, b) => (polyArea(b) > polyArea(a) ? b : a));
     const rough = big.map((r) => { const step = Math.ceil(r.length / 1500); return r.filter((_, i) => i % step === 0 || i === r.length - 1); });
-    const id = f.properties.id ?? newer.get(f.properties.shapeName) ?? known.at(innerPoint(rough), 60)?.id;
+    const id = f.properties.id ?? known.at(innerPoint(rough), 60)?.id;
     if (id) labelled.push(feature(id, polys));
   }
   const area = Object.fromEntries(territories.map((t) => [t.id, t.areaKm2]));
@@ -105,10 +104,26 @@ export async function fineSubs(country: string, world: Feature[], territories: T
   if (mixed.length) {
     const r = await run('-i m.json name=m -i s.json name=s -snap -dissolve2 id target=s -clip m target=s name=in + -erase s target=m name=out -explode target=out -o in.json target=in format=geojson geojson-type=FeatureCollection -o out.json target=out format=geojson geojson-type=FeatureCollection', { 'm.json': collection([feature('m', mixed)]), 's.json': collection(squares) });
     own.push(...parse(r['in.json']));
-    for (const p of parse(r['out.json']).flatMap((f) => toPolys(f.geometry))) own.push(feature(nearest(innerPoint(p))!, [p]));
+    // Wide gaps have a middle that the squares along the edge do not reach.
+    const cores = parse(r['out.json']).flatMap((f) => toPolys(f.geometry)), whole: Poly[] = [], wide: Poly[] = [];
+    for (const p of cores) (polyArea(p) > 5 && vote(p).length > 1 ? wide : whole).push(p);
+    if (wide.length) {
+      squares.length = 0;
+      for (const p of wide) { const b = box(p[0]!); for (let x = Math.floor(b[0] / SQUARE); x * SQUARE < b[2]; x++) for (let y = Math.floor(b[1] / SQUARE); y * SQUARE < b[3]; y++) { const k = `core ${x} ${y}`; if (!seen.has(k)) { seen.add(k); split(x * SQUARE, y * SQUARE, SQUARE); } } }
+      const c = await run('-i m.json name=m -i s.json name=s -snap -dissolve2 id target=s -clip m target=s -o in.json format=geojson geojson-type=FeatureCollection', { 'm.json': collection([feature('m', wide)]), 's.json': collection(squares) });
+      own.push(...parse(c['in.json']));
+      console.log(`  ${country}: ${wide.length} wide gaps divided`);
+    }
+    for (const p of whole) own.push(feature(nearest(innerPoint(p))!, [p]));
   }
   for (const f of world) { const id = overseas[f.properties.id]; if (id) own.push(feature(id, toPolys(f.geometry))); }
   const done = parse((await run('-i a.json snap -clean -dissolve2 id -o o.json format=geojson precision=0.000001', { 'a.json': collection(own) }))['o.json']);
+  // Spain's islets off Morocco (Chafarinas, Alhucemas, Perejil) belong to neither city, yet both are the nearest subdivision.
+  for (const f of done) {
+    if (f.properties.id !== 'ES-CE' && f.properties.id !== 'ES-ML') continue;
+    const polys = toPolys(f.geometry), main = polys.reduce((a, b) => (polyArea(b) > polyArea(a) ? b : a));
+    f.geometry = { type: 'MultiPolygon', coordinates: polys.filter((p) => p === main || outlineKm(p[0]![0]!, { id: '', polys: [main] }) < 1.5) };
+  }
   if (done.length !== territories.length) throw new Error(`${country}: ${done.length} fine subdivisions, expected ${territories.length}`);
   console.log(`  ${country}: ${labelled.length} pieces, ${done.length} subdivisions, ${filled.toFixed(0)} km2 of edges filled (${mixed.length} pieces cut up)`);
 

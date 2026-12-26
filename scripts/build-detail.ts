@@ -11,7 +11,7 @@ import { cutCell, grid, net, type Net } from './data/cells';
 import { SUB_COUNTRIES } from './data/config';
 import { box, cached, collection, DEEP_ERROR, fineWorld, Owners, SMALL_KM2, type Feature } from './data/fine';
 import { fineSubs } from './data/finesubs';
-import { buildTopology, distanceKm, innerPoint, mainBox, polyArea, run, toPolys, type Topo } from './data/geo';
+import { buildTopology, distanceKm, innerPoint, lineKm, mainBox, polyArea, run, sharedBorders, toPolys, type Topo } from './data/geo';
 import { SUB_OPTIONS } from './data/subs';
 import { OUT, readJson, writeOut } from './data/util';
 
@@ -20,9 +20,11 @@ type Box = [number, number, number, number];
 const MID_ERROR = 300;
 /** Width of the largest cells in degrees. */
 const MID_SIZE = 22.5;
-/** Natural Earth draws these subdivisions too roughly even for the coarse map (Busan's centre lies in the next province). */
-const COARSE_TOO = new Set(['KOR']);
-/** Optional: `world` and/or country codes, to build only those. */
+/** Natural Earth draws these subdivisions too roughly even for the coarse map (Busan's centre lies in the next province, Oslo holds Bærum and Jakarta holds Bekasi). */
+const COARSE_TOO = new Set(['KOR', 'NOR', 'IDN']);
+/** Subdivisions that are also shipped whole. */
+const SMALL_SUB_KM2 = 1000;
+/** Optional: `world`, `small-sub` and/or country codes, to build only those. */
 const args = process.argv.slice(2);
 const world = readJson<WorldData>(path.join(OUT, 'world.json')).countries;
 
@@ -64,6 +66,19 @@ const levels = (mid: Topo, deep: Topo, spots: Box[], deepError: number): Level[]
   { minZoom: 8, maxError: deepError, net: net(deep), unit: (b) => (spots.some((s) => s[0] <= b[2] && s[2] >= b[0] && s[1] <= b[3] && s[3] >= b[1]) ? 1e-5 : 5e-5), size: MID_SIZE / 2 },
 ];
 const wide = (t: Territory): Box => (t.bbox[0] <= t.bbox[2] ? t.bbox : [-180, t.bbox[1], 180, t.bbox[3]]);
+/** Nunavut holds the islets along the shores of Hudson Bay; strips of tidal land make it touch these two on the map only. */
+const NOT_TOUCHING = new Set(['CA-NU|CA-ON', 'CA-NU|CA-QC']);
+/** Natural Earth misses real neighbours (Oslo's shape kept Akershus and Buskerud apart) and has some that ended with a border change. */
+function neighbours(country: string, deep: Topo, ids: Set<string>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [pair, arcs] of sharedBorders(deep)) {
+    const [a, b] = pair.split('|') as [string, string];
+    if (!ids.has(a) || !ids.has(b) || NOT_TOUCHING.has(pair) || arcs.reduce((s, l) => s + lineKm(l), 0) < 0.3) continue;
+    for (const [x, y] of [[a, b], [b, a]] as const) out.set(x, [...(out.get(x) ?? []), y].sort());
+  }
+  if (!out.size) throw new Error(`${country}: no subdivision has a neighbour`);
+  return out;
+}
 /** On the coarse map a small territory can lie beside its real place (Monaco by a kilometre), so its position is taken from the fine one. */
 function place(territories: Territory[], features: Feature[]): void {
   for (const t of territories) {
@@ -115,10 +130,25 @@ for (const country of SUB_COUNTRIES) {
   }
   console.log(`  ${country}: ${moved} cities put in another subdivision`);
   if (COARSE_TOO.has(country)) writeOut(`geo/sub-${country}.topo.json`, (await buildTopology(own.map((f) => ({ id: f.properties.id, geometry: f.geometry })), SUB_OPTIONS)).simplified);
+  const touching = neighbours(country, deep, new Set(territories.map((t) => t.id)));
+  for (const t of territories) t.neighbors = touching.get(t.id) ?? [];
   place(territories, own);
   writeOut(`sub/${country}.json`, data);
   const small = territories.filter((t) => t.areaKm2 < SMALL_KM2);
   subTotal += writeCells(`geo/detail-${country}`, levels(mid, deep, [...small, ...smallSpots].map(wide), SUB_ERROR), new Set(territories.map((t) => t.id)));
 }
-writeOut('cities.json', cities);
+if (subTotal || !args.length) writeOut('cities.json', cities);
+if (!args.length || args.includes('small-sub')) {
+  // One file for all countries, so it is always made from all of them.
+  const shapes: Feature[] = [], ids = new Set<string>();
+  for (const country of SUB_COUNTRIES) {
+    const { territories } = readJson<SubdivisionData>(path.join(OUT, `sub/${country}.json`));
+    const small = new Set(territories.filter((t) => t.areaKm2 < SMALL_SUB_KM2).map((t) => t.id));
+    if (!small.size) continue;
+    const { own } = await cached(`sub-${country}`, () => fineSubs(country, fine, territories, MID_SIZE));
+    shapes.push(...own.filter((f) => small.has(f.properties.id)));
+    for (const id of small) ids.add(id);
+  }
+  await writeSmall('geo/small-sub.topo.json', shapes, ids);
+}
 if (subTotal) console.log(`subdivisions: ${(subTotal / 1e6).toFixed(1)} MB gzipped`);
