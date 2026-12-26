@@ -158,7 +158,8 @@ export type Question = QBase & (
   | { game: 'territory-click'; name: string; borders: boolean }
   | { game: 'country-path'; from: string; to: string; optimal: number }
   | { game: 'city-path'; from: { name: string; at: LngLat; country: string }; to: { name: string; at: LngLat; country: string } }
-  | { game: 'stat-guess'; territoryId: string; territoryName: string; stat: StatDef; year?: number }
+  /** `scale`: the figure is asked, entered and shown in units of it (84 with scale 1e6 = 84 million), so that the right one lies between 1 and 999. The answer's `value` is always the full number. */
+  | { game: 'stat-guess'; territoryId: string; territoryName: string; stat: StatDef; year?: number; scale?: 1 | 1e3 | 1e6 | 1e9 }
   /** Rows are shuffled; the player assigns one option to each row. */
   | { game: 'stat-match'; stats: StatDef[]; rows: { rowId: string; values: (number | null)[] }[]; options: Choice[] }
 );
