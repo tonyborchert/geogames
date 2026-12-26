@@ -169,7 +169,8 @@ export type Answer =
   | { type: 'path'; ids: string[] }        // country-path, city-path: countries named, in order, excluding both ends
   | { type: 'number'; value: number }      // stat-guess
   | { type: 'match'; assign: Record<string, string> } // stat-match: rowId → option id
-  | { type: 'skip' };
+  /** `failed`: the Street View scene did not load, so the round must not count against the player. Only honoured for streetview. */
+  | { type: 'skip'; failed?: true };
 
 // ───────────────────────── Reveal ─────────────────────────
 
