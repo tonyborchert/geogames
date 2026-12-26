@@ -74,8 +74,6 @@ export interface Region {
 export interface WorldData { regions: Region[]; statDefs: StatDef[]; countries: Territory[] }
 /** public/data/sub/<ALPHA3>.json */
 export interface SubdivisionData { country: string; territories: Territory[] }
-/** public/data/borders.json — key is the two ids sorted and joined by "|"; points sampled along the shared land border (1..40). */
-export type BorderPoints = Record<string, LngLat[]>;
 /**
  * public/data/cities.json — City[] sorted by population, descending.
  * public/data/geo/world.topo.json — TopoJSON, object "territories", feature id = Territory.id (all tiers).
