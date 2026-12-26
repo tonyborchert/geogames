@@ -135,3 +135,14 @@ Principle: far less text everywhere. Controls carry a short label and an icon; n
 **Settings** also lists the profiles, to rename, duplicate, share, import and delete.
 
 **Learn** (`#/learn`). Never a random mix. Choose a place, then see one tile per minigame with its progress ("12 / 44"); a tap starts exactly that one. One place and one minigame per session, no clock, stop at any time, progress kept per place, minigame and country set, with a way to start that one over. This replaces Just for fun: `casual` stays in the engine and for old links, but the app no longer offers it.
+
+## Survival, new rules (user feedback; replaces all earlier rules for survival)
+Fast and without a break. One energy bar is the only clock.
+- **Energy** 0..100, always the same bar with the same maximum. It drains visibly fast from the first question and faster and faster. No timer per question (`msLeft` is null, `timeLimit` is ignored). A right answer refills part of it, a wrong answer or skip costs some.
+- **No pauses.** Submitting leads straight to the next question: no reveal phase, no Next button. The next question is prepared while the current one runs, so nothing is waited for. The menu does not stop the drain, and neither does a hidden tab.
+- **Harder and harder**, continuously and in every respect: from famous and large to obscure and small places, from easy to hard variants, up to the chosen limits.
+- **Feedback** is a brief flash (`view.last`), never something to read or dismiss.
+- **The end** comes the moment energy is empty. Then the result, and a review of all questions (`view.history`): right or wrong at a glance, each can be opened on the globe with the correct solution.
+- **Teams** share the bar. The first right answer from anyone moves everyone on; otherwise once all have answered.
+- Looks: no battery icon and no number needed; a big, prominent bar at the top that is impossible to miss, changes as it runs low, and jumps when energy is won or lost. Hardly any text.
+- The default survival setup uses the quick games; the long puzzles can be added in Customize and drain in proportion to their length.

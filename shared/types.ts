@@ -104,7 +104,7 @@ export type AnswerMode = 'type' | 'choice' | 'map';
 
 // ───────────────────────── Game configuration ─────────────────────────
 
-/** survival: draining energy, harder over time. casual: no clock, endless. versus: fixed rounds, highest score wins. learn: every item until mastered, repeats misses. */
+/** survival: draining energy, harder over time, no reveal between questions. casual: no clock, endless. versus: fixed rounds, highest score wins. learn: every item until mastered, repeats misses. */
 export type GameMode = 'survival' | 'casual' | 'versus' | 'learn';
 
 export interface GameConfig {
@@ -225,6 +225,10 @@ export interface SessionView {
   reveal?: Reveal;
   /** Ordered as joined. In non-versus modes with several players the team shares the best answer of each round. */
   players: PlayerState[];
+  /** survival only: how the previous question went, for a brief flash while the next one is already running. */
+  last?: { questionId: string; score: number; correct: boolean; delta: number };
+  /** survival only, once finished: every question asked with its solution and answers, in order. */
+  history?: { question: Question; reveal: Reveal }[];
   /** survival only. Drains at `drainPerSec` while phase === 'question'. Starts at 100, capped at `max`. */
   energy?: { value: number; max: number; drainPerSec: number; lastDelta: number };
   /** learn only. */
