@@ -57,12 +57,14 @@ export function writeOut(rel: string, data: unknown): void {
 export const key = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss').replace(/ø/g, 'o').replace(/ł/g, 'l').replace(/ı/g, 'i').replace(/đ/g, 'd').replace(/æ/g, 'ae').replace(/[^\p{L}\p{N}]/gu, '');
 
 /** Distinct aliases (by key) that differ from the name. */
+/** Fragments and ambiguous names in the sources. */
+const NOT_NAMES = new Set(["ʁɛpublika de an'ɡɔla", 'Portuguesa', 'Mexicanos', 'Prathet', 'Thai', 'Togolese', 'Virgin Islands', 'Jungferninseln', 'Vaticanæ']);
 export function aliasList(name: string, candidates: (string | undefined | null)[]): string[] {
   const seen = new Set([key(name)]);
   const out: string[] = [];
   for (const c of candidates) {
-    const t = c?.trim();
-    if (!t || t.length > 70) continue;
+    const t = c?.trim().replace(/,$/, '');
+    if (!t || t.length > 70 || NOT_NAMES.has(t)) continue;
     const k = key(t);
     if (!k || seen.has(k)) continue;
     seen.add(k);

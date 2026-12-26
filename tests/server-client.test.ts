@@ -58,19 +58,70 @@ describe('with a server', () => {
     expect(Date.now() - at).toBeLessThan(1000);
   });
 
-  it('remembers a linked server only when it answers', async () => {
+  it('remembers a linked server only once the player has joined there, and keeps naming it', async () => {
     history.replaceState(null, '', '/?server=http://127.0.0.1:1&room=abcd');
     expect(await findServer()).toBeNull();
-    expect(localStorage.length).toBe(0);
     expect(linkedRoom()).toBe('ABCD');
     history.replaceState(null, '', `/?server=${encodeURIComponent(url)}`);
-    expect(await findServer()).toMatchObject({ url, source: 'link' });
+    expect(await findServer()).toMatchObject({ url, source: 'link', foreign: true });
+    await expect(connection().connect({ name: 'A', room: 'ZZZZ' })).rejects.toThrow();
+    expect(localStorage.length).toBe(0);
+    await connection().connect({ name: 'A' });
     history.replaceState(null, '', '/');
-    expect(await findServer()).toMatchObject({ url, source: 'saved' });
+    expect(await findServer()).toMatchObject({ url, source: 'saved', foreign: true });
     expect(new URL(inviteLink(url, 'ABCD')).search).toBe(`?server=${encodeURIComponent(url)}&room=ABCD`);
     localStorage.clear();
+    await connection().connect({ name: 'A' }); // no link, nothing to remember
+    expect(localStorage.length).toBe(0);
     expect(await tryServer('http://127.0.0.1:1')).toBeNull();
     expect(localStorage.length).toBe(0);
+    expect(await tryServer(url)).toMatchObject({ source: 'saved', foreign: true });
+  });
+
+  it('delivers what the host did while offline', async () => {
+    const c = connection();
+    await c.connect({ name: 'Anna' });
+    const cut = async (dying?: () => void) => {
+      const ws = (c as unknown as { ws: NodeWebSocket }).ws;
+      dying?.();
+      ws.terminate();
+      await until(() => c.state === 'reconnecting');
+    };
+    await cut();
+    c.setConfig(cfg({ rounds: 41 }));
+    await new Promise((r) => setTimeout(r, 200)); // the debounce ends while still offline
+    await until(() => c.room!.config.rounds === 41);
+    await cut();
+    c.setConfig(cfg({ rounds: 42 }));
+    c.start();
+    await until(() => c.client.getView()?.phase === 'question');
+    expect(c.client.getView()!.totalRounds).toBe(42);
+    await cut();
+    c.client.finish();
+    await until(() => c.client.getView()?.phase === 'finished');
+    await cut();
+    c.toLobby();
+    await until(() => c.state === 'online' && c.client.getView() === null);
+  });
+
+  it('says so when somebody else has become host in the meantime', async () => {
+    const own = await startServer({ root, data, host: '127.0.0.1', limits: { hostGraceMs: 0 } });
+    const [a, b] = [0, 1].map(() => new RoomConnection(`http://127.0.0.1:${own.port}`)) as [RoomConnection, RoomConnection];
+    try {
+      const { code } = await a.connect({ name: 'Anna' });
+      sessionStorage.clear();
+      await b.connect({ name: 'Ben', room: code });
+      const errors: string[] = [];
+      a.on('error', (e) => errors.push(e.code));
+      (a as unknown as { ws: NodeWebSocket }).ws.terminate();
+      await until(() => a.state === 'reconnecting');
+      a.setConfig(cfg({ rounds: 42 }));
+      a.start();
+      await until(() => a.state === 'online');
+      expect(errors).toEqual(['not-host']);
+      expect(b.isHost).toBe(true);
+      expect(b.room).toMatchObject({ inGame: false, config: { rounds: 10 } });
+    } finally { a.disconnect(); b.disconnect(); await own.close(); }
   });
 
   it('plays, reconnects by itself, and delivers an answer given while offline', async () => {

@@ -8,7 +8,8 @@
  * Inside Discord only its proxy is reachable, so there it is the /backend mapping, then the activity's own origin.
  *
  * ?server= comes from a link somebody sent, so it is untrusted: only http(s)/ws(s) URLs without credentials pass, and it
- * is saved only after a GeoGames server has answered there. Show `found.url` when `found.source` is 'link'.
+ * is saved only once the player has joined a room there. Name the host in the UI whenever `found.foreign` is true: this
+ * site did not choose that server, a link or the player did, now (source 'link') or earlier (source 'saved').
  */
 import { PROTOCOL_VERSION, type HealthResponse } from '@shared/types';
 import { isDiscord } from './frame';
@@ -17,7 +18,7 @@ import { local } from './store';
 const SAVED = 'geogames.server';
 
 export type ServerSource = 'link' | 'saved' | 'site' | 'origin' | 'discord';
-export interface FoundServer { url: string; health: HealthResponse; source: ServerSource }
+export interface FoundServer { url: string; health: HealthResponse; source: ServerSource; foreign: boolean }
 export interface SiteConfig { server: string | null; discordClientId: string | null }
 
 const isLoopback = (host: string): boolean => /^(localhost|127(\.\d+){3}|\[::1\]|.+\.localhost)$/.test(host);
@@ -112,15 +113,16 @@ export async function probeServer(url: string, timeoutMs = 4000): Promise<Health
   } catch { return null; }
 }
 
-/** First candidate, in order, that answers. Saves it when it came from a link. Never throws. */
+const isForeign = (url: string, source: ServerSource): boolean => (source === 'link' || source === 'saved') && url !== siteConfigNow.server && url !== ownBase();
+
+/** First candidate, in order, that answers. Never throws. */
 export async function findServer(): Promise<FoundServer | null> {
   await loadSiteConfig();
   const list = candidates().map((c) => ({ ...c, health: probeServer(c.url) }));
   for (const { url, source, health } of list) {
     const h = await health;
     if (!h) continue;
-    if (source === 'link') saveServer(url);
-    return { url, source, health: h };
+    return { url, source, health: h, foreign: isForeign(url, source) };
   }
   return null;
 }
@@ -131,7 +133,10 @@ export async function tryServer(input: string): Promise<FoundServer | null> {
   const health = url ? await probeServer(url) : null;
   if (!url || !health) return null;
   saveServer(url);
-  return { url, health, source: 'saved' };
+  return { url, health, source: 'saved', foreign: isForeign(url, 'saved') };
 }
+
+/** RoomConnection calls this after joining: only now has the player accepted the server from the link. */
+export function rememberJoined(url: string): void { if (!isDiscord() && linkedServer() === url) saveServer(url); }
 
 export const saveServer = (url: string | null): void => local.set(SAVED, url);

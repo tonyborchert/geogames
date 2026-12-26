@@ -6,7 +6,8 @@ import type { GameData } from '../shared/data';
 import { PROTOCOL_VERSION, type HealthResponse } from '../shared/types';
 import { diskData } from './data';
 import { exchangeCode, type DiscordCredentials } from './discord';
-import { Bucket, MAX_MESSAGE_BYTES, parseMessage } from './protocol';
+import { clientIp, type TrustProxy } from './ip';
+import { Bucket, IpLimits, MAX_MESSAGE_BYTES, parseMessage } from './protocol';
 import { CLOSE, DEFAULT_LIMITS, Rooms, sendError, type Conn, type Limits } from './rooms';
 import { StaticSite } from './static';
 import { googlePanos } from './streetview';
@@ -24,6 +25,9 @@ export interface ServerOptions {
   limits?: Partial<Limits>;
   heartbeatMs?: number;
   maxSockets?: number;
+  maxSocketsPerIp?: number;
+  /** Unset: every request counts for the address it comes from. */
+  trustProxy?: TrustProxy;
   fetch?: typeof fetch;
 }
 export interface RunningServer { port: number; close(): Promise<void> }
@@ -35,28 +39,16 @@ const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods
 /** Discord's proxy can keep its old /.proxy prefix, and the GitHub Pages setup maps the server at /backend. */
 const strip = (path: string): string => path.replace(/^\/\.proxy(?=\/|$)/, '').replace(/^\/backend(?=\/|$)/, '') || '/';
 
-/** Behind cloudflared every request comes from this machine; only then is its header believed. */
-function clientIp(req: IncomingMessage): string {
-  const ip = req.socket.remoteAddress ?? '';
-  const via = req.headers['cf-connecting-ip'];
-  return /^(::1|(::ffff:)?127\.)/.test(ip) && typeof via === 'string' ? via : ip;
-}
-
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const doFetch = opts.fetch ?? fetch;
   const site = new StaticSite(opts.dist ?? join(opts.root, 'dist'));
   const panos = opts.googleMapsKey ? googlePanos(opts.googleMapsKey, doFetch) : null;
+  const perIp = new IpLimits();
   const rooms = new Rooms(
     { data: opts.data ?? diskData(opts.root), resolvePano: panos ? (near) => panos.resolve(near) : undefined },
+    perIp,
     { ...DEFAULT_LIMITS, ...opts.limits },
   );
-
-  const perIp = new Map<string, Bucket>();
-  const costly = (ip: string) => (): boolean => {
-    let b = perIp.get(ip);
-    if (!b) perIp.set(ip, (b = new Bucket(40, 0.5)));
-    return b.take();
-  };
 
   const reply = (res: ServerResponse, status: number, body: unknown): void => {
     res.writeHead(status, { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(JSON.stringify(body));
@@ -73,7 +65,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (read) return reply(res, 200, { enabled: !!opts.discord, clientId: opts.discord?.clientId ?? null });
       if (req.method !== 'POST') return reply(res, 405, { error: 'method' });
       if (!opts.discord) return reply(res, 501, { error: 'Discord login is not set up on this server.' });
-      if (!costly(clientIp(req))()) return reply(res, 429, { error: 'rate' });
+      if (!perIp.take('login', clientIp(req, opts.trustProxy))) return reply(res, 429, { error: 'rate' });
       const code = await readCode(req);
       if (!code) return reply(res, 400, { error: 'code' });
       const token = await exchangeCode(opts.discord, code, doFetch);
@@ -99,20 +91,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // Compression off: messages are small, and per-socket zlib contexts are not.
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
+  const socketsOf = new Map<string, number>();
   http.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     const path = strip((req.url ?? '').split('?')[0]!);
-    if (path !== '/ws' || wss.clients.size >= (opts.maxSockets ?? 2000)) {
-      socket.end(`HTTP/1.1 ${path === '/ws' ? '503 Service Unavailable' : '404 Not Found'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    const ip = clientIp(req, opts.trustProxy);
+    const refusal = path !== '/ws' ? '404 Not Found'
+      : wss.clients.size >= (opts.maxSockets ?? 2000) ? '503 Service Unavailable'
+      : (socketsOf.get(ip) ?? 0) >= (opts.maxSocketsPerIp ?? 100) ? '429 Too Many Requests' : null;
+    if (refusal) {
+      socket.end(`HTTP/1.1 ${refusal}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => accept(ws, clientIp(req)));
+    wss.handleUpgrade(req, socket, head, (ws) => accept(ws, ip));
   });
 
   const alive = new WeakSet<WebSocket>();
   function accept(ws: WebSocket, ip: string): void {
     alive.add(ws);
+    socketsOf.set(ip, (socketsOf.get(ip) ?? 0) + 1);
     const conn: Conn = {
+      ip,
       send(raw) {
         if (ws.readyState !== ws.OPEN) return;
         if (ws.bufferedAmount > 1_000_000) ws.terminate(); // stopped reading
@@ -142,13 +141,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       try {
         if (msg.t !== 'join') rooms.message(conn, msg);
         else if (conn.seat) sendError(conn, 'bad-message', 'Already in a room.');
-        else rooms.join(conn, msg, costly(ip));
+        else rooms.join(conn, msg);
       } catch (e) {
         console.error('Message failed:', e);
         sendError(conn, 'bad-message', 'Something went wrong on the server.');
       }
     });
-    ws.on('close', () => { clearTimeout(joinTimer); rooms.disconnect(conn); });
+    ws.on('close', () => {
+      clearTimeout(joinTimer);
+      const left = socketsOf.get(ip)! - 1;
+      if (left) socketsOf.set(ip, left); else socketsOf.delete(ip);
+      rooms.disconnect(conn);
+    });
     ws.on('error', () => {}); // ws closes the socket itself, with the right code (1009 when too big)
   }
 
@@ -159,7 +163,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       alive.delete(ws);
       ws.ping();
     }
-    for (const [ip, b] of perIp) if (b.idle) perIp.delete(ip);
+    perIp.sweep();
   }, opts.heartbeatMs ?? 20_000);
 
   await new Promise<void>((ok, fail) => {

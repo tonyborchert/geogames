@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { startServer } from '../server/app';
 import { optionsFromEnv } from '../server/env';
 
-const SITE = process.env.SITE_URL || 'https://tonyborchert.github.io/geogames/';
-const opts = optionsFromEnv();
+// cloudflared runs here and says who is asking. Players in the same network reach the port directly, so nobody else is believed.
+const opts = { ...optionsFromEnv(), trustProxy: { header: 'cf-connecting-ip', loopbackOnly: true } };
+const SITE = process.env.SITE_URL || 'https://tonyborchert.github.io/geogames/'; // after optionsFromEnv, which reads .env
 
 // Always rebuilt, so that code changes are never served stale. HOST_SKIP_BUILD=1 reuses an existing build.
 if (!process.env.HOST_SKIP_BUILD || !existsSync(join(opts.root, 'dist/index.html'))) {

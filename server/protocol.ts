@@ -71,3 +71,17 @@ export class Bucket {
     this.at = now;
   }
 }
+
+/** How often one address may do the expensive things: [burst, per second]. Roomy, because a household or Discord's proxy is one address. */
+const COSTS: Record<'join' | 'start' | 'login', [number, number]> = { join: [40, 0.5], start: [10, 0.25], login: [40, 0.5] };
+
+export class IpLimits {
+  private buckets = new Map<string, Bucket>();
+  take(kind: keyof typeof COSTS, ip: string): boolean {
+    const key = `${kind} ${ip}`;
+    let b = this.buckets.get(key);
+    if (!b) this.buckets.set(key, (b = new Bucket(...COSTS[kind])));
+    return b.take();
+  }
+  sweep(): void { for (const [key, b] of this.buckets) if (b.idle) this.buckets.delete(key); }
+}

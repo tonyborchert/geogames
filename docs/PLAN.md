@@ -40,7 +40,7 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 | line-city | city + quarter great circle; type any city near the line, at least 500 km from the origin; closest to the line is best | band score |
 | territory-click | name → click it, with or without borders | 1; a miss gives 0 and says what was clicked |
 | country-path | connect two countries by naming countries; nothing but named countries is drawn | `optimal/used`; 0 if not connected |
-| city-path | connect two cities with the shortest route through countries | `clamp(1 - 2.5*(len/best - 1))`; 0 if not connected |
+| city-path | connect two cities with the shortest route through countries | `clamp(1 - 2.5*(len/best - 1) - 0.1*unneeded)`, where `unneeded` counts named countries the route does not use; 0 if not connected |
 | stat-guess | guess the figure | ratio error r = max/min: `clamp(1 - ln(r)/ln(4))`; bounded stats (%, years) use absolute error over the pool's spread |
 | stat-match | table of stats, match rows to countries | share of rows correct |
 
@@ -48,7 +48,7 @@ France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 re
 
 **line-city bands.** 50 km → 1.0, 150 → 0.8, 400 → 0.5, 1000 → 0.2, beyond → 0: each band is wider than the last.
 
-**city-path length.** Shortest polyline from A to B whose bends are border sample points (`borders.json`) between consecutive chosen countries; straight great circles inside a country. Known approximation. The best route is Dijkstra over all countries.
+**city-path length.** Shortest polyline from A to B whose bends are border sample points (`borders.json`) between consecutive chosen countries; straight great circles inside a country. A country in separate parts (Kaliningrad, Cabinda, Ceuta, Alaska; `shared/landmass.ts`) can only be crossed within one part. Known approximation: a straight line may still cross a bay or a neighbour. The best route is Dijkstra over all countries.
 
 ## Modules and ownership
 Only edit files you own. Need a contract change? Report it instead of editing `shared/types.ts`.

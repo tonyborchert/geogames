@@ -3,7 +3,7 @@ import { distanceKm } from '../geo.ts';
 import { connection, shortestRoute, stepsFrom } from '../path.ts';
 import { capitalOf } from './names.ts';
 import { bigCities } from './places.ts';
-import { clamp01, formatKm, type Ctx, type Difficulty, type GameDef } from './common.ts';
+import { clamp01, formatKm, remember, type Ctx, type Difficulty, type GameDef } from './common.ts';
 
 /** How many territories lie between the two ends. */
 const BETWEEN: Record<Difficulty, [number, number]> = { 1: [2, 3], 2: [2, 5], 3: [4, 8] };
@@ -23,17 +23,15 @@ function named(ids: string[], all: Map<string, Territory>, from: string, to: str
 }
 const between = (n: number, ctx: Ctx) => `${n} ${n === 1 ? ctx.region.unit : ctx.region.unitPlural}`;
 
-const pairCache = new WeakMap<Ctx, Map<Difficulty, [string, string][]>>();
 /**
  * Pairs of territories that make a good puzzle. Both ends lie in the region; where that gives too few
  * (South Asia, Central Asia), one end may lie just outside, and as a last resort the longest of the shorter puzzles fill up.
  */
 function endPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
-  let byDifficulty = pairCache.get(ctx);
-  if (!byDifficulty) pairCache.set(ctx, (byDifficulty = new Map()));
-  const known = byDifficulty.get(difficulty);
-  if (known) return known;
+  return remember(ctx, `pairs/${difficulty}`, () => findEndPairs(ctx, difficulty));
+}
 
+function findEndPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
   const [lo, hi] = BETWEEN[difficulty], ENOUGH = 12;
   const inside: [string, string][] = [], outside: [string, string][] = [], short: { pair: [string, string]; steps: number }[] = [];
   const inPool = new Set(ctx.pool.map(t => t.id));
@@ -54,7 +52,6 @@ function endPairs(ctx: Ctx, difficulty: Difficulty): [string, string][] {
   const nearby = outside.map(pair => ({ pair, km: km(pair) })).sort((a, b) => a.km - b.km).slice(0, 30).map(x => x.pair);
   const list = inside.length >= ENOUGH ? inside : [...inside, ...nearby];
   if (list.length < ENOUGH) list.push(...short.sort((a, b) => b.steps - a.steps).slice(0, ENOUGH - list.length).map(x => x.pair));
-  byDifficulty.set(difficulty, list);
   return list;
 }
 
@@ -105,8 +102,6 @@ function bestPath(from: string, to: string, ctx: Ctx): string[] | null {
   return [...layer.values()].sort((a, b) => a.cost - b.cost)[0]?.path ?? null;
 }
 
-/** Borders of an exclave: "straight through the country" would jump over the gap, so no puzzle's best route may use them. */
-const EXCLAVE_BORDERS = new Set(['LTU|RUS', 'POL|RUS', 'AZE|TUR']);
 /** Taken off for each named country the route does not need; otherwise naming half the world would always win. */
 const UNUSED_PENALTY = 0.1;
 
@@ -125,8 +120,6 @@ export const cityPath: GameDef = {
       const [from, to] = rng.shuffle(rng.pick(pairs)).map(cityIn);
       const ids = from && to && shortestRoute(from, to, ctx.borders)?.ids;
       if (!ids || !ids.length || ids.length > hi + 2 || ids.some(id => (ctx.all.get(id)?.tier ?? 9) > knownTier(ctx))) continue;
-      const stops = [from.country, ...ids, to.country];
-      if (stops.some((id, k) => k > 0 && EXCLAVE_BORDERS.has([stops[k - 1]!, id].sort().join('|')))) continue;
       const key = `${from.id}|${to.id}`;
       if (ids.length >= lo) return key;
       if (ids.length > longest) [fallback, longest] = [key, ids.length];
@@ -146,7 +139,10 @@ export const cityPath: GameDef = {
         const ids = a.type === 'path' ? named(a.ids, ctx.countries, from.country, to.country) : null;
         if (!ids) return null;
         const route = shortestRoute(from, to, ctx.borders, ids);
-        if (!route) return { score: 0, detail: 'Not connected' };
+        if (!route) {
+          const touching = connection(ids, from.country, to.country, neighborsIn(ctx.countries)).connected;
+          return { score: 0, detail: touching ? 'Not connected: one of these countries has a part cut off from the rest' : 'Not connected' };
+        }
         const unused = ids.filter(id => !route.ids.includes(id)).length;
         const score = clamp01(1 - 2.5 * (route.lengthKm / best.lengthKm - 1) - UNUSED_PENALTY * unused);
         const detail = `${formatKm(route.lengthKm)}, best is ${formatKm(best.lengthKm)}${unused ? `, ${unused} not needed` : ''}`;

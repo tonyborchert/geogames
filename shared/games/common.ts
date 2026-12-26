@@ -35,6 +35,13 @@ export interface Ctx {
   statDefs: StatDef[];
   /** Rough diameter of the region. */
   sizeKm: number;
+  /** Results worth keeping, shared by all sessions with the same region and tier; so never store what depends on other settings. */
+  memo: Map<string, unknown>;
+}
+
+export function remember<T>(ctx: Ctx, key: string, make: () => T): T {
+  if (!ctx.memo.has(key)) ctx.memo.set(key, make());
+  return ctx.memo.get(key) as T;
 }
 
 /**

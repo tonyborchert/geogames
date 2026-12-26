@@ -1,13 +1,13 @@
 import {
   CORRECT_THRESHOLD, type Answer, type AnswerResult, type City, type GameConfig, type LngLat, type MinigameId, type PlayerInfo,
-  type PlayerState, type Question, type Region, type Reveal, type SessionView, type Territory,
+  type PlayerState, type Question, type Region, type Reveal, type SessionView, type Territory, type Tier,
 } from './types.ts';
 import { parseAnswer } from './answer.ts';
-import { gamesFor } from './config.ts';
+import { DEFAULT_CONFIG, gamesFor } from './config.ts';
 import type { GameData } from './data.ts';
 import { MINIGAMES } from './minigames.ts';
 import { createRng, hashString, type Rng } from './rng.ts';
-import { spreadKm, type Ctx, type Difficulty, type Round } from './games/common.ts';
+import { remember, spreadKm, type Ctx, type Difficulty, type Round } from './games/common.ts';
 import { GAMES } from './games/index.ts';
 import { atPano } from './games/places.ts';
 
@@ -32,7 +32,10 @@ const PANO_TIMEOUT_MS = 8000;
 
 interface Pair { ctx: Ctx; game: MinigameId }
 interface Item extends Pair { key: string }
-type Player = Omit<PlayerState, 'answered'>;
+/** `played`: has given an answer other than a skip. `left`: removed for good, kept only for the score table. */
+interface Player extends Omit<PlayerState, 'answered'> { played: boolean; left: boolean }
+/** How many players who left stay in the score table. */
+const MAX_DEPARTED = 20;
 
 export class GameSession {
   onChange: (() => void) | null = null;
@@ -79,11 +82,11 @@ export class GameSession {
     this.phase = 'loading';
     this.error = undefined;
     try {
-      const pairs = await this.prepare();
+      const { pairs, items } = await this.prepare(gen);
       if (gen !== this.generation) return;
       if (!pairs.length) throw new Error('None of the chosen games can be played in the chosen regions.');
       this.pairs = pairs;
-      if (this.config.mode === 'learn') this.buildLearnQueue();
+      this.learn = { queue: this.rng.shuffle(items), current: null, total: items.length, mastered: 0, missed: new Set() };
     } catch (e) {
       if (gen === this.generation) this.fail(e);
       return;
@@ -92,7 +95,7 @@ export class GameSession {
   }
 
   submit(playerId: string, answer: Answer): void {
-    this.settle();
+    if (this.settle()) return; // too late; a listener may even have moved on to the next question
     const p = this.player(playerId);
     if (this.phase !== 'question' || !p || !this.round || this.answers.has(playerId)) return;
     const clean = parseAnswer(answer);
@@ -100,12 +103,14 @@ export class GameSession {
     const grade = clean.type === 'skip' ? { score: 0, detail: 'Skipped' } : this.round.grade(clean);
     if (!grade) return;
     this.answers.set(playerId, { answer: clean, ...grade, correct: grade.score >= CORRECT_THRESHOLD });
+    if (clean.type !== 'skip') p.played = true;
     const solved = this.config.mode !== 'versus' && grade.score >= SOLVED;
     if (solved || this.allAnswered()) this.finishRound();
     this.emit();
   }
 
   next(playerId: string): void {
+    if (this.settle()) return; // the answer has only just appeared
     const p = this.player(playerId);
     if (this.phase !== 'reveal' || !p?.connected || p.ready) return;
     p.ready = true;
@@ -120,22 +125,41 @@ export class GameSession {
   }
 
   addPlayer(p: PlayerInfo): void {
-    if (this.player(p.id)) this.setConnected(p.id, true);
-    else { this.join(p); this.emit(); }
+    this.settle();
+    const known = this.player(p.id);
+    if (!known) { this.join(p); this.emit(); return; }
+    known.left = false;
+    this.setConnected(p.id, true);
+  }
+
+  /**
+   * Someone left for good. Whoever has answered something stays in the score table (the best MAX_DEPARTED of them),
+   * everybody else disappears. addPlayer with the same id brings a kept player back.
+   */
+  removePlayer(playerId: string): void {
+    this.settle();
+    const p = this.player(playerId);
+    if (!p || p.left) return;
+    p.connected = false;
+    p.left = true;
+    if (!p.played) this.drop(p);
+    const departed = this.players.filter(x => x.left);
+    if (departed.length > MAX_DEPARTED) this.drop(departed.reduce((low, x) => (x.score < low.score ? x : low)));
+    this.afterLeaving();
+    this.emit();
   }
 
   setConnected(playerId: string, on: boolean): void {
     this.settle();
     const p = this.player(playerId);
-    if (!p || p.connected === on) return;
+    if (!p || p.left || p.connected === on) return;
     p.connected = on;
-    if (!on && this.phase === 'question' && this.allAnswered()) this.finishRound();
-    if (!on) this.advanceIfReady();
+    if (!on) this.afterLeaving();
     this.emit();
   }
 
   tick(): void {
-    if (this.settle()) this.emit();
+    this.settle();
     if (this.pano && this.deps.now() - this.pano.since >= PANO_TIMEOUT_MS) this.pano.giveUp();
   }
 
@@ -155,7 +179,7 @@ export class GameSession {
       ...(shown && this.question && { question: this.question }),
       msLeft: this.phase === 'question' && this.deadline !== null ? Math.max(0, this.deadline - now) : null,
       ...(this.phase === 'reveal' && this.reveal && { reveal: this.reveal }),
-      players: this.players.map(p => ({ ...p, answered: shown && this.answers.has(p.id) })),
+      players: this.players.map(({ played: _, left: __, ...p }) => ({ ...p, answered: shown && this.answers.has(p.id) })),
       ...(mode === 'survival' && {
         energy: { value: this.energyNow(now), max: ENERGY.max, drainPerSec: this.drainPerSec(), lastDelta: this.lastDelta },
       }),
@@ -177,7 +201,22 @@ export class GameSession {
     if (this.player(p.id)) return;
     const { id, name, color, avatar } = p;
     // Someone joining during a reveal has nothing to read, so nobody waits for them.
-    this.players.push({ id, name, color, ...(avatar && { avatar }), connected: true, score: 0, correct: 0, ready: this.phase === 'reveal', wins: 0 });
+    this.players.push({ id, name, color, ...(avatar && { avatar }), connected: true, score: 0, correct: 0, ready: this.phase === 'reveal', wins: 0, played: false, left: false });
+  }
+
+  private drop(p: Player) {
+    this.players = this.players.filter(x => x !== p);
+    this.answers.delete(p.id);
+    if (this.reveal) {
+      const { [p.id]: _, ...results } = this.reveal.results;
+      this.reveal = { ...this.reveal, results };
+    }
+  }
+
+  /** The others may have been waiting for whoever just left. */
+  private afterLeaving() {
+    if (this.phase === 'question' && this.allAnswered()) this.finishRound();
+    else this.advanceIfReady();
   }
 
   private allAnswered() {
@@ -205,14 +244,16 @@ export class GameSession {
     return Math.max(0, this.energy - (Math.max(0, until - this.energyAt) / 1000) * this.drainPerSec());
   }
 
-  /** Applies everything time alone decides. Returns whether the phase changed. */
+  /** Applies everything time alone decides, and tells the listener if that ended the question. Returns whether it did. */
   private settle(): boolean {
     if (this.phase !== 'question') return false;
     const now = this.deps.now();
     const timeUp = this.deadline !== null && now >= this.deadline;
     const drained = this.config.mode === 'survival' && this.energyNow(now) <= 0;
-    if (timeUp || drained) this.finishRound();
-    return timeUp || drained;
+    if (!timeUp && !drained) return false;
+    this.finishRound();
+    this.emit();
+    return true;
   }
 
   // ───────────── Rounds ─────────────
@@ -363,20 +404,6 @@ export class GameSession {
     return key;
   }
 
-  private buildLearnQueue() {
-    const { difficulty, tier } = this.config;
-    const seen = new Set<string>(), items: Item[] = [];
-    for (const { ctx, game } of this.pairs) {
-      for (const key of learnDeck(ctx, game, difficulty, tier)) {
-        // Overlapping regions share items; asking each once is enough.
-        if (seen.has(`${game}:${key}`)) continue;
-        seen.add(`${game}:${key}`);
-        items.push({ ctx, game, key });
-      }
-    }
-    this.learn = { queue: this.rng.shuffle(items), current: null, total: items.length, mastered: 0, missed: new Set() };
-  }
-
   /** Swaps a satellite drop for a panorama if one is found nearby; keeps the satellite view on any problem. */
   private async findPano(made: { item: Item; round: Round }, gen: number): Promise<{ item: Item; round: Round }> {
     const timeout = new Promise<null>(resolve => { this.pano = { since: this.deps.now(), giveUp: () => resolve(null) }; });
@@ -399,23 +426,85 @@ export class GameSession {
     return found ?? made;
   }
 
-  private async prepare(): Promise<Pair[]> {
-    const { data } = this.deps, { config } = this;
-    const [world, cities, borders] = await Promise.all([data.world(), data.cities(), data.borders()]);
+  /** What can be asked: playable pairs and, for learn mode, every item. Stops early, with nothing, once outdated. */
+  private async prepare(gen: number): Promise<{ pairs: Pair[]; items: Item[] }> {
+    const { data } = this.deps, { config } = this, { tier, difficulty } = config;
+    const pairs: Pair[] = [], items: Item[] = [], seen = new Set<string>();
+    const world = await data.world();
     const regions = config.regions.map(id => world.regions.find(r => r.id === id)).filter(r => r !== undefined);
-    const shared = {
-      config, allCities: cities, borders, statDefs: world.statDefs,
-      countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(cities.map(c => [c.id, c])),
-    };
-    const contexts = await Promise.all(regions.map(async region =>
-      buildCtx(region, shared, region.kind === 'country' ? (await data.sub(region.country!)).territories : world.countries)));
-    return contexts.flatMap(ctx => gamesFor(config, ctx.region.id).filter(game => isPlayable(ctx, game, config.difficulty)).map(game => ({ ctx, game })));
+    // All downloads at once; the work after them one region at a time.
+    await Promise.all([data.cities(), data.borders(), ...regions.filter(r => r.kind === 'country').map(r => data.sub(r.country!))]);
+    const breathe = pacer();
+    for (const region of regions) {
+      await breathe();
+      const ctx: Ctx = { ...await regionCtx(data, region, tier), config };
+      for (const game of gamesFor(config, region.id)) {
+        await breathe();
+        if (gen !== this.generation) return { pairs: [], items: [] };
+        // City choice is the only option that changes which items there are.
+        const key = `${game}/${difficulty}/${config.options.cities}`;
+        if (!remember(ctx, `playable/${key}`, () => isPlayable(ctx, game, difficulty))) continue;
+        pairs.push({ ctx, game });
+        if (config.mode !== 'learn') continue;
+        await breathe();
+        for (const item of remember(ctx, `deck/${key}`, () => learnDeck(ctx, game, difficulty, tier))) {
+          // Overlapping regions share items; asking each once is enough.
+          if (seen.has(`${game}:${item}`)) continue;
+          seen.add(`${game}:${item}`);
+          items.push({ ctx, game, key: item });
+        }
+      }
+    }
+    return { pairs, items };
   }
 
   private emit() { this.onChange?.(); }
 }
 
 // ───────────── Regions and decks ─────────────
+
+/**
+ * Lets other work run whenever this has kept the thread for a few milliseconds. Real time, not deps.now(): this is about
+ * the computer, not the game.
+ */
+function pacer(): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < 10) return;
+    await new Promise(resolve => { setTimeout(resolve, 0); });
+    since = performance.now();
+  };
+}
+
+type RegionCtx = Omit<Ctx, 'config'>;
+/** Prepared work, kept as long as the data it comes from, so that only the first game with a region pays for it. */
+const prepared = new WeakMap<GameData, Map<string, Promise<unknown>>>();
+
+function cached<T>(data: GameData, key: string, make: () => Promise<T>): Promise<T> {
+  let map = prepared.get(data);
+  if (!map) prepared.set(data, (map = new Map()));
+  let p = map.get(key) as Promise<T> | undefined;
+  if (!p) {
+    map.set(key, (p = make()));
+    p.catch(() => map.delete(key));
+  }
+  return p;
+}
+
+const sharedCtx = (data: GameData) => cached(data, 'shared', async () => {
+  const [world, allCities, borders] = await Promise.all([data.world(), data.cities(), data.borders()]);
+  return {
+    allCities, borders, statDefs: world.statDefs,
+    countries: new Map(world.countries.map(t => [t.id, t])), cityById: new Map(allCities.map(c => [c.id, c])),
+  };
+});
+
+const regionCtx = (data: GameData, region: Region, tier: Tier): Promise<RegionCtx> => cached(data, `${region.id}/${tier}`, async () => {
+  const shared = { ...await sharedCtx(data), config: { ...DEFAULT_CONFIG, tier } };
+  const territories = region.kind === 'country' ? (await data.sub(region.country!)).territories : (await data.world()).countries;
+  const { config: _, ...ctx } = buildCtx(region, shared, territories);
+  return ctx;
+});
 
 type Shared = Pick<Ctx, 'config' | 'allCities' | 'borders' | 'statDefs' | 'countries' | 'cityById'>;
 
@@ -424,7 +513,7 @@ export function buildCtx(region: Region, shared: Shared, territories: Territory[
   const ids = new Set(pool.map(t => t.id));
   const cities = shared.allCities.filter(c => (region.kind === 'country' ? c.country === region.country : ids.has(c.country)) && onThisSide(c, region.id));
   const places = cities.length >= 5 ? cities.map(c => c.at) : pool.map(t => t.center);
-  return { ...shared, region, pool, all: new Map(territories.map(t => [t.id, t])), cities, sizeKm: spreadKm(places) };
+  return { ...shared, region, pool, all: new Map(territories.map(t => [t.id, t])), cities, sizeKm: spreadKm(places), memo: new Map() };
 }
 
 /** Russia is listed under Europe and Asia, but each of its cities is only in one of them. */

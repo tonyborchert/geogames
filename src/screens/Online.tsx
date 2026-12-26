@@ -21,7 +21,9 @@ export function Online() {
   return (
     <Page title="Play online">
       <main className="narrow stack">
-        {server.source === 'link' && <p className="notice">This link connects you to the server <b className="num">{new URL(server.url).host}</b>. Go on only if you trust who sent it.</p>}
+        {server.foreign && (server.source === 'link'
+          ? <p className="notice">This link connects you to the server <b className="num">{new URL(server.url).host}</b>. Go on only if you trust who sent it.</p>
+          : <p className="notice">You are still using the server <b className="num">{new URL(server.url).host}</b> from an earlier visit. You can forget it in the settings.</p>)}
         <div className="panel">
           <label className="label" htmlFor="o-name">Your name</label>
           <input id="o-name" className="field" maxLength={24} value={name} placeholder="Player" onChange={(e) => setName(e.target.value)} />

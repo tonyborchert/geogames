@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createLocalGame } from '../src/net/local.ts';
 import { GameData } from '../shared/data.ts';
 import { ENERGY, GameSession, type SessionDeps } from '../shared/session.ts';
 import { MINIGAME_IDS, type Answer, type GameConfig, type GameMode, type MinigameId, type SessionView } from '../shared/types.ts';
@@ -47,9 +48,55 @@ describe('round flow', () => {
     expect(s.view().msLeft).toBe(1);
     time.add(1);
     s.submit('p1', solve(s)); // too late, even before a tick
+    expect(changed).toHaveBeenCalledTimes(1);
     expect(s.view().phase).toBe('reveal');
     expect(s.view().reveal!.results.p1).toMatchObject({ score: 0, detail: 'No answer' });
     expect(s.view().players[0]!.answered).toBe(false);
+  });
+
+  it('whatever notices that time is up tells the listener', async () => {
+    const late: Record<string, (s: GameSession) => void> = {
+      submit: s => s.submit('p1', skip), 'submit by a stranger': s => s.submit('nobody', skip), next: s => s.next('p1'), tick: s => s.tick(),
+      'setConnected, nothing to change': s => s.setConnected('p1', true), setConnected: s => s.setConnected('p2', false),
+      'addPlayer, known': s => s.addPlayer(players(1)[0]!), addPlayer: s => s.addPlayer({ id: 'x', name: 'X', color: '#000' }),
+      'removePlayer, unknown': s => s.removePlayer('nobody'), removePlayer: s => s.removePlayer('p2'), finish: s => s.finish(),
+    };
+    for (const [name, act] of Object.entries(late)) for (const mode of ['versus', 'survival'] as const) {
+      const { s, time } = await game({ ...flags, mode, timeLimit: 10 }, 2);
+      let heard = s.view().phase;
+      s.onChange = () => { heard = s.view().phase; };
+      time.add(10001);
+      act(s);
+      expect(s.view().phase, name).toBe(name === 'finish' ? 'finished' : 'reveal');
+      expect(heard, name).toBe(s.view().phase);
+    }
+  });
+
+  it('a late answer never lands on the question a listener moved on to', async () => {
+    const { s, time } = await game({ ...flags, mode: 'versus', timeLimit: 10 });
+    s.onChange = () => { if (s.view().phase === 'reveal') s.next('p1'); };
+    time.add(10001);
+    s.submit('p1', skip);
+    expect(s.view()).toMatchObject({ phase: 'question', round: 2, players: [{ answered: false }] });
+  });
+
+  it('pass and play: the last player running out of time ends the round', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+    try {
+      const g = createLocalGame(config({ ...flags, mode: 'versus', timeLimit: 3 }), ['Anna', 'Ben'], fixtureData());
+      await vi.waitFor(() => expect(g.getView()!.phase).toBe('question'));
+      g.beginTurn(); g.submit(skip);
+      await vi.advanceTimersByTimeAsync(50);
+      g.beginTurn();
+      expect(g.turn!.name).toBe('Ben');
+      await vi.advanceTimersByTimeAsync(3400);
+      expect(g.getView()!.phase).toBe('reveal');
+      expect(g.turn).toBeNull();
+      g.next();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(g.getView()).toMatchObject({ phase: 'question', round: 2 });
+      g.dispose();
+    } finally { vi.useRealTimers(); }
   });
 
   it('team modes: one right answer ends the round, best answer counts', async () => {
@@ -118,6 +165,40 @@ describe('players', () => {
     s.addPlayer({ id: 'x', name: 'X', color: '#000' });
     s.next('p1');
     expect(s.view()).toMatchObject({ phase: 'question', round: 2 });
+  });
+});
+
+describe('leaving for good', () => {
+  it('drops those who never answered, keeps scores, and stops waiting', async () => {
+    const { s } = await game({ ...flags, mode: 'versus' }, 3);
+    s.submit('p1', solve(s)); s.submit('p2', skip);
+    s.removePlayer('p3');
+    expect(s.view().phase).toBe('reveal');
+    s.removePlayer('p2');
+    expect(s.view().players.map(p => p.id)).toEqual(['p1']);
+    expect(Object.keys(s.view().reveal!.results)).toEqual(['p1']);
+    s.addPlayer({ id: 'p4', name: 'New', color: '#000' });
+    s.removePlayer('p1');
+    expect(s.view()).toMatchObject({ phase: 'question', round: 2 });
+    expect(s.view().players).toMatchObject([{ id: 'p1', connected: false, score: 1000 }, { id: 'p4' }]);
+    expect(Object.keys(s.view().players[0]!)).not.toContain('played');
+    s.setConnected('p1', true);
+    expect(s.view().players[0]!.connected).toBe(false);
+    s.addPlayer({ id: 'p1', name: 'Player 1', color: '#fff' });
+    expect(s.view().players[0]).toMatchObject({ connected: true, score: 1000 });
+  });
+  it('the table stays small however many come and go', async () => {
+    const { s } = await game({ ...flags, mode: 'versus' });
+    for (let i = 0; i < 500; i++) {
+      s.addPlayer({ id: `x${i}`, name: 'X', color: '#000' });
+      if (i % 2) s.submit(`x${i}`, i === 101 ? solve(s) : { type: 'text', text: 'Atlantis' });
+      s.removePlayer(`x${i}`);
+    }
+    s.submit('p1', skip);
+    const { players: left, reveal } = s.view();
+    expect(left.length).toBeLessThanOrEqual(21);
+    expect(Object.keys(reveal!.results).length).toBe(left.length);
+    expect(left[0]!.id).toBe('p1');
   });
 });
 
@@ -202,6 +283,16 @@ describe('loading and errors', () => {
   it('unknown regions and impossible games are errors, not crashes', async () => {
     expect((await game({ regions: ['atlantis'] })).s.view().phase).toBe('error');
     expect((await game({ regions: ['DEU'], minigames: ['city-path', 'flag-name'] })).s.view().phase).toBe('error');
+  });
+  it('finishing at any point of a long start stays finished', async () => {
+    for (let wait = 0; wait < 30; wait++) {
+      const s = new GameSession(config({ mode: 'learn' }), players(1), { data: fixtureData(), now: () => 0, seed: 1 });
+      const started = s.start();
+      for (let i = 0; i < wait; i++) await null;
+      s.finish();
+      await started;
+      expect(s.view().phase).toBe('finished');
+    }
   });
   it('finishing while loading stays finished', async () => {
     const time = clock();

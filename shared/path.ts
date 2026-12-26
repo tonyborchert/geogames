@@ -1,4 +1,5 @@
 import type { BorderPoints, LngLat } from './types.ts';
+import { landmassOf } from './landmass.ts';
 import { greatCirclePath, toVec, vecKm, type Vec3 } from './geo.ts';
 
 type NeighborsOf = (id: string) => readonly string[];
@@ -48,22 +49,34 @@ export function stepsFrom(from: string, neighborsOf: NeighborsOf): Map<string, n
   return steps;
 }
 
-interface BorderNode { a: string; b: string; at: LngLat; v: Vec3 }
-const graphs = new WeakMap<BorderPoints, { nodes: BorderNode[]; byCountry: Map<string, number[]> }>();
+/** `landA` and `landB`: the landmass on either side, see landmassOf. */
+interface BorderNode { a: string; b: string; landA: string; landB: string; at: LngLat; v: Vec3 }
+const graphs = new WeakMap<BorderPoints, { nodes: BorderNode[]; byLand: Map<string, number[]>; mainlandOf(land: string): string }>();
 
 function graphOf(borders: BorderPoints) {
   let g = graphs.get(borders);
   if (!g) {
-    g = { nodes: [], byCountry: new Map() };
+    // Union-find: landmasses with the same root are joined over land somehow.
+    const root = new Map<string, string>();
+    const mainlandOf = (land: string): string => {
+      const up = root.get(land) ?? land;
+      if (up === land) return land;
+      const top = mainlandOf(up);
+      root.set(land, top);
+      return top;
+    };
+    g = { nodes: [], byLand: new Map(), mainlandOf };
     for (const [key, points] of Object.entries(borders)) {
       const [a, b] = key.split('|') as [string, string];
       for (const at of points) {
-        for (const c of [a, b]) {
-          const list = g.byCountry.get(c);
+        const landA = landmassOf(a, at), landB = landmassOf(b, at);
+        root.set(mainlandOf(landA), mainlandOf(landB));
+        for (const land of [landA, landB]) {
+          const list = g.byLand.get(land);
           if (list) list.push(g.nodes.length);
-          else g.byCountry.set(c, [g.nodes.length]);
+          else g.byLand.set(land, [g.nodes.length]);
         }
-        g.nodes.push({ a, b, at, v: toVec(at) });
+        g.nodes.push({ a, b, landA, landB, at, v: toVec(at) });
       }
     }
     graphs.set(borders, g);
@@ -85,6 +98,7 @@ const CROSSING_KM = 0.01;
 
 /**
  * Shortest route over land that bends only at sampled border points, straight inside each country.
+ * A country in several parts (Russia and Kaliningrad) can only be crossed within one of them.
  * `allowed` limits which countries may be crossed (both ends always may); null when there is no route.
  */
 export function shortestRoute(from: RouteEnd, to: RouteEnd, borders: BorderPoints, allowed?: Iterable<string>): Route | null {
@@ -96,9 +110,12 @@ export function shortestRoute(from: RouteEnd, to: RouteEnd, borders: BorderPoint
     for (let i = 1; i < vecs.length; i++) lengthKm += vecKm(vecs[i - 1]!, vecs[i]!);
     return { ids, lengthKm, line: greatCirclePath(points) };
   };
-  if (from.country === to.country) return finish([], []);
+  const startLand = landmassOf(from.country, from.at), goalLand = landmassOf(to.country, to.at);
+  if (startLand === goalLand) return finish([], []);
 
-  const { nodes, byCountry } = graphOf(borders);
+  const { nodes, byLand, mainlandOf } = graphOf(borders);
+  // Searching the whole of Eurasia only to find that Papua is an island takes long.
+  if (mainlandOf(startLand) !== mainlandOf(goalLand)) return null;
   const open = allowed ? new Set(allowed).add(from.country).add(to.country) : null;
   // A*: node index = border point, GOAL = destination. The straight distance to the goal never overestimates.
   const GOAL = nodes.length;
@@ -112,16 +129,16 @@ export function shortestRoute(from: RouteEnd, to: RouteEnd, borders: BorderPoint
     cost[i] = g; prev[i] = back; via[i] = country;
     heap.push(i, i === GOAL ? g : g + vecKm(nodes[i]!.v, goal));
   };
-  const expand = (v: Vec3, country: string, g: number, back: number) => {
-    if (country === to.country) relax(GOAL, country, g + vecKm(v, goal), back);
-    for (const i of byCountry.get(country) ?? []) {
+  const expand = (v: Vec3, country: string, land: string, g: number, back: number) => {
+    if (land === goalLand) relax(GOAL, country, g + vecKm(v, goal), back);
+    for (const i of byLand.get(land) ?? []) {
       if (done[i]) continue;
       const n = nodes[i]!;
       if (open && !open.has(n.a === country ? n.b : n.a)) continue;
       relax(i, country, g + vecKm(v, n.v) + CROSSING_KM, back);
     }
   };
-  expand(start, from.country, 0, -1);
+  expand(start, from.country, startLand, 0, -1);
   for (let i = heap.pop(); i >= 0; i = heap.pop()) {
     if (done[i]) continue;
     done[i] = 1;
@@ -134,7 +151,8 @@ export function shortestRoute(from: RouteEnd, to: RouteEnd, borders: BorderPoint
       return finish(path, ids);
     }
     const n = nodes[i]!;
-    expand(n.v, via[i] === n.a ? n.b : n.a, cost[i]!, i);
+    if (via[i] === n.a) expand(n.v, n.b, n.landB, cost[i]!, i);
+    else expand(n.v, n.a, n.landA, cost[i]!, i);
   }
   return null;
 }

@@ -52,7 +52,7 @@ export function Duel() {
             {server && <button className="btn" onClick={() => { remember(); join({ name: playerName() || a || 'Player 1' }, config).catch((e: Error) => setError(e.message)); }}>Play online</button>}
             <button className="btn primary big" onClick={() => { remember(); play(config, [a || 'Player 1', b || 'Player 2']); }}>Start</button>
           </div>
-          {server?.source === 'link' && <p className="hint">Online play uses the server <span className="num">{new URL(server.url).host}</span> from the link you opened.</p>}
+          {server?.foreign && <p className="hint">Online play uses the server <span className="num">{new URL(server.url).host}</span> {server.source === 'link' ? 'from the link you opened' : 'from an earlier visit'}.</p>}
           {error && <p className="stop" role="alert">{error}</p>}
         </aside>
       </div>

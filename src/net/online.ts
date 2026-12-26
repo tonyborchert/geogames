@@ -7,10 +7,11 @@
  *   conn.client                                                 // GameClient; its view is null while in the lobby
  *
  * A dropped connection resumes by itself (state 'reconnecting'), also after a page reload: see resumable().
+ * Settings, answers and the last of start/finish/toLobby given in the meantime are delivered then.
  * state 'closed' is final; `closedReason` says why. Make a new RoomConnection after that.
  */
 import { PROTOCOL_VERSION, type Answer, type ClientMsg, type GameClient, type GameConfig, type RoomView, type ServerMsg, type SessionView } from '@shared/types';
-import { normalizeServerUrl, socketUrl } from './serverUrl';
+import { normalizeServerUrl, rememberJoined, socketUrl } from './serverUrl';
 import { session } from './store';
 
 export { probeServer } from './serverUrl';
@@ -82,7 +83,11 @@ export class RoomConnection {
   private retry: ReturnType<typeof setTimeout> | undefined;
   private guard: ReturnType<typeof setTimeout> | undefined;
   private pinger: ReturnType<typeof setInterval> | undefined;
-  private pendingConfig: { config: GameConfig; timer: ReturnType<typeof setTimeout> } | null = null;
+  private pendingConfig: GameConfig | null = null;
+  private configTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Sent, but the server has not reacted yet: goes out again if the connection breaks now. */
+  private sentConfig: GameConfig | null = null;
+  private pendingCommand: 'start' | 'finish' | 'lobby' | null = null;
   /** Kept until the server shows it arrived, so an answer given while offline is not lost. */
   private pendingAnswer: { questionId: string; answer: Answer } | null = null;
 
@@ -102,7 +107,7 @@ export class RoomConnection {
         this.send({ t: 'answer', ...this.pendingAnswer });
       },
       next: () => this.send({ t: 'next' }),
-      finish: () => this.send({ t: 'finish' }),
+      finish: () => this.finish(),
       dispose: () => this.leave(),
     };
   }
@@ -143,15 +148,16 @@ export class RoomConnection {
 
   /** Host. Several quick changes are sent as one. */
   setConfig(config: GameConfig): void {
-    if (this.pendingConfig) clearTimeout(this.pendingConfig.timer);
-    this.pendingConfig = { config, timer: setTimeout(() => this.flushConfig(), 150) };
+    this.pendingConfig = config;
+    clearTimeout(this.configTimer);
+    this.configTimer = setTimeout(() => this.flushConfig(), 150);
   }
   /** Host. Also works from the results screen, as a rematch. */
-  start(): void { this.flushConfig(); this.send({ t: 'start' }); }
+  start(): void { this.command('start'); }
   /** Host. Ends the running game and shows the results. */
-  finish(): void { this.send({ t: 'finish' }); }
+  finish(): void { this.command('finish'); }
   /** Host. Takes everybody back to the lobby. */
-  toLobby(): void { this.send({ t: 'lobby' }); }
+  toLobby(): void { this.command('lobby'); }
   /** Gives up the seat and closes. */
   leave(): void {
     if (this.state === 'closed') return;
@@ -163,16 +169,39 @@ export class RoomConnection {
   disconnect(): void { this.end('left'); }
 
   private flushConfig(): void {
-    if (!this.pendingConfig) return;
-    clearTimeout(this.pendingConfig.timer);
-    this.send({ t: 'config', config: this.pendingConfig.config });
+    if (!this.pendingConfig || !this.canSend()) return;
+    clearTimeout(this.configTimer);
+    this.send({ t: 'config', config: this.pendingConfig });
+    this.sentConfig = this.pendingConfig;
     this.pendingConfig = null;
   }
+
+  private command(t: 'start' | 'finish' | 'lobby'): void {
+    if (this.state === 'closed') return;
+    if (!this.canSend()) { this.pendingCommand = t; return; }
+    this.flushConfig();
+    this.send({ t });
+  }
+
+  /** What the host did while the connection was gone. */
+  private deliverPending(): void {
+    const command = this.pendingCommand;
+    this.pendingCommand = null;
+    if (this.isHost) {
+      this.flushConfig();
+      if (command) this.command(command);
+    } else if (command || this.pendingConfig) {
+      this.pendingConfig = null;
+      this.emit('error', { code: 'not-host', message: 'You were away for too long, so somebody else is the host now.' });
+    }
+  }
+
+  private canSend(): boolean { return this.ws?.readyState === WebSocket.OPEN && this.state === 'online'; }
 
   private answered(): boolean { return this.view?.players.find((p) => p.id === this.meId)?.answered ?? false; }
 
   private send(msg: ClientMsg): void {
-    if (this.ws?.readyState === WebSocket.OPEN && (this.state === 'online' || msg.t === 'join')) this.ws.send(JSON.stringify(msg));
+    if (msg.t === 'join' ? this.ws?.readyState === WebSocket.OPEN : this.canSend()) this.ws!.send(JSON.stringify(msg));
   }
 
   private open(): void {
@@ -227,10 +256,13 @@ export class RoomConnection {
         }, PING_MS);
         this.setState('online');
         this.emit('room', msg.room);
+        if (this.waiting) rememberJoined(this.url);
         this.waiting?.ok(msg.room);
         this.waiting = null;
+        this.deliverPending();
         return;
       case 'room':
+        this.sentConfig = null;
         this.room = msg.room;
         this.emit('room', msg.room);
         return this.changed();
@@ -248,6 +280,7 @@ export class RoomConnection {
       }
       case 'error':
         if (this.state !== 'online' && (FATAL.includes(msg.code) || this.waiting)) return this.end(msg.code, msg.message);
+        this.sentConfig = null;
         this.emit('error', { code: msg.code, message: msg.message });
         return;
       case 'pong': return;
@@ -260,6 +293,8 @@ export class RoomConnection {
     if (this.state === 'closed') return;
     if (this.waiting || ++this.tries > MAX_TRIES) return this.end('unreachable', 'The server does not answer.');
     this.resend = true;
+    this.pendingConfig ??= this.sentConfig;
+    this.sentConfig = null;
     this.setState('reconnecting');
     const wait = Math.min(10_000, 400 * 2 ** (this.tries - 1)) * (0.7 + Math.random() * 0.6);
     this.retry = setTimeout(() => this.open(), wait);
@@ -284,7 +319,7 @@ export class RoomConnection {
     const ws = this.ws;
     this.stopSocket();
     ws?.close();
-    if (this.pendingConfig) clearTimeout(this.pendingConfig.timer);
+    clearTimeout(this.configTimer);
     window.removeEventListener('online', this.hurry);
     document.removeEventListener('visibilitychange', this.hurry);
     if (reason === 'no-room' || reason === 'idle') session.set(savedKey(this.url), null);
