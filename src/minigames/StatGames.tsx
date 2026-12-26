@@ -231,9 +231,10 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
       <p className="sr-only" role="status">{news}</p>
     </div>
   );
-  // The cards themselves are the solution; the headline only says how good it was. With several players each has their own line for that.
+  // The cards themselves are the solution, so for one player the headline says how good it was. Several players each have their own line for that; there it names the places.
   const alone = mine && view.players.length === 1, hits = right && mine ? q.rows.filter((r) => mine[r.rowId] === right[r.rowId]).length : 0;
-  const solution = right && <>{alone ? <span className="num">{hits} of {q.rows.length}</span> : 'Which is which?'}<span className="sr-only"> {q.rows.map((r) => name(right[r.rowId]!)).join(', ')}</span></>;
+  const all = right ? q.rows.map((r) => name(right[r.rowId]!)).join(', ') : '';
+  const solution = right && (alone ? <><span className="num">{hits} of {q.rows.length}</span><span className="sr-only"> {all}</span></> : <span className={all.length > 30 ? 'st-long' : ''}>{all}</span>);
   return <Card wide ask="Which is which?" solution={solution} told={alone ? () => null : undefined} thing={thing} answer={done ? { ready: true, send } : undefined} />;
 }
 

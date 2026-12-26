@@ -122,8 +122,9 @@ describe('Match up', () => {
     expect(document.querySelector('.gg-results')).toBeNull();
   });
   it('blames nobody when several take turns on one device', () => {
-    render(play(match, { solution: { type: 'match', assign: { r1: 'AAA', r2: 'BBB', r3: 'CCC' } }, results: { me: result({ answer: { type: 'match', assign: { r1: 'BBB' } }, score: 0, correct: false, detail: '0 of 3 right' }) } } as unknown as Reveal, { shared: true }));
+    render(play(match, { solution: { type: 'match', assign: { r1: 'AAA', r2: 'BBB', r3: 'CCC' } }, results: { me: result({ answer: { type: 'match', assign: { r1: 'BBB' } }, score: 0, correct: false, detail: '0 of 3 right' }) } } as unknown as Reveal, { shared: true }, [player('me'), player('you')]));
     expect(card('Aland').dataset.verdict).toBeUndefined();
+    expect(document.querySelector('.gg-title')!.textContent).toBe('Aland, Bland, Cland');
   });
 });
 
