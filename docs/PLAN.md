@@ -1,0 +1,115 @@
+# GeoGames: design and build plan
+
+Eleven geography minigames on one 3D globe, sampled from whatever regions and games the player allows.
+Runs on GitHub Pages alone; online play appears only when a game server answers. Also runs as a Discord Activity.
+
+`shared/types.ts` is the contract. This file explains behaviour. If they disagree, the types win.
+
+## Modes
+| Mode | Clock | Ends | Together |
+|---|---|---|---|
+| survival | per-question timer, energy drains | energy reaches 0 | team shares energy; best answer of the round counts |
+| casual | none | when the player finishes it | same |
+| versus | per-question timer (or none) | after `rounds` | everyone answers the same question, highest total wins |
+| learn | none | never by failure: every item is asked, misses come back until mastered | same |
+
+Solo versus is allowed (a scored run of N rounds). "Quick duel" = versus, 10 rounds, one minigame.
+
+**Survival.** Energy 100, max 100. Drain starts at 1.0/s and grows 6 % per round, up to 5/s. After a round: `+30*score` when correct (score >= 0.5), `-15` when not. Energy <= 0 ends the game. Difficulty ramps: every 6 rounds the effective difficulty goes up by one (max 3); the tier stays at the configured one. Energy drains only during 'question'.
+
+**Round flow.** loading → question → reveal → question … → finished. Reveal starts when all connected players answered, or time runs out, or (team modes) someone scores >= 0.95. Skip counts as an answer with score 0. After the reveal, `next()` from all connected players advances; online a 12 s auto-advance backs that up.
+
+**Sampling.** Each round picks uniformly among allowed (region, minigame) pairs that are playable with the data, then an item, avoiding recent repeats. Everything uses the injected seeded RNG.
+
+## Regions and pools
+Region kind world/area → countries with that region id and `tier <= config.tier`. Kind country → its subdivisions.
+Tier 1 is about 90-110 well-known countries, tier 2 adds every other sovereign state (UN members, Vatican, Palestine, Kosovo, Taiwan), tier 3 adds dependent territories.
+
+Areas: world, europe, north-america, central-america, caribbean, south-america, asia, east-asia, southeast-asia, south-asia, central-asia, middle-east, africa, north-africa, west-africa, central-africa, east-africa, southern-africa, oceania (label "Oceania & Pacific"), pacific-islands.
+Countries: DEU USA FRA ESP CAN MEX GBR ITA BRA ARG AUS IND CHN JPN CHE AUT NLD POL TUR RUS ZAF IDN COL SWE NOR KOR.
+France = 18 regions, Spain = 17 autonomous communities + 2 cities, Italy = 20 regions, UK = 4 countries or ITL1 regions (whichever the source geometry gives cleanly), others first-level.
+
+## Minigames
+| id | What happens | Score (0..1) |
+|---|---|---|
+| streetview | Google Street View if a key is configured, otherwise a satellite drop; click the globe | `exp(-km/s)`, s = 1500 world, scaled by region size |
+| flag-name | flag → name (type, 4 choices, or click on the map) | 1 / 0 |
+| territory-name | highlighted shape → name | 1 / 0 |
+| capital-name | marked capital → city name | 1 / 0 |
+| city-locate | city name → click; difficulty lowers the population floor | `exp(-km/s)`, s = 700 world, scaled by region size |
+| line-city | city + quarter great circle; type any city near the line, at least 500 km from the origin; closest to the line is best | band score |
+| territory-click | name → click it, with or without borders | 1; a miss gives 0 and says what was clicked |
+| country-path | connect two countries by naming countries; nothing but named countries is drawn | `optimal/used`; 0 if not connected |
+| city-path | connect two cities with the shortest route through countries | `clamp(1 - 2.5*(len/best - 1))`; 0 if not connected |
+| stat-guess | guess the figure | ratio error r = max/min: `clamp(1 - ln(r)/ln(4))`; bounded stats (%, years) use absolute error over the pool's spread |
+| stat-match | table of stats, match rows to countries | share of rows correct |
+
+**country-path colours.** Start and end have two colours (yellow, blue). A named country connected (through named countries) to the start or end takes that colour; one connected to neither is grey. When both ends join, the puzzle is solved and submits. No coastline or other borders are ever drawn.
+
+**line-city bands.** 50 km → 1.0, 150 → 0.8, 400 → 0.5, 1000 → 0.2, beyond → 0: each band is wider than the last.
+
+**city-path length.** Shortest polyline from A to B whose bends are border sample points (`borders.json`) between consecutive chosen countries; straight great circles inside a country. Known approximation. The best route is Dijkstra over all countries.
+
+## Modules and ownership
+Only edit files you own. Need a contract change? Report it instead of editing `shared/types.ts`.
+
+| Owner | Files |
+|---|---|
+| data | `scripts/build-data.ts`, `scripts/data/**`, `public/data/**`, `tests/data*.test.ts`, `docs/DATA.md` |
+| engine | `shared/**` except types.ts, `tests/engine*.test.ts`, `tests/shared*.test.ts` |
+| server | `server/**`, `src/net/**`, `scripts/host.ts`, `Dockerfile`, `docs/HOSTING.md`, `docs/DISCORD.md`, `tests/server*.test.ts` |
+| globe | `src/map/**`, `src/minigames/**`, `tests/map*.test.ts*` |
+| shell | `index.html`, `src/main.tsx`, `src/App.tsx`, `src/screens/**`, `src/ui/**`, `tests/ui*.test.ts*` |
+
+### Exports others rely on
+```ts
+// shared/data.ts (engine)
+export type LoadJson = (path: string) => Promise<unknown>;      // path relative to public/data
+export class GameData {                                         // caches everything
+  constructor(load: LoadJson);
+  world(): Promise<WorldData>; sub(alpha3: string): Promise<SubdivisionData>;
+  cities(): Promise<City[]>; borders(): Promise<BorderPoints>;
+  geo(which: 'world' | string /* alpha3 */): Promise<GeoJSON.FeatureCollection>; // topojson decoded, feature.id = Territory.id
+}
+// shared/text.ts:   normalize(s), matchesName(input, names: string[]): boolean (typo tolerant), search<T>(query, items, getNames, limit): T[]
+// shared/geo.ts:    distanceKm, bearing, destination, greatCircle(a, b, n): LngLat[], offLineKm(origin, bearing, lengthKm, p)
+// shared/minigames.ts: MINIGAMES: Record<MinigameId, MinigameMeta>
+// shared/config.ts: DEFAULT_CONFIG, validateConfig(unknown): GameConfig | null (strict, used by the server on untrusted input),
+//                   encodeConfig(c): string (URL safe), decodeConfig(s): GameConfig | null, quickDuel(game, regionId): GameConfig
+// shared/path.ts:   connection(ids, from, to, neighborsOf) → { colorOf(id): 'from'|'to'|'none', connected }, shortestRoute(...)
+// shared/session.ts:
+export interface SessionDeps { data: GameData; now(): number; seed: number; resolvePano?(near: LngLat): Promise<{ pano: string; at: LngLat } | null> }
+export class GameSession {
+  constructor(config: GameConfig, players: PlayerInfo[], deps: SessionDeps);
+  onChange: (() => void) | null;
+  start(): Promise<void>;
+  submit(playerId: string, answer: Answer): void;
+  next(playerId: string): void; finish(): void;
+  addPlayer(p: PlayerInfo): void; setConnected(playerId: string, on: boolean): void;
+  tick(): void;                      // call about 5x per second; handles timeouts and energy using deps.now()
+  view(): SessionView;
+  questionId(): string | null;
+}
+// src/net/local.ts  (server owner): createLocalGame(config, names: string[], data, resolvePano?): GameClient
+// src/net/online.ts (server owner): probeServer(url): Promise<HealthResponse | null>; class RoomConnection { connect, room, client: GameClient, setConfig, start, … }
+// src/net/serverUrl.ts: resolveServerUrl(): string | null   order: ?server= → saved → server.json → same origin
+// src/net/discord.ts: isDiscord(), initDiscord(): Promise<{ instanceId, name, avatar? } | null>
+// src/map/index.ts  (globe): MinigameStage: React component, see below; mapsKey get/set; googlePanoResolver()
+export interface StageProps {
+  view: SessionView; meId: string; data: GameData;
+  onSubmit(a: Answer): void;
+}
+// <MinigameStage> fills its parent (position: absolute; inset: 0). It draws the globe, the prompt card and the answer controls
+// for the current question, and the solution during 'reveal'. It does NOT draw timer, energy, scores, Next or Skip: the shell does.
+// The shell keeps the top 64 px and the bottom-right corner (220 x 64 px) free of stage controls for its HUD.
+```
+
+## Constraints everyone keeps
+- All asset and data URLs are relative (`import.meta.env.BASE_URL` is './'). The page may live at /geogames/, at a server root, or in Discord's sandbox.
+- Discord's CSP blocks third-party hosts. Fonts, flags, data and the MapLibre worker are same-origin files. The only external hosts are Google Maps (never in Discord) and Esri World Imagery (through the `/esri` URL mapping in Discord).
+- Never put the answer in a `Question`. Never render remote strings as HTML.
+- Usable from 360 px wide up; keyboard first for typing games; visible focus; reduced motion respected.
+- Attribution for each data and imagery source is visible in the app.
+
+## Delivery
+CI typechecks, runs unit tests, builds and deploys `dist` to GitHub Pages. E2E runs against the built site in Chrome.

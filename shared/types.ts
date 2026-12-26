@@ -1,0 +1,281 @@
+/**
+ * Contracts shared by the data pipeline, the game engine, the server and the client.
+ * Everything here is JSON-serialisable. Coordinates are always [lng, lat] in degrees; distances are km.
+ */
+export type LngLat = [number, number];
+
+// ───────────────────────── Data files (public/data) ─────────────────────────
+
+/** 1 = well-known countries, 2 = every sovereign country, 3 = dependent / disputed territories too. */
+export type Tier = 1 | 2 | 3;
+
+export type StatId =
+  | 'population' | 'area' | 'density' | 'gdp' | 'gdpPerCapita' | 'lifeExpectancy'
+  | 'birthRate' | 'urban' | 'internet' | 'forest' | 'co2PerCapita' | 'elevationMax';
+
+export interface StatDef { id: StatId; label: string; unit: string; decimals: number; source: string }
+export interface StatValue { value: number; year?: number }
+
+export interface Territory {
+  /** Countries: ISO alpha-3 (Kosovo = XKX). Subdivisions: ISO 3166-2, e.g. "DE-BY". Same id as the topojson feature id. */
+  id: string;
+  kind: 'country' | 'subdivision';
+  /** Alpha-3 of the parent country, for subdivisions. */
+  parent?: string;
+  name: string;
+  /** Alternative accepted names, including German and local ones. */
+  aliases: string[];
+  tier: Tier;
+  /** Region ids this belongs to, always including 'world' for countries. */
+  regions: string[];
+  /** A point inside the largest polygon, for labels and camera. */
+  center: LngLat;
+  /** [west, south, east, north] of the main landmass; west > east when crossing the antimeridian. */
+  bbox: [number, number, number, number];
+  areaKm2: number;
+  capitalId?: string;
+  /** Land neighbours (same kind, same file). Symmetric. */
+  neighbors: string[];
+  /** Path relative to public/data, e.g. "flags/DEU.svg". Absent when no flag exists. */
+  flag?: string;
+  stats: Partial<Record<StatId, StatValue>>;
+}
+
+export interface City {
+  id: string;
+  name: string;
+  aliases: string[];
+  at: LngLat;
+  pop: number;
+  /** Alpha-3 of the country. */
+  country: string;
+  /** Territory id of the subdivision, only for countries that have a subdivision file. */
+  sub?: string;
+  /** Territory ids (country and/or subdivision) this is the capital of. */
+  capitalOf: string[];
+}
+
+export interface Region {
+  id: string;
+  name: string;
+  /** 'world' and 'area' use country territories; 'country' uses that country's subdivisions. */
+  kind: 'world' | 'area' | 'country';
+  /** Alpha-3, for kind 'country'. */
+  country?: string;
+  /** What one unit is called, e.g. "state", "Bundesland", "country". */
+  unit: string;
+  unitPlural: string;
+  /** Initial camera. */
+  center: LngLat;
+  zoom: number;
+}
+
+/** public/data/world.json */
+export interface WorldData { regions: Region[]; statDefs: StatDef[]; countries: Territory[] }
+/** public/data/sub/<ALPHA3>.json */
+export interface SubdivisionData { country: string; territories: Territory[] }
+/** public/data/borders.json — key is the two ids sorted and joined by "|"; points sampled along the shared land border (1..40). */
+export type BorderPoints = Record<string, LngLat[]>;
+/**
+ * public/data/cities.json — City[] sorted by population, descending.
+ * public/data/geo/world.topo.json — TopoJSON, object "territories", feature id = Territory.id (all tiers).
+ * public/data/geo/sub-<ALPHA3>.topo.json — same, for subdivisions.
+ */
+
+// ───────────────────────── Minigames ─────────────────────────
+
+export const MINIGAME_IDS = [
+  'streetview', 'flag-name', 'territory-name', 'capital-name', 'city-locate', 'line-city',
+  'territory-click', 'country-path', 'city-path', 'stat-guess', 'stat-match',
+] as const;
+export type MinigameId = (typeof MINIGAME_IDS)[number];
+
+export interface MinigameMeta {
+  id: MinigameId;
+  name: string;
+  blurb: string;
+  /** Whether it makes sense for the given kind of region; the engine additionally checks the actual data. */
+  regionKinds: Region['kind'][];
+  /** Default seconds per question in timed play. */
+  seconds: number;
+}
+
+export type AnswerMode = 'type' | 'choice' | 'map';
+
+// ───────────────────────── Game configuration ─────────────────────────
+
+/** survival: draining energy, harder over time. casual: no clock, endless. versus: fixed rounds, highest score wins. learn: every item until mastered, repeats misses. */
+export type GameMode = 'survival' | 'casual' | 'versus' | 'learn';
+
+export interface GameConfig {
+  mode: GameMode;
+  /** Region ids. At least one. */
+  regions: string[];
+  /** Games for every region unless overridden. */
+  minigames: MinigameId[];
+  /** Per-region override of `minigames`. */
+  perRegion: Record<string, MinigameId[]>;
+  /** Highest territory tier for world/area regions. */
+  tier: Tier;
+  /** 1 easy (big cities, choices nearby are obvious) … 3 hard. Survival ramps up from here. */
+  difficulty: 1 | 2 | 3;
+  options: {
+    /** How flag-name, territory-name and capital-name are answered ('map' only applies to flag-name; the others fall back to 'type'). */
+    answerMode: AnswerMode;
+    /** Draw borders in territory-click. */
+    borders: boolean;
+    /** city-locate: only capitals, or big cities too. */
+    cities: 'capitals' | 'big';
+  };
+  /** versus only. */
+  rounds: number;
+  /** Seconds per question; null = no limit; 'auto' = MinigameMeta.seconds. Ignored (null) for casual and learn. */
+  timeLimit: number | 'auto' | null;
+}
+
+export interface Profile { id: string; name: string; config: GameConfig }
+
+// ───────────────────────── Questions (never contain the answer) ─────────────────────────
+
+interface QBase { id: string; regionId: string }
+export interface Choice { id: string; label: string }
+
+export type Question = QBase & (
+  /** `pano` set → show Google Street View. Otherwise show satellite imagery centred on `at`, zoomable but not pannable far away. */
+  | { game: 'streetview'; at: LngLat; pano?: string }
+  | { game: 'flag-name'; flag: string; answerMode: AnswerMode; choices?: Choice[] }
+  /** Highlight this territory on the globe. Clients must not label it. */
+  | { game: 'territory-name'; territoryId: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
+  /** Marked point; the player names the city. */
+  | { game: 'capital-name'; at: LngLat; territoryName: string; answerMode: 'type' | 'choice'; choices?: Choice[] }
+  | { game: 'city-locate'; cityName: string; territoryName: string; isCapital: boolean }
+  /** Great-circle line from origin, `lengthKm` long. Bands are distances from the line, best first; they get wider outward. */
+  | { game: 'line-city'; originName: string; origin: LngLat; bearing: number; lengthKm: number; minKmFromOrigin: number; bands: { km: number; score: number }[] }
+  | { game: 'territory-click'; name: string; borders: boolean }
+  | { game: 'country-path'; from: string; to: string; optimal: number }
+  | { game: 'city-path'; from: { name: string; at: LngLat; country: string }; to: { name: string; at: LngLat; country: string } }
+  | { game: 'stat-guess'; territoryId: string; territoryName: string; stat: StatDef; year?: number }
+  /** Rows are shuffled; the player assigns one option to each row. */
+  | { game: 'stat-match'; stats: StatDef[]; rows: { rowId: string; values: (number | null)[] }[]; options: Choice[] }
+);
+
+export type Answer =
+  | { type: 'point'; at: LngLat }          // streetview, city-locate
+  | { type: 'text'; text: string }         // *-name with answerMode 'type'
+  | { type: 'territory'; id: string }      // *-name with 'choice' or 'map' (capital-name choices use city ids), territory-click
+  | { type: 'city'; id: string }           // line-city
+  | { type: 'path'; ids: string[] }        // country-path, city-path: countries named, in order, excluding both ends
+  | { type: 'number'; value: number }      // stat-guess
+  | { type: 'match'; assign: Record<string, string> } // stat-match: rowId → option id
+  | { type: 'skip' };
+
+// ───────────────────────── Reveal ─────────────────────────
+
+/** What the right answer was. Only sent once a round is over. */
+export type Solution =
+  | { type: 'point'; at: LngLat; label?: string }
+  | { type: 'territory'; id: string; name: string }
+  | { type: 'city'; id: string; name: string; at: LngLat }
+  | { type: 'line'; example?: { name: string; at: LngLat; offLineKm: number } }
+  | { type: 'path'; ids: string[]; lengthKm?: number; line?: LngLat[] }
+  | { type: 'number'; value: number }
+  | { type: 'match'; assign: Record<string, string> };
+
+export interface AnswerResult {
+  answer: Answer;
+  /** 0..1 */
+  score: number;
+  /** score ≥ CORRECT_THRESHOLD */
+  correct: boolean;
+  /** Short human text, e.g. "412 km away", "2 countries, best is 2". */
+  detail: string;
+  /** Extra geometry worth drawing. */
+  at?: LngLat;
+  line?: LngLat[];
+}
+export const CORRECT_THRESHOLD = 0.5;
+
+export interface Reveal { solution: Solution; results: Record<string, AnswerResult> }
+
+// ───────────────────────── Session (what the UI renders) ─────────────────────────
+
+export interface PlayerInfo { id: string; name: string; color: string; avatar?: string }
+export interface PlayerState extends PlayerInfo {
+  connected: boolean;
+  /** Sum of round points (round(1000 * score)). */
+  score: number;
+  correct: number;
+  answered: boolean;
+  ready: boolean;
+  wins: number;
+}
+
+export interface SessionView {
+  config: GameConfig;
+  phase: 'loading' | 'question' | 'reveal' | 'finished' | 'error';
+  /** 1-based number of the current question. */
+  round: number;
+  /** versus: rounds. learn: number of items. null when endless. */
+  totalRounds: number | null;
+  question?: Question;
+  /** Milliseconds left at the moment this view was produced; null = untimed. Clients count down locally. */
+  msLeft: number | null;
+  reveal?: Reveal;
+  /** Ordered as joined. In non-versus modes with several players the team shares the best answer of each round. */
+  players: PlayerState[];
+  /** survival only. Drains at `drainPerSec` while phase === 'question'. Starts at 100, capped at `max`. */
+  energy?: { value: number; max: number; drainPerSec: number; lastDelta: number };
+  /** learn only. */
+  learn?: { mastered: number; total: number; missed: string[] };
+  /** Team stats for survival / casual / learn. */
+  streak: number;
+  bestStreak: number;
+  error?: string;
+}
+
+/** Same surface whether the game runs in the browser or on a server. */
+export interface GameClient {
+  readonly meId: string;
+  getView(): SessionView | null;
+  subscribe(cb: () => void): () => void;
+  submit(answer: Answer): void;
+  /** Ready for the next question. Local play advances at once; online waits for everyone connected, or a timeout. */
+  next(): void;
+  /** Ends an endless game and shows results. Online: host only. */
+  finish(): void;
+  dispose(): void;
+}
+
+// ───────────────────────── Network protocol (JSON over WebSocket at /ws) ─────────────────────────
+
+export const PROTOCOL_VERSION = 1;
+
+export interface RoomView {
+  code: string;
+  hostId: string;
+  players: PlayerInfo[];
+  config: GameConfig;
+  inGame: boolean;
+}
+
+export type ClientMsg =
+  /** `room` omitted → create one. `token` returned by an earlier 'joined' → resume that player. `instanceId` (Discord) → join or create the room for that activity instance. */
+  | { t: 'join'; v: number; name: string; room?: string; token?: string; instanceId?: string; avatar?: string }
+  | { t: 'config'; config: GameConfig }      // host
+  | { t: 'start' }                           // host
+  | { t: 'answer'; questionId: string; answer: Answer }
+  | { t: 'next' }
+  | { t: 'finish' }                          // host
+  | { t: 'lobby' }                           // host: back to lobby
+  | { t: 'leave' }
+  | { t: 'ping' };
+
+export type ServerMsg =
+  | { t: 'joined'; meId: string; token: string; room: RoomView }
+  | { t: 'room'; room: RoomView }
+  | { t: 'view'; view: SessionView | null }
+  | { t: 'error'; code: 'version' | 'no-room' | 'full' | 'bad-config' | 'not-host' | 'bad-message' | 'rate'; message: string }
+  | { t: 'pong' };
+
+/** GET /health */
+export interface HealthResponse { ok: true; app: 'geogames'; v: number; streetview: boolean }
