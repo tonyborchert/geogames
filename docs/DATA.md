@@ -55,9 +55,9 @@ Both read the finished outlines, so run them after `data:detail`, whenever outli
 
 `land.json` is made in these steps:
 1. Land counts where the coarse and the finer world map agree to within 2 km. They differ on the northern Caspian and the Nile delta.
-2. Water up to 3 km across is closed within one country and between neighbours. Straits up to 1.5 km between islands and the mainland are bridged; those of cities that only clipping made wider, up to 5 km.
+2. Water up to about 3 km across is closed, unless it lies between separate parts of a country (the bay between Pelješac and the rest of Croatia). Straits up to 1.5 km between islands and the mainland are bridged; those of cities that only clipping made wider, up to 5 km.
 3. The result is simplified by 2 km (less for small countries), without gaps between neighbours.
-4. It is cut into triangles along great circles, which are joined to convex pieces. The build stops when a piece is bent inwards or overlaps another, or when the countries that touch are not exactly the neighbours in `world.json`.
+4. It is cut into triangles along great circles, which are joined to convex pieces. The build stops when a piece is bent inwards or overlaps another, or when the parts of countries that touch are not exactly those in `shared/landmass.table.ts`.
 
 Islands without a land border are left out, except those with cities within 12 km of a mainland: they are there without a connection, so that their cities do not count as the mainland's.
 

@@ -1,9 +1,9 @@
 import { BORDERS, DZA, FRA, GRATICULE, LAND, SAU } from './globePaths.ts';
 
-/** Decorative globe painted with the globe tokens of whatever design surrounds it. */
-export function MiniGlobe({ detail = false, className = '' }: { detail?: boolean; className?: string }) {
+/** Decorative globe painted with the globe tokens of whatever design surrounds it. Inside `.calm` no country is marked. */
+export function MiniGlobe({ detail }: { detail?: boolean }) {
   return (
-    <svg className={`mini-globe ${className}`} viewBox="-40 -40 1080 1080" aria-hidden="true">
+    <svg className="mini-globe" viewBox="-40 -40 1080 1080" aria-hidden="true">
       <circle className="g-halo" cx="500" cy="500" r="520" />
       <circle className="g-sea" cx="500" cy="500" r="500" />
       <path className="g-grid" d={GRATICULE} />

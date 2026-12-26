@@ -1,34 +1,37 @@
-import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { isDiscord } from '../net/frame.ts';
 import { findServer, saveServer, tryServer } from '../net/serverUrl.ts';
 import { useApp } from '../ui/app.ts';
-import { Page, Switch } from '../ui/bits.tsx';
 import { DesignPicker } from '../ui/DesignPicker.tsx';
-import { isMuted, setMuted, subscribeMuted } from '../ui/feel.ts';
+import { Icon } from '../ui/icons.tsx';
+import { Page } from '../ui/Page.tsx';
 import { Profiles } from './Profiles.tsx';
 import { playerName, savePlayerName } from '../ui/setup.ts';
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => {
   const id = useId();
-  return <section aria-labelledby={id}><h2 id={id}>{title}</h2>{children}</section>;
+  return <section className="panel" aria-labelledby={id}><h2 id={id}>{title}</h2>{children}</section>;
 };
+/** What few people need stays behind its name. */
+const Fold = ({ title, state, children }: { title: string; state?: string; children: ReactNode }) =>
+  <details className="panel fold"><summary><h2>{title}</h2>{state && <span className="muted">{state}</span>}<Icon name="down" size={18} /></summary><div className="stack">{children}</div></details>;
 
 export function Settings() {
   const [name, setName] = useState(playerName);
-  const muted = useSyncExternalStore(subscribeMuted, isMuted);
   return (
     <Page title="Settings">
-      <main className="settings">
-        <Section title="Design"><DesignPicker /></Section>
-        <Section title="Sound"><Switch label="Sounds" checked={!muted} onChange={(on) => setMuted(!on)} /></Section>
+      <div className="stack settings">
+        <section aria-labelledby="s-design"><h2 id="s-design">Design</h2><DesignPicker /></section>
+        <div className="cards">
         <Section title="Profiles"><Profiles /></Section>
+        <div className="stack tight">
         <Section title="Name">
-          <input id="s-name" aria-label="Your name" className="field" maxLength={24} value={name} placeholder="Player" onChange={(e) => { setName(e.target.value); savePlayerName(e.target.value.trim()); }} />
+          <input id="s-name" aria-label="Your name" className="field" maxLength={24} value={name} onChange={(e) => { setName(e.target.value); savePlayerName(e.target.value.trim()); }} />
         </Section>
         {!isDiscord() && <MapsKey />}
         {!isDiscord() && <Server />}
-        <Section title="Sources">
-          <details className="credits"><summary>Data and licences</summary><ul className="sources">
+        <Fold title="Sources">
+          <ul className="sources">
             <Source href="https://www.naturalearthdata.com" name="Natural Earth">borders, public domain</Source>
             <Source href="https://www.geonames.org" name="GeoNames">cities, CC BY 4.0</Source>
             <Source href="https://data.worldbank.org" name="World Bank">figures, CC BY 4.0</Source>
@@ -40,10 +43,12 @@ export function Settings() {
             <Source href="https://flagicons.lipis.dev" name="flag-icons">country flags, MIT</Source>
             <Source href="https://commons.wikimedia.org" name="Wikimedia Commons">state flags, see below</Source>
             <Source href="https://maplibre.org" name="MapLibre">globe, BSD 3-Clause</Source>
-          </ul></details>
+          </ul>
           <FlagCredits />
-        </Section>
-      </main>
+        </Fold>
+        </div>
+        </div>
+      </div>
     </Page>
   );
 }
@@ -87,16 +92,15 @@ function MapsKey() {
   };
   const works = !!api?.streetViewReady();
   return (
-    <Section title="Google Street View">
-      <p className="muted">{works ? 'On' : 'Off: needs a server or your own key'}</p>
+    <Fold title="Street View" state={works ? 'On' : 'Off'}>
       <form onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
-        <label className="label" htmlFor="s-key" style={{ marginTop: 14 }}>Google Maps API key</label>
+        <label className="label" htmlFor="s-key">Google Maps API key</label>
         <div className="row"><input id="s-key" className="field num" autoComplete="off" spellCheck={false} value={key} onChange={(e) => { setKey(e.target.value); setNote(''); }} /><button className="btn" disabled={!api}>Save</button>
           {key && <button type="button" className="btn quiet" disabled={!api} onClick={() => save('')}>Remove</button>}</div>
       </form>
-      <p className="hint">Stays in this browser, sent only to Google. Google may bill its use: restrict it to this site.</p>
+      <p className="hint">Off without a server or your own key. The key stays in this browser and goes only to Google, who may bill its use: restrict it to this site.</p>
       <p role="status" className="hint">{note}</p>
-    </Section>
+    </Fold>
   );
 }
 
@@ -113,7 +117,7 @@ function Server() {
   };
   const forget = async () => { saveServer(null); setUrl(''); setServer(await findServer()); };
   return (
-    <Section title="Server">
+    <Fold title="Server" state={server ? 'On' : 'Off'}>
       <form onSubmit={(e) => { e.preventDefault(); void connect(); }}>
         <label className="label" htmlFor="s-url">Address</label>
         <div className="row"><input id="s-url" className="field num" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://" value={url} onChange={(e) => { setUrl(e.target.value); setState(''); }} />
@@ -123,6 +127,6 @@ function Server() {
       <p role="status" className={state === 'fail' ? 'stop' : 'hint'}>
         {state === 'busy' ? 'Looking…' : state === 'fail' ? 'No server there. Use https://' : server ? <>Connected. <a href="#/online">Play</a></> : 'Not connected'}
       </p>
-    </Section>
+    </Fold>
   );
 }

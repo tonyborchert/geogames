@@ -27,14 +27,15 @@ test('a pause stops the time, and nothing can be answered', async () => {
   g.dispose();
 });
 
-test('survival goes on to the next question at once and ends when the energy is gone, with its history', async () => {
+test('survival shows the solution, goes on by itself and ends when the energy is gone, with its history', async () => {
   const g = createLocalGame({ ...cfg({ mode: 'survival' }), options: { ...DEFAULT_CONFIG.options, answerMode: 'choice' } }, ['Anna'], data);
   await until(g, () => g.getView()?.phase === 'question');
   const first = g.getView()!.question!.id;
   g.submit({ type: 'skip' });
-  await until(g, () => g.getView()?.phase !== 'loading');
-  expect(g.getView()).toMatchObject({ phase: 'question', msLeft: null, last: { questionId: first, correct: false } });
-  while (g.getView()!.phase !== 'finished') { g.submit({ type: 'skip' }); await wait(5); }
+  await until(g, () => g.getView()?.phase === 'reveal');
+  expect(g.getView()).toMatchObject({ msLeft: null, energy: { drainPerSec: 0 }, last: { questionId: first, correct: false } });
+  await until(g, () => g.getView()?.phase === 'question'); // nobody pressed anything
+  while (g.getView()!.phase !== 'finished') { g.submit({ type: 'skip' }); g.next(); await wait(5); }
   expect(g.getView()!.history!.length).toBeGreaterThan(1);
   g.dispose();
 });

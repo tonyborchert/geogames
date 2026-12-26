@@ -1,36 +1,28 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { GameData } from '@shared/data.ts';
+import { formatStat } from '@shared/games/stats.ts';
 import type { GameClient, SessionView } from '@shared/types.ts';
 import type { Turn } from '../net/local.ts';
-import { Dialog } from '../ui/bits.tsx';
 import { modeName } from '../ui/catalog.ts';
-import { CountUp } from '../ui/CountUp.tsx';
-import { EnergyBar } from '../ui/EnergyBar.tsx';
-import { flyTo, play } from '../ui/feel.ts';
+import { play } from '../ui/feel.ts';
 import { Icon } from '../ui/icons.tsx';
+import { LeaveDialog } from '../ui/Page.tsx';
+import { VERDICTS, verdictOf } from '../ui/Verdict.tsx';
+import { Gain, Hud, pointsOf } from './Hud.tsx';
 import { Results } from './Results.tsx';
 import { MinigameStage, StageBoundary } from './stage.tsx';
 
-/** A keypress or double click that ended the question must not also skip the solution, or answer the next question. */
-const GUARD_MS = 350;
+const SOUNDS = { perfect: 'perfect', good: 'right', fair: 'close', miss: 'wrong' } as const;
 
-/** Counts a server- or session-side value down between two views. */
-function useElapsed(viewTime: number, running: boolean): number {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!running) return;
-    const t = setInterval(() => tick((n) => n + 1), 100);
-    return () => clearInterval(t);
-  }, [running]);
-  return running ? Math.max(0, performance.now() - viewTime) : 0;
-}
+/** A keypress or double click that ended the question must not also skip the solution, or answer the next question. */
+const GUARD_MS = 300;
 
 /**
- * In survival one question follows the other at once. For a moment after a question appears, keys and clicks still belong
- * to the one before; letters are let through, so that typing goes on without a break. A key that is held never answers.
+ * Questions and solutions follow each other by themselves. For a moment after a question appears, keys and
+ * presses still belong to the solution before it, and so does a press that began there. A key that is held never answers.
  */
 function useStrayInput(stage: { current: HTMLElement | null }, questionId: string | undefined, on: boolean): void {
-  const since = useRef(0);
+  const since = useRef(0), pressed = useRef(0);
   useEffect(() => { since.current = performance.now(); }, [questionId]);
   useEffect(() => {
     if (!on) return;
@@ -40,11 +32,30 @@ function useStrayInput(stage: { current: HTMLElement | null }, questionId: strin
       if (!(e.key === 'Enter' || (!typing && /^[\d ]$/.test(e.key)))) return;
       if (e.repeat || fresh()) { e.preventDefault(); e.stopImmediatePropagation(); }
     };
-    const click = (e: MouseEvent) => { if (fresh() && e.isTrusted && e.detail > 0) { e.preventDefault(); e.stopPropagation(); } };
+    const down = () => { pressed.current = performance.now(); };
+    const click = (e: MouseEvent) => { if (e.isTrusted && e.detail > 0 && pressed.current - since.current < GUARD_MS) { e.preventDefault(); e.stopPropagation(); } };
     const el = stage.current;
     window.addEventListener('keydown', key, true);
+    window.addEventListener('pointerdown', down, true);
     el?.addEventListener('click', click, true);
-    return () => { window.removeEventListener('keydown', key, true); el?.removeEventListener('click', click, true); };
+    return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', down, true); el?.removeEventListener('click', click, true); };
+  }, [on, stage]);
+}
+
+/** A click or tap anywhere on the stage, but not one that turned the globe or pressed a button of it. */
+function useTap(stage: { current: HTMLElement | null }, action: (() => void) | null): void {
+  const latest = useRef(action);
+  latest.current = action;
+  const on = !!action;
+  useEffect(() => {
+    const el = stage.current;
+    if (!on || !el) return;
+    let from: PointerEvent | null = null;
+    const down = (e: PointerEvent) => { from = e.isPrimary && !(e.target as Element).closest('button:not(:disabled, [aria-disabled=true]), a') ? e : null; };
+    const up = (e: PointerEvent) => { if (from?.pointerId === e.pointerId && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) < 8) latest.current?.(); from = null; };
+    el.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    return () => { el.removeEventListener('pointerdown', down, true); window.removeEventListener('pointerup', up, true); };
   }, [on, stage]);
 }
 
@@ -62,6 +73,8 @@ export interface GameProps {
   paused?: boolean;
   /** The globe has drawn the first question. */
   onDrawn?(): void;
+  /** Learn: keeps the solution on screen while the player looks round; `next` goes on. */
+  hold?(on: boolean): void;
   /** Each increase opens the question whether to leave. */
   askQuit?: number;
   onQuit(): void;
@@ -70,7 +83,7 @@ export interface GameProps {
   resultActions: ReactNode;
 }
 
-export function Game({ client, view, data, turn, beginTurn, canFinish, reconnecting, pause, paused = false, onDrawn, askQuit = 0, onQuit, again, resultActions }: GameProps) {
+export function Game({ client, view, data, turn, beginTurn, canFinish, reconnecting, pause, paused = false, onDrawn, hold, askQuit = 0, onQuit, again, resultActions }: GameProps) {
   const [leaving, setLeaving] = useState(false);
   const [away, setAway] = useState(false);
   const [stuck, setStuck] = useState(false);
@@ -93,7 +106,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
     if (el instanceof HTMLElement && el.matches(':disabled')) el.blur();
   }, [roundKey, view.phase]);
   useEffect(() => { document.title = `${modeName(mode)} · GeoGames`; }, [mode]);
-  useStrayInput(stage, view.question?.id, survival && !finished);
+  useStrayInput(stage, view.question?.id, !finished);
 
   const next = useCallback(() => { if (performance.now() - revealAt.current >= GUARD_MS) client.next(); }, [client]);
   useEffect(() => {
@@ -107,6 +120,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [view.phase, leaving, finished, next]);
+  useTap(stage, view.phase === 'reveal' && !leaving ? next : null);
   useEffect(() => { if (askQuit) setLeaving(true); }, [askQuit]);
   useEffect(() => { if (finished) setLeaving(false); }, [finished]);
 
@@ -117,7 +131,9 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
     if (!key || key === shown.current) return;
     shown.current = key;
     const r = survival ? view.last : hotseat ? Object.values(view.reveal!.results).sort((a, b) => b.score - a.score)[0] : result;
-    if (r) play(r.correct ? 'right' : r.score >= 0.1 ? 'close' : 'wrong', Math.max(1, view.streak));
+    if (r) play(SOUNDS[verdictOf(r)], Math.max(1, view.streak));
+    const e = view.energy;
+    if (e && view.last && view.last.delta > 0 && (e.value - view.last.delta) / e.max < 0.2) play('air');
   }, [view, roundKey, survival, hotseat, result]);
   const boost = view.energy?.boost.level ?? 0, boosted = useRef(boost);
   useEffect(() => { if (boost > boosted.current) play('boost', boost); boosted.current = boost; }, [boost]);
@@ -150,35 +166,32 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
   const asked = view.phase === 'question' ? `${view.round}:${turn?.playerId}:${turn?.waiting}` : '';
   useEffect(() => { if (asked) setShowPlayers(false); }, [asked]);
 
-  if (finished) return <Results view={view} data={data} meId={client.meId} again={again} actions={resultActions} />;
+  const dialog = leaving && (
+    <LeaveDialog className={survival && !finished ? 'low-dialog' : ''} onStay={() => setLeaving(false)} onLeave={onQuit}>
+      {canFinish && !finished && <button className="btn" onClick={() => { setLeaving(false); client.finish(); }}>End game</button>}
+    </LeaveDialog>
+  );
+  // Only a room is left by leaving its results.
+  if (finished) return <><Results view={view} data={data} meId={client.meId} again={again} onHome={client.skipWaiting && (() => setLeaving(true))} actions={resultActions} />{dialog}</>;
 
-  const shared = others.length > 0 && !hotseat;
   return (
     <div className={`game is-${mode}${hotseat ? ' hotseat' : ''}`}>
       <div ref={stage} className="stage" inert={waitingTurn || paused || undefined}>
         <StageBoundary>
           <Suspense fallback={null}>
-            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} onDrawn={onDrawn} paused={!survival && (waitingTurn || paused)} />
+            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} onDrawn={onDrawn} onTurn={mode === 'learn' ? () => hold?.(true) : undefined} paused={!survival && (waitingTurn || paused)} />
           </Suspense>
         </StageBoundary>
       </div>
-      {survival && view.last && <div key={view.last.questionId} className={`edge ${view.last.correct ? 'good' : 'bad'}`} aria-hidden="true" />}
-      {mode === 'versus' && view.phase === 'question' && !waitingTurn && !hotseat && (view.round === 1 || view.round === view.totalRounds) && (
-        <p key={view.round} className="round-intro" aria-hidden="true">{view.round === view.totalRounds ? 'Last round' : 'Round 1'}</p>
-      )}
 
-      <Hud view={view} viewTime={client.viewTime} meId={meId} hotseat={hotseat} paused={waitingTurn || paused} onLeave={() => setLeaving(true)} showPlayers={showPlayers} onPlayers={() => setShowPlayers((v) => !v)} />
+      {survival && <div className="peril" aria-hidden="true" />}
+      <Hud view={view} viewTime={client.viewTime} meId={meId} hotseat={hotseat} paused={waitingTurn || paused} onHome={() => setLeaving(true)} showPlayers={showPlayers} onPlayers={() => setShowPlayers((v) => !v)} />
 
-      {!waitingTurn && (view.phase === 'question' || view.phase === 'reveal') && (
-        <div className="hud-go">
-          {view.phase === 'reveal'
-            ? me?.ready && shared ? <WaitChip n={others.filter((p) => !p.ready).length} /> : <button className="btn primary" onClick={next}>Next<Icon name="next" size={18} /></button>
-            : !me?.answered && <button className="btn" onClick={() => client.submit({ type: 'skip' })}>Skip</button>}
-        </div>
-      )}
+      {!waitingTurn && view.phase === 'question' && !me?.answered && <div className="hud-go"><button className="btn" onClick={() => client.submit({ type: 'skip' })}>Skip</button></div>}
+      {result && !hotseat && mode !== 'learn' && <Gain key={roundKey} view={view} result={result} />}
 
       {/* The stage announces the verdict; this adds what it only draws. */}
-      <p className="sr-only" aria-live="polite">{survival ? view.last && (view.last.correct ? 'Right' : 'Wrong') : result && `${solutionText(view)}${mode === 'learn' ? '' : ` ${Math.round(result.score * 1000)} points.`}`}</p>
+      <p className="sr-only" aria-live="polite">{result && `${survival ? `${VERDICTS[verdictOf(view.last ?? result)].word}. ` : ''}${solutionText(view)}${mode === 'versus' ? ` ${pointsOf(result)} points.` : ''}`}</p>
       {reconnecting && <p className="notice lost" role="alert"><Icon name="offline" size={18} />Reconnecting…</p>}
 
       {waitingTurn && turn && <Handover turn={turn} color={me?.color} view={view} onReady={() => { setAway(false); beginTurn!(); }} />}
@@ -186,36 +199,21 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
         <div className="veil solid"><div className="handover">{!leaving && <><h2>Paused</h2><button className="btn primary big" autoFocus onClick={() => setAway(false)}>Continue</button></>}</div></div>
       )}
       {stuck && holding.length > 0 && (
-        <p className="notice lost" role="status"><button className="btn" onClick={() => client.skipWaiting?.()}>Go on without {holding.map((p) => p.name).join(', ')}</button></p>
+        <p className="notice lost" role="status"><button className="btn" onClick={() => client.skipWaiting?.()}>Skip {holding.map((p) => p.name).join(', ')}</button></p>
       )}
       {view.phase === 'error' && (
-        <div className="veil" role="alert"><div className="panel veil-card"><h2>Game stopped</h2><p>{view.error ?? 'Something went wrong.'}</p><button className="btn primary" onClick={onQuit}>Leave</button></div></div>
+        <div className="veil" role="alert"><div className="panel veil-card"><h2>Game stopped</h2><p className="sr-only">{view.error}</p><button className="btn primary" onClick={onQuit}>Leave</button></div></div>
       )}
 
-      {leaving && (
-        <Dialog ask title="Leave?" className={survival ? 'low-dialog' : ''} onClose={() => setLeaving(false)}>
-          {mode === 'learn' && <p>Progress is saved</p>}
-          <div className="dialog-go">
-            <button className="btn" onClick={onQuit}>Leave</button>
-            {canFinish && <button className="btn" onClick={() => { setLeaving(false); client.finish(); }}>End for all</button>}
-            <button className="btn primary" onClick={() => setLeaving(false)}>Continue</button>
-          </div>
-        </Dialog>
-      )}
+      {dialog}
     </div>
   );
 }
 
-/** Some points without being right is not a miss. */
-export const verdict = (r: { correct: boolean; score: number }) =>
-  r.correct ? { word: 'Correct', tone: 'good' } : Math.round(r.score * 1000) > 0 ? { word: r.score >= 0.1 ? 'Close' : 'Far off', tone: 'close' } : { word: 'Missed', tone: 'bad' };
-
-const WaitChip = ({ n }: { n: number }) => <span className="wait-chip" role="status">{n > 0 ? `Waiting for ${n} more` : 'One moment'}</span>;
-
 function solutionText(v: SessionView): string {
-  const s = v.reveal?.solution;
+  const s = v.reveal?.solution, q = v.question;
   if (s?.type === 'territory' || s?.type === 'city') return `The answer is ${s.name}.`;
-  if (s?.type === 'number') return `The figure is ${s.value.toLocaleString('en')}.`;
+  if (s?.type === 'number') return `The figure is ${q?.game === 'stat-guess' ? formatStat(s.value, q.stat, q.scale) : s.value}.`;
   return s?.type === 'point' && s.label ? `It is ${s.label}.` : '';
 }
 
@@ -225,7 +223,6 @@ function Handover({ turn, color, view, onReady }: { turn: Turn; color?: string; 
   return (
     <div className="veil solid">
       <div className="handover" key={`${view.round}${turn.playerId}`}>
-        <p className="muted">{view.round === view.totalRounds ? 'Last round' : <>Round <span className="num">{view.round}</span></>}</p>
         <h2><i className="dot" style={{ background: color }} />{turn.name}</h2>
         <button className="btn primary big" autoFocus onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
           onClick={() => { if (performance.now() - since.current >= GUARD_MS) onReady(); }}>Ready</button>
@@ -234,78 +231,3 @@ function Handover({ turn, color, view, onReady }: { turn: Turn; color?: string; 
   );
 }
 
-function Hud({ view, viewTime, meId, hotseat, paused, onLeave, showPlayers, onPlayers }: {
-  view: SessionView; viewTime: number; meId: string; hotseat: boolean; paused: boolean; onLeave(): void; showPlayers: boolean; onPlayers(): void;
-}) {
-  const { energy: e, last } = view, { mode } = view.config;
-  const asking = view.phase === 'question' && !paused;
-  const elapsed = useElapsed(viewTime, asking && view.msLeft !== null);
-  const left = view.msLeft === null ? null : Math.max(0, view.msLeft - elapsed);
-  // The longest time seen in a question is its full time; the contract carries no total.
-  const full = useRef({ key: '', ms: 0 });
-  const key = `${view.round}:${meId}`;
-  if (full.current.key !== key) full.current = { key, ms: 0 };
-  if (left !== null) full.current.ms = Math.max(full.current.ms, left);
-
-  const me = view.players.find((p) => p.id === meId);
-  const result = view.reveal?.results[meId];
-  const secs = left === null ? null : Math.ceil(left / 1000);
-  const many = view.players.length > 1;
-  const round = Math.max(1, view.round);
-  const rank = me ? 1 + view.players.filter((p) => p.score > me.score).length : 0;
-  const strip = left !== null && full.current.ms ? left / full.current.ms : null;
-
-  const points = useRef<HTMLElement>(null), total = useRef<HTMLSpanElement>(null);
-  const won = result && mode === 'versus' && !hotseat ? Math.round(result.score * 1000) : 0;
-  useEffect(() => { if (won && points.current && total.current) flyTo(points.current, total.current); }, [won, view.round]);
-  return (
-    <header className="hud">
-      <div className="hud-row">
-        <button className="btn quiet square hud-leave" onClick={onLeave} aria-label="Leave"><Icon name="close" size={20} /></button>
-        {e ? <>
-          <EnergyBar value={e.value} max={e.max} drainPerSec={view.phase === 'question' ? e.drainPerSec : 0} since={viewTime} boost={e.boost} last={last} onLow={() => play('low')} />
-          <span className="hud-right num" aria-label={`${me?.correct ?? 0} correct`}><Icon name="check" size={18} /><b key={me?.correct} className="pop">{me?.correct ?? 0}</b></span>
-        </> : <>
-          <span className="hud-round num" aria-label={view.totalRounds ? `Round ${round} of ${view.totalRounds}` : `Round ${round}`}>
-            {view.learn ? <><Icon name="check" size={18} /><b>{view.learn.mastered}</b>/{view.learn.total}</> : <><b>{round}</b>{view.totalRounds ? `/${view.totalRounds}` : ''}</>}
-          </span>
-          <span className="hud-mid">
-            {result ? mode === 'versus' && !hotseat && <span key={view.round} className={`verdict ${verdict(result).tone}`}><b ref={points} className="num">+{won.toLocaleString('en')}</b></span>
-              : asking && secs !== null && <span className={`clock num${secs <= 5 ? ' low' : ''}`} role="timer" aria-label={`${secs} seconds left`}>{secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : secs}</span>}
-          </span>
-          {mode !== 'versus' && view.streak > 1 && <span key={view.streak} className="hud-streak num pop" aria-label={`${view.streak} in a row`}><Icon name="flame" size={20} />{view.streak}</span>}
-          {mode === 'versus' && !many && me && <span ref={total} className="hud-score num"><CountUp value={me.score} /></span>}
-        </>}
-        {many && (
-          <button className="btn quiet hud-players" onMouseDown={(ev) => ev.preventDefault() /* a mouse click must not take Enter away from Next */} aria-expanded={showPlayers} onClick={onPlayers} aria-label="Players">
-            <span className="dots">{view.players.slice(0, 5).map((p) => <i key={p.id} className={`dot${p.answered ? ' done' : ''}${p.connected ? '' : ' away'}`} style={{ background: p.color }} />)}</span>
-            {mode === 'versus' && me && (hotseat ? view.phase === 'question' && !paused && <span className="turn-name">{me.name}</span>
-              : <span ref={total} className="num"><CountUp value={me.score} /><small key={rank} className="pop">#{rank}</small></span>)}
-          </button>
-        )}
-      </div>
-      {strip !== null && <div className={`strip${(secs ?? 9) <= 5 ? ' low' : ''}`} aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, strip)})` }} /></div>}
-      <span className="sr-only" aria-live="polite">{asking && secs !== null && secs <= 10 && secs > 0 ? '10 seconds left' : ''}</span>
-      {many && showPlayers && <Standings view={view} meId={hotseat ? '' : meId} />}
-    </header>
-  );
-}
-
-function Standings({ view, meId }: { view: SessionView; meId: string }) {
-  const versus = view.config.mode === 'versus';
-  const rows = versus ? [...view.players].sort((a, b) => b.score - a.score) : view.players;
-  return (
-    <ul className="standings panel">
-      {rows.map((p) => {
-        const r = view.reveal?.results[p.id];
-        return (
-          <li key={p.id} className={p.connected ? '' : 'away'}>
-            <i className="dot" style={{ background: p.color }} /><span className="who">{p.name}{p.id === meId && ' (you)'}</span>
-            <span className="muted">{!p.connected ? 'offline' : r ? <span className={`mini ${verdict(r).tone}`}><Icon name={r.correct ? 'check' : 'close'} size={14} /><span className="sr-only">{verdict(r).word}</span><span className="num">+{Math.round(r.score * 1000).toLocaleString('en')}</span></span> : p.answered && <Icon name="check" size={16} />}</span>
-            {versus && <b className="num"><CountUp value={p.score} /></b>}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}

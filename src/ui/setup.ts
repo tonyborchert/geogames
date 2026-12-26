@@ -241,8 +241,8 @@ export function runOf(v: SessionView): Run | null {
     case 'learn': return null;
   }
 }
-/** Survival has no clock and no rounds; the 2 marks its present rules, which earlier bests cannot be compared with. */
-const bestKey = (c: GameConfig) => (c.mode === 'survival' ? '2_' : '') + encodeConfig({ ...c, regions: [...c.regions].sort(), ...(c.mode === 'survival' && { timeLimit: 'auto', rounds: 10 }) });
+/** Survival has no clock and no rounds. The number marks the present scoring; earlier bests stay stored but cannot be compared with. */
+const bestKey = (c: GameConfig) => `3_${encodeConfig({ ...c, regions: [...c.regions].sort(), ...(c.mode === 'survival' && { timeLimit: 'auto', rounds: 10 }) })}`;
 type Bests = Record<string, number>;
 const loadBests = () => read<Bests>('best', {}, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
 export const bestFor = (c: GameConfig): number | null => { const v = loadBests()[bestKey(c)]; return typeof v === 'number' ? v : null; };

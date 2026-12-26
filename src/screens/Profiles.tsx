@@ -15,18 +15,18 @@ export function Profiles() {
   const [gone, setGone] = useState<{ p: Profile; at: number } | null>(null);
   const save = (next: Profile[], message: string) => {
     setMine(next);
-    setNote(saveProfiles(next) ? message : `${message}. Storage is blocked: kept until you close this tab`);
+    setNote(saveProfiles(next) ? message : 'Not saved: storage blocked');
   };
   const copy = (p: Profile) => { setGone(null); save([...mine, { ...p, id: newId(), name: `${p.name} copy` }], `Added ${p.name} copy`); };
   const imported = () => {
     const s = parseShare(link);
-    if (!s) return setNote('Not a GeoGames link');
+    if (!s) return setNote('Not a game link');
     setLink(''); setGone(null);
     save([...mine, { id: newId(), ...s }], `Added ${s.name}`);
   };
   const row = (p: Profile, own: boolean) => (
     <li key={p.id} className="profile">
-      <div><h3>{p.name}</h3><small className="muted">{shortLine(p.config)}</small></div>
+      <h3 title={shortLine(p.config)}>{p.name}</h3>
       <span className="tools">
         {own && <button className="btn quiet square" aria-label={`Rename ${p.name}`} title="Rename" onClick={() => setRenaming(p)}><Icon name="edit" size={18} /></button>}
         <button className="btn quiet square" aria-label={`Duplicate ${p.name}`} title="Duplicate" onClick={() => copy(p)}><Icon name="copy" size={18} /></button>
@@ -37,14 +37,14 @@ export function Profiles() {
   );
   return (
     <>
-      <p className={note ? 'notice' : 'sr-only'} role="status">{note}{gone && <button className="btn quiet small" onClick={() => { save(mine.toSpliced(gone.at, 0, gone.p), `Restored ${gone.p.name}`); setGone(null); }}>Undo</button>}</p>
+      <p className={note ? 'notice' : 'sr-only'} role="status">{note}{gone && <button className="btn quiet" onClick={() => { save(mine.toSpliced(gone.at, 0, gone.p), `Restored ${gone.p.name}`); setGone(null); }}>Undo</button>}</p>
       <ul className="profiles">{mine.map((p) => row(p, true))}{PRESETS.map((p) => row(p, false))}</ul>
       <form className="import" onSubmit={(e) => { e.preventDefault(); imported(); }}>
         <label className="label" htmlFor="imp">Import link</label>
         <div className="row"><input id="imp" className="field" value={link} onChange={(e) => setLink(e.target.value)} /><button className="btn" disabled={!link.trim()}>Add</button></div>
       </form>
       {renaming && <SaveDialog title="Rename" initial={renaming.name} onClose={() => setRenaming(null)} onSave={(name) => { save(mine.map((x) => (x.id === renaming.id ? { ...x, name } : x)), `Renamed to ${name}`); setRenaming(null); }} />}
-      {sharing && <Dialog title={sharing.name} onClose={() => setSharing(null)}><CopyField label="Link" value={shareLink(sharing.name, sharing.config)} /></Dialog>}
+      {sharing && <Dialog title={sharing.name} onClose={() => setSharing(null)}><CopyField value={shareLink(sharing.name, sharing.config)} /></Dialog>}
     </>
   );
 }

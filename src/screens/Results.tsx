@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { GameData } from '@shared/data.ts';
 import type { SessionView } from '@shared/types.ts';
 import { useEnter } from '../ui/app.ts';
@@ -6,15 +6,14 @@ import { Burst } from '../ui/Burst.tsx';
 import { CountUp } from '../ui/CountUp.tsx';
 import { play } from '../ui/feel.ts';
 import { Icon } from '../ui/icons.tsx';
-import { MiniGlobe } from '../ui/MiniGlobe.tsx';
+import { Page } from '../ui/Page.tsx';
 import { recordRun, runOf } from '../ui/setup.ts';
 import { ReviewList } from './Review.tsx';
 
-export function Results({ view, data, meId, again, actions }: { view: SessionView; data: GameData; meId: string; again?(): void; actions: ReactNode }) {
+export function Results({ view, data, meId, again, onHome, actions }: { view: SessionView; data: GameData; meId: string; again?(): void; /** Asks before a room is left. */ onHome?(): void; actions: ReactNode }) {
   const { config, players, learn, history } = view;
   const run = runOf(view);
   const [before] = useState(() => (run ? recordRun(config, run.value) : null));
-  const h = useRef<HTMLHeadingElement>(null);
   const versus = config.mode === 'versus' && players.length > 1;
   const ranked = [...players].sort((a, b) => b.score - a.score);
   const place = (score: number) => 1 + ranked.filter((p) => p.score > score).length;
@@ -24,19 +23,14 @@ export function Results({ view, data, meId, again, actions }: { view: SessionVie
   const newBest = !versus && !!run && run.value > (before ?? 0);
   const title = versus ? (winners.length > 1 ? 'Draw' : `${winners[0]!.name} wins`) : learn ? (complete ? 'All known' : 'Saved') : newBest ? 'New best' : config.mode === 'survival' ? 'Out of energy' : 'Finished';
   useEffect(() => {
-    document.title = 'Results · GeoGames'; h.current?.focus();
     if (newBest || complete) play('record'); else if (versus) play('win');
     // Once, when the results appear.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEnter(again ?? null);
   return (
-    <div className="page results">
-      <MiniGlobe className="hero-globe" />
-      <main className="stack narrow">
-        <header>
-          <h1 ref={h} tabIndex={-1} className={newBest || complete ? 'stamp' : ''}>{title}</h1>
-        </header>
+    <Page title={title} className="results" go={actions} ask={onHome}>
+      <div className="stack">
         {versus ? (
           <ol className="podium">
             {ranked.map((p) => (
@@ -56,10 +50,9 @@ export function Results({ view, data, meId, again, actions }: { view: SessionVie
             {run && !newBest && best > 0 && <p className="score-best"><Icon name="crown" size={18} />Best <span className="num">{best.toLocaleString('en')}</span></p>}
           </section>
         )}
-        <div className="result-go">{actions}</div>
-        {learn && learn.missed.length > 0 && <section><h2 className="section">Missed</h2><ul className="missed">{learn.missed.map((m) => <li key={m}>{m}</li>)}</ul></section>}
-        {history && history.length > 0 && <ReviewList view={view} history={history} data={data} meId={meId} />}
-      </main>
-    </div>
+        {learn && learn.missed.length > 0 && <section><h2 className="label">Missed</h2><ul className="chips">{learn.missed.map((m) => <li key={m} className="chip"><span>{m}</span></li>)}</ul></section>}
+        {history && history.length > 0 && <ReviewList view={view} history={history} data={data} meId={meId} onHome={onHome} />}
+      </div>
+    </Page>
   );
 }

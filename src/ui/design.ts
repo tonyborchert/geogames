@@ -13,9 +13,6 @@ export const DESIGNS: { id: DesignId; name: string }[] = [
   { id: 'survey', name: 'Survey' },
   { id: 'nautical', name: 'Nautical' },
 ];
-export const DESIGN_GROUPS: { name: string; ids: DesignId[] }[] = [
-  { name: 'Modern', ids: ['meridian', 'orbit'] }, { name: 'Signs', ids: ['signpost', 'autobahn', 'trailhead'] }, { name: 'Atlas', ids: ['expedition', 'survey', 'nautical'] },
-];
 
 const FONTS: Record<DesignId, () => Promise<unknown>[]> = {
   meridian: () => [import('@fontsource-variable/geist/index.css'), import('@fontsource-variable/geist-mono/index.css')],

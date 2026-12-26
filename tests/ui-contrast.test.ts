@@ -34,6 +34,11 @@ test('no dashed or dotted line anywhere', () => {
   expect(files.filter((f) => /dash-?array|\b(border|outline)[\w-]*:[^;}]*\b(dashed|dotted)\b|setLineDash/i.test(readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')))).toEqual([]);
 });
 
+test('gold can be written on', () => {
+  const [gold, text] = ['gold', 'gold-text'].map((n) => new RegExp(`--${n}: (#[0-9a-f]{6})`).exec(css)![1]!);
+  expect(ratio(gold!, text!)).toBeGreaterThan(7);
+});
+
 test('no chequered frame round the globe or the page', () => {
   const rules = ['designs.css', 'app.css'].flatMap((f) => readFileSync(new URL(`../src/ui/${f}`, import.meta.url), 'utf8').split('}'));
   expect(rules.filter((r) => (/\.(home|page|hero-globe|g-rim)\b/.test(r) && /repeating-/.test(r)))).toEqual([]);

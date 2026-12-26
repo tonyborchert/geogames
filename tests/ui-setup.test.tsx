@@ -7,10 +7,11 @@ import { DEFAULT_CONFIG, DEFAULT_SURVIVAL, encodeConfig } from '../shared/config
 import { MINIGAMES } from '../shared/minigames.ts';
 import { MINIGAME_IDS, type GameConfig, type SessionView } from '../shared/types.ts';
 import { App } from '../src/App.tsx';
-import { Game, verdict } from '../src/screens/Game.tsx';
+import { Game } from '../src/screens/Game.tsx';
 import { answerLabel } from '../src/screens/Review.tsx';
 import { REGIONS } from '../src/ui/catalog.ts';
 import { EnergyBar } from '../src/ui/EnergyBar.tsx';
+import { VERDICTS, verdictOf } from '../src/ui/Verdict.tsx';
 import { Facts, Marks, SetupForm } from '../src/ui/SetupForm.tsx';
 import { activeGames, blocker, fits, lessonState, loadLearnView, loadProfiles, loadSetups, nextLesson, parseShare, PRESETS, recordRun, repairConfig, restartLesson, saveLesson, saveLearnView, setStreet, shareLink, smallPools, toggleRegion, whyNot } from '../src/ui/setup.ts';
 
@@ -30,7 +31,9 @@ function Harness({ start }: { start: GameConfig }) {
   latest = c;
   return <><SetupForm modes config={c} onChange={set} names={['', '']} onNames={() => {}} /><Marks config={c} onChange={set} /></>;
 }
-const more = () => fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+const more = () => fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+/** A minigame that cannot be played: not a checkbox but a picture that says why. */
+const off = (name: string) => screen.queryByRole('img', { name }) ?? screen.queryByRole('link', { name });
 const box = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name });
 beforeEach(() => {
   maps.keys.length = 0;
@@ -57,6 +60,7 @@ test('options that do not apply are hidden; survival has neither time nor rounds
   fireEvent.change(screen.getByLabelText('Rounds'), { target: { value: '500' } });
   fireEvent.blur(screen.getByLabelText('Rounds'));
   expect(latest.rounds).toBe(100);
+  fireEvent.click(screen.getByRole('radio', { name: 'Regions' }));
   fireEvent.click(box('Europe'));
   fireEvent.click(box('Flags'));
   for (const name of ['Countries', 'Answers']) expect(screen.getByRole('group', { name })).toBeTruthy();
@@ -72,13 +76,13 @@ test('only Survival and Versus can be chosen', () => {
 
 test('games that need the wide world are off for one country, with a short reason', () => {
   render(<Harness start={cfg({ regions: ['DEU'], minigames: ['line-city'] })} />);
-  expect(box('On the line').disabled).toBe(true);
-  expect(screen.getByText('Not inside a country', { selector: '#g-line-city' })).toBeTruthy();
+  expect(off('On the line: Not inside a country')).toBeTruthy();
   expect(blocker(latest)).toBe('Not playable here');
   expect(screen.getByText('Not playable here')).toBeTruthy();
 });
 
 test('every minigame has a tile with a name of at most twelve characters, and no description', () => {
+  setStreet('ok');
   render(<Harness start={cfg()} />);
   for (const { name, blurb } of Object.values(MINIGAMES)) {
     expect(name.length, name).toBeLessThanOrEqual(12);
@@ -99,7 +103,7 @@ test('search finds places, Enter toggles the first', () => {
 test('different games per place', () => {
   render(<Harness start={cfg({ regions: ['europe', 'DEU'], minigames: ['territory-name', 'line-city'] })} />);
   more();
-  fireEvent.click(screen.getByRole('switch', { name: 'Different games per place' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Games per place' }));
   expect(latest.perRegion).toEqual({ europe: ['territory-name', 'line-city'], DEU: ['territory-name'] });
   fireEvent.click(box(`${MINIGAMES['territory-name'].name} in Europe`));
   expect(activeGames(latest, 'europe')).toEqual(['line-city']);
@@ -124,17 +128,16 @@ test('what the data cannot offer is marked, not dropped silently', () => {
   expect(activeGames(c, 'caribbean')).toEqual(['territory-name']);
   expect(blocker(cfg({ regions: ['caribbean'], minigames: ['country-path'] }))).toBe('Not playable here');
   render(<Harness start={c} />);
-  expect(screen.getByText('Not in Caribbean', { selector: '#g-country-path' })).toBeTruthy();
+  expect(box('Border hop').getAttribute('aria-description')).toContain('Not in Caribbean.');
   more();
   fireEvent.click(screen.getByRole('switch'));
-  expect(box('Border hop in Caribbean: Too few borders').disabled).toBe(true);
+  expect(off('Border hop: Too few borders')).toBeTruthy();
 });
 
 test('Street View is only offered when it works, says what is missing, and is never lost', () => {
   const c = cfg({ regions: ['europe'], minigames: ['streetview', 'flag-name'] });
   const { unmount } = render(<Harness start={c} />);
-  expect(box('Where am I?').disabled).toBe(true);
-  expect(screen.getByRole('link', { name: 'Needs a server' }).getAttribute('href')).toBe('#/settings');
+  expect(off('Where am I?: Needs a server')!.getAttribute('href')).toBe('#/settings');
   expect(activeGames(c, 'europe')).toEqual(['flag-name']);
   fireEvent.click(box('Capitals'));
   expect(latest.minigames).toContain('streetview');
@@ -213,15 +216,17 @@ test('Learn shows one tile per minigame with progress, and changes place quickly
   expect(screen.getByRole('button', { name: 'Flags, 2 of 28' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Capitals, 1 of 1, finished' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /^Where am I/ })).toBeNull();
-  fireEvent.click(within(screen.getByRole('group', { name: 'Recent places' })).getByRole('button', { name: 'World' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Europe' }));
+  fireEvent.click(screen.getByRole('button', { name: 'World', hidden: true }));
   expect(screen.getByRole('button', { name: /^Flags, 0 of/ })).toBeTruthy();
 }, 10_000);
 
-test('partial credit is not called a miss', () => {
-  expect(verdict({ correct: false, score: 0.397 }).word).toBe('Close');
-  expect(verdict({ correct: false, score: 0.003 }).word).toBe('Far off');
-  expect(verdict({ correct: false, score: 0 }).word).toBe('Missed');
-  expect(verdict({ correct: true, score: 0.6 }).word).toBe('Correct');
+test('each verdict has a sign and a word of its own; only a miss is red and crossed', () => {
+  expect(verdictOf({ correct: false, verdict: 'fair' })).toBe('fair');
+  expect([verdictOf({ correct: true }), verdictOf({ correct: false })]).toEqual(['good', 'miss']);
+  const all = Object.values(VERDICTS);
+  for (const k of ['word', 'icon', 'tone'] as const) expect(new Set(all.map((v) => v[k])).size).toBe(4);
+  expect(Object.entries(VERDICTS).filter(([, v]) => v.tone === 'bad' || v.icon === 'close').map(([k]) => k)).toEqual(['miss']);
 });
 
 test('presets are playable, links survive a round trip', () => {
@@ -289,7 +294,7 @@ test('the server of this site lends its key for Street View; one from a link is 
   vi.stubGlobal('fetch', vi.fn((u: string | URL) => answer(String(u))));
   render(<App />);
   await open('#/customize/survival');
-  await waitFor(() => expect(box('Where am I?').disabled).toBe(false)); // a local game goes by the key, not by the health answer
+  await waitFor(() => expect(box('Where am I?')).toBeTruthy()); // a local game goes by the key, not by the health answer
   expect(maps.keys.at(-1)).toBe(KEY);
   expect(JSON.stringify(localStorage)).not.toContain(KEY);
   cleanup();
@@ -299,7 +304,7 @@ test('the server of this site lends its key for Street View; one from a link is 
   await waitFor(() => expect(asked.some((u) => u.startsWith('https://play.example.org'))).toBe(true));
   await act(() => new Promise((ok) => setTimeout(ok, 100)));
   expect(asked.filter((u) => u.includes('/api/maps'))).toEqual([]);
-  expect(box('Where am I?').disabled).toBe(true);
+  expect(off('Where am I?: Needs a server')).toBeTruthy();
   history.replaceState(null, '', '/');
 });
 
@@ -319,7 +324,7 @@ test('Enter advances once, but not with the press that answered', async () => {
   vi.advanceTimersByTime(500);
   fireEvent.keyDown(window, { key: 'Enter', repeat: true });
   expect(next).not.toHaveBeenCalled();
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Leave' }), { key: 'Enter' });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Home' }), { key: 'Enter' });
   expect(next).not.toHaveBeenCalled();
   fireEvent.keyDown(answered, { key: 'Enter' }); // still focused after answering
   expect(next).toHaveBeenCalledTimes(1);
@@ -387,19 +392,52 @@ test('survival: a press meant for the last question does not answer the next one
   vi.useRealTimers();
 });
 
-test('the energy bar shows wins, losses, the low state and the charge of the boost', async () => {
-  const props = { value: 60, max: 100, drainPerSec: 0, since: 0, boost: { level: 0, factor: 1, progress: 0.5 } }, onLow = vi.fn();
-  const { rerender, container } = render(<EnergyBar {...props} onLow={onLow} />);
+test('the energy bar tightens near the end and shows a boost only while there is one', async () => {
+  const props = { value: 60, max: 100, drainPerSec: 0, since: 0, boost: { level: 0, factor: 1 } }, onBeat = vi.fn();
+  const { rerender, container } = render(<EnergyBar {...props} onBeat={onBeat} />);
   const bar = container.querySelector<HTMLElement>('.energy')!;
   await waitFor(() => expect(bar.dataset.level).toBe('high'));
-  rerender(<EnergyBar {...props} last={{ questionId: 'a', correct: true, delta: 0 }} onLow={onLow} />); // right on a full bar still counts
-  expect(bar.dataset.jump).toBe('up');
-  rerender(<EnergyBar {...props} value={10} boost={{ level: 2, factor: 1.5, progress: 0.25 }} last={{ questionId: 'b', correct: false, delta: -50 }} onLow={onLow} />);
-  expect(bar.dataset.jump).toBe('down');
-  await waitFor(() => expect(bar.dataset.level).toBe('low'));
-  expect(onLow).toHaveBeenCalledTimes(1);
-  expect([...container.querySelectorAll<HTMLElement>('.energy-charge b')].map((b) => b.style.transform)).toEqual(['scaleX(1)', 'scaleX(1)', 'scaleX(0.25)']);
-  expect(container.textContent).toContain('×1.5');
+  expect(container.querySelector('.boost')).toBeNull();
+  rerender(<EnergyBar {...props} value={72} boost={{ level: 2, factor: 1.5 }} last={{ questionId: 'a', delta: 12.2 }} onBeat={onBeat} />);
+  expect(container.querySelector('.boost')!.textContent).toBe('Boost ×1.5');
+  rerender(<EnergyBar {...props} value={8} last={{ questionId: 'b', delta: -64 }} onBeat={onBeat} />);
+  expect(container.querySelector('.boost')).toBeNull();
+  await waitFor(() => expect(bar.dataset.level).toBe('last'));
+  expect(onBeat).not.toHaveBeenCalled(); // it rests while a solution is shown
+  rerender(<EnergyBar {...props} value={8} since={performance.now()} drainPerSec={0.1} last={{ questionId: 'b', delta: -64 }} onBeat={onBeat} />);
+  await waitFor(() => expect(onBeat).toHaveBeenCalled(), { timeout: 3000 });
+});
+
+test('survival shows the solution without a button; Enter or a tap goes on, but not at once', async () => {
+  vi.useFakeTimers({ toFake: ['performance'] });
+  const results = { p1: { answer: { type: 'text', text: 'Peru' }, score: 1, correct: true, detail: '' } } as const;
+  const v = survival({ phase: 'reveal', reveal: { solution: { type: 'territory', id: 'PER', name: 'Peru' }, results } as never, energy: { ...survival().energy!, drainPerSec: 0 } });
+  const client = { ...fake(v), next: vi.fn() };
+  render(game(v, vi.fn(), client));
+  await screen.findByRole('button', { name: 'Answered' });
+  expect(screen.queryByRole('button', { name: /Next|Skip/ })).toBeNull();
+  const stage = document.querySelector('.stage')!, tap = (x = 0) => {
+    fireEvent(stage, Object.assign(new MouseEvent('pointerdown', { bubbles: true, clientX: 0 }), { isPrimary: true, pointerId: 1 }));
+    fireEvent(stage, Object.assign(new MouseEvent('pointerup', { bubbles: true, clientX: x }), { isPrimary: true, pointerId: 1 }));
+  };
+  expect(document.querySelector('.gain.good')!.textContent).toBe('+12');
+  tap(); fireEvent.keyDown(window, { key: 'Enter' });
+  expect(client.next).not.toHaveBeenCalled(); // that was still meant for the answer
+  vi.advanceTimersByTime(400);
+  tap(40); // the globe was turned
+  expect(client.next).not.toHaveBeenCalled();
+  tap(); fireEvent.keyDown(window, { key: 'Enter' });
+  expect(client.next).toHaveBeenCalledTimes(2);
+  vi.useRealTimers();
+});
+
+test('versus shows the points the round was worth, whatever the minigame gives', () => {
+  const v = survival({ config: cfg({ mode: 'versus' }), energy: undefined, last: undefined, phase: 'reveal', totalRounds: 10, players: [player, { ...player, id: 'p2', name: 'Ben' }],
+    reveal: { solution: { type: 'territory', id: 'PER', name: 'Peru' }, results: { p1: { answer: null, score: 1, correct: true, points: 500, detail: '' }, p2: { answer: null, score: 0.8, correct: true, points: 1200, detail: '' } } } as never });
+  render(game(v));
+  expect(document.querySelector('.gain')!.textContent).toBe('+500');
+  fireEvent.click(screen.getByRole('button', { name: 'Players' }));
+  expect(document.querySelector('.standings')!.textContent).toContain('+1,200');
 });
 
 test('the end of survival: the count, the best, and every question to look at again', async () => {
@@ -428,9 +466,7 @@ test('a route in the review is named by its ends', () => {
 
 test('without a place, a minigame that cannot work anywhere is still off and says why', () => {
   render(<Harness start={cfg({ regions: [], minigames: ['streetview', 'flag-name'] })} />);
-  expect(box('Where am I?').disabled).toBe(true);
-  expect(box('Where am I?').checked).toBe(false);
-  expect(document.querySelector('.tile')!.textContent).toContain('Needs a server');
+  expect(off('Where am I?: Needs a server')).toBeTruthy();
   expect(box('Flags').checked).toBe(true);
 });
 

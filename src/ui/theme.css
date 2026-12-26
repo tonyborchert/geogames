@@ -5,7 +5,11 @@
  * --map-shape colours a country that stands alone in the sea; where the highlight is readable there, it is the highlight.
  */
 
-[data-design] { --map-shape: var(--map-highlight); }
+/* A perfect answer, the same bright gold everywhere. Only as a surface: as text it would be too pale. */
+[data-design] { --map-shape: var(--map-highlight); --gold: #ffc21f; --gold-text: #2a1c00; }
+/* The fan of On the line: a fresh green, lighter than the one that has to be read. */
+[data-mode='light'] { --map-fan: #2fae62; }
+[data-mode='dark'] { --map-fan: var(--good); }
 
 /* ───────────── Meridian: modern, calm, precise ───────────── */
 [data-design='meridian'] {
@@ -99,12 +103,12 @@
   --font: 'Onest Variable', system-ui, sans-serif; --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif; --mono: 'Onest Variable', system-ui, sans-serif;
   --x-display-weight: 800; --x-display-track: -0.03em; --x-label-weight: 650;
   --x-panel: var(--shadow);
-  --x-btn: inset 0 0 0 2px var(--line), inset 0 -5px 0 var(--line); --x-btn-primary: inset 0 -5px 0 var(--edge);
+  --x-btn: inset 0 0 0 2px var(--line), inset 0 -5px 0 var(--line); --x-btn-primary: inset 0 -5px 0 var(--x-edge);
 }
 [data-design='orbit'][data-mode='light'] {
   color-scheme: light;
   --bg: #d9f4e8; --surface: #ffffff; --surface-2: #e4f6ee; --line: #3d8571; --rule: #bfe3d5; --text: #25132f; --muted: #5a4865;
-  --accent: #ea5b0c; --accent-hover: #f56c20; --accent-text: #1d0c26; --edge: #a33a00; --focus: #5a1fb5;
+  --accent: #ea5b0c; --accent-hover: #f56c20; --accent-text: #1d0c26; --x-edge: #a33a00; --focus: #5a1fb5;
   --good: #00766b; --good-text: #ffffff; --bad: #c0184f; --bad-text: #ffffff; --warn: #ffc838; --warn-text: #25132f;
   --path-start: #b83800; --path-end: #4a1fb0; --path-none: #77707e;
   --map-space: #d9f4e8; --map-atmosphere: #ffffff; --map-sea: #7ed8c9; --map-land: #fff6e3; --map-land-alt: #ffe6b8; --map-border: #6b4a5c;
@@ -114,7 +118,7 @@
 [data-design='orbit'][data-mode='dark'] {
   color-scheme: dark;
   --bg: #231029; --surface: #341a3c; --surface-2: #472650; --line: #a97bb5; --rule: #573462; --text: #fff4e8; --muted: #d3b8d7;
-  --accent: #ff8a3d; --accent-hover: #ffa05f; --accent-text: #231029; --edge: #b9500f; --focus: #55e3d1;
+  --accent: #ff8a3d; --accent-hover: #ffa05f; --accent-text: #231029; --x-edge: #b9500f; --focus: #55e3d1;
   --good: #41dbc3; --good-text: #04201c; --bad: #ff86a3; --bad-text: #2c0411; --warn: #ffd24a; --warn-text: #231029;
   --path-start: #ff9c38; --path-end: #cdb4ff; --path-none: #7fa3a4;
   --map-space: #17091b; --map-atmosphere: #8a4796; --map-sea: #0b5c60; --map-land: #ffe0b0; --map-land-alt: #f6c98c; --map-border: #7a4a3c;

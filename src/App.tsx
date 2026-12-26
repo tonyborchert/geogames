@@ -9,10 +9,13 @@ import { fetchMapsKey, findServer, linkedRoom, probeServer, type FoundServer } f
 import { AppCtx, go, nav, replaceTo, useApp, type AppState } from './ui/app.ts';
 import { data } from './ui/data.ts';
 import { Icon } from './ui/icons.tsx';
+import { MiniGlobe } from './ui/MiniGlobe.tsx';
+import { Page } from './ui/Page.tsx';
 import { play as playSound } from './ui/feel.ts';
 import { lessonConfig, lessonOf, lessonState, loadLearnView, loadSetups, nextLesson, parseShare, playerName, playMode, saveLearnView, saveLesson, savePlayerName, saveSetups, setStreet, type PlayMode, type Setup } from './ui/setup.ts';
 import { Game } from './screens/Game.tsx';
 import { Home } from './screens/Home.tsx';
+import { HudFrame } from './screens/Hud.tsx';
 import { Launch } from './screens/Launch.tsx';
 import { Learn } from './screens/Learn.tsx';
 import { Online } from './screens/Online.tsx';
@@ -146,7 +149,7 @@ export function App() {
     if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
     const load = (url: string) => fetch(url).then((r) => r.blob());
     const t = setTimeout(() => {
-      void Promise.all([import('./net/local.ts'), import('./map/index.ts'), data.world(), data.cities(), data.borders(), load(`${import.meta.env.BASE_URL}data/geo/world.topo.json`),
+      void Promise.all([import('./net/local.ts'), import('./map/index.ts'), data.world(), data.cities(), load(`${import.meta.env.BASE_URL}data/geo/world.topo.json`),
         import('maplibre-gl/dist/maplibre-gl-worker.mjs?url').then((m) => load(m.default))]).catch(() => { /* the start itself reports it */ });
     }, 1200);
     return () => clearTimeout(t);
@@ -162,26 +165,26 @@ export function App() {
       case 'learn': return <Learn />;
       case 'settings': return <Settings />;
       case 'online': return <Online />;
-      case 'room': return conn ? <Room conn={conn} data={data} /> : <p className="wait" role="status">Joining…</p>;
+      case 'room': return conn ? <Room conn={conn} data={data} /> : <Page title="Room"><p role="status">Joining…</p></Page>;
       case 'play': case 'results': return run ? <LocalGame key={run.n} run={run} /> : null;
       default: return <Home />;
     }
   };
-  return <AppCtx value={app}>{screen()}{conn && path !== 'room' && <RoomBar conn={conn} />}</AppCtx>;
+  return <AppCtx value={app}>{path !== 'play' && <div className={`backdrop${path ? ' calm' : ''}`} aria-hidden="true"><MiniGlobe detail /></div>}{screen()}{conn && path !== 'room' && <RoomBar conn={conn} />}</AppCtx>;
 }
 
 function NameGate({ onName }: { onName(name: string): Promise<void> }) {
   const [name, setName] = useState(playerName);
   const [error, setError] = useState('');
   return (
-    <div className="page"><main className="narrow">
+    <div className="page gate">
       <form className="panel" onSubmit={(e) => { e.preventDefault(); savePlayerName(name.trim()); onName(name.trim() || 'Player').catch(() => setError('No answer. Try again.')); }}>
         <h1>Join</h1>
         <label className="label" htmlFor="gate">Your name</label>
         <div className="row"><input id="gate" className="field" autoFocus maxLength={24} value={name} onChange={(e) => setName(e.target.value)} /><button className="btn primary">Join</button></div>
         {error && <p className="stop" role="alert">{error}</p>}
       </form>
-    </main></div>
+    </div>
   );
 }
 
@@ -201,9 +204,9 @@ function LocalGame({ run }: { run: LocalRun }) {
     }).catch((e: unknown) => { console.error(e); if (!gone) setFailed(true); });
     return () => { gone = true; c?.dispose(); };
   }, [run]);
-  if (failed) return <div className="veil" role="alert"><div className="panel veil-card"><h2>Could not load</h2><a className="btn" href="#/">Home</a><button className="btn primary" onClick={() => location.reload()}>Reload</button></div></div>;
+  if (failed) return <div className="veil" role="alert"><div className="panel veil-card"><h2>Could not load</h2><button className="btn primary" onClick={() => location.reload()}>Reload</button></div><HudFrame /></div>;
   const leave = (to: string) => { nav.block = null; replaceTo(to); };
-  return <>{client && <RunningLocal onReady={setReady} client={client} config={run.config} onQuit={() => leave(run.config.mode === 'learn' ? '#/learn' : '#/')} again={() => play(run.config, run.names)}
+  return <>{!client && <HudFrame />}{client && <RunningLocal onReady={setReady} client={client} config={run.config} onQuit={() => leave('#/')} again={() => play(run.config, run.names)}
     change={() => { const mode = playMode(run.config.mode); setSetup(mode, { config: { ...run.config, mode }, names: run.names }); leave(`#/customize/${mode}`); }} />}<Launch done={ready} /></>;
 }
 
@@ -238,9 +241,9 @@ function RunningLocal({ client, config, onReady, onQuit, again, change }: { clie
   // A finished lesson leads on to the next one of its place.
   const upcoming = learn && phase === 'finished' ? nextLesson(lessonOf(config)) : null;
   const main = upcoming ? () => { saveLearnView({ ...loadLearnView(), last: upcoming }); play(lessonConfig(upcoming, config.options.answerMode), ['']); } : again;
-  return <Game client={client} view={view} data={data} turn={client.turn} beginTurn={() => client.beginTurn()} pause={client.setPaused} paused={client.paused} canFinish={false} onDrawn={onDrawn} askQuit={askQuit} onQuit={onQuit}
+  return <Game client={client} view={view} data={data} turn={client.turn} beginTurn={() => client.beginTurn()} pause={client.setPaused} paused={client.paused} canFinish={false} onDrawn={onDrawn} hold={client.hold} askQuit={askQuit} onQuit={onQuit}
     again={main} resultActions={<>
-      {upcoming && <button className="btn primary big" onClick={main}><Icon name={upcoming.game} />{MINIGAMES[upcoming.game].name}<Icon name="next" size={18} /></button>}
-      <button className={upcoming ? 'btn' : 'btn primary big'} onClick={again}><Icon name="restart" size={upcoming ? 18 : undefined} />Again</button>
-      {learn ? <button className="btn" onClick={onQuit}>Minigames</button> : <><button className="btn" onClick={change}><Icon name="sliders" size={18} />Customize</button><button className="btn" onClick={onQuit}>Home</button></>}</>} />;
+      {learn ? <a className="btn big" href="#/learn">All minigames</a> : <button className="btn big" onClick={change}><Icon name="sliders" size={18} />Customize</button>}
+      <button className={`btn big${upcoming ? '' : ' primary'}`} onClick={again}>Again</button>
+      {upcoming && <button className="btn primary big" onClick={main}>{MINIGAMES[upcoming.game].name}<Icon name="next" size={18} /></button>}</>} />;
 }

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { MINIGAMES } from '../shared/minigames.ts';
 import { MINIGAME_IDS, type MinigameId } from '../shared/types.ts';
-import { SERVER } from '../playwright.config.ts';
+import { asked, home, press, ready, room, round, solved } from './play.ts';
 
 /** Collects console errors and requests to other hosts. */
 function watch(page: Page) {
@@ -21,17 +21,6 @@ async function versus(page: Page, game: MinigameId): Promise<void> {
   await page.getByRole('checkbox', { name: name(game), exact: true }).press('Space');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
 }
-async function turn(page: Page, who: string): Promise<void> {
-  await expect(page.getByRole('heading', { name: who })).toBeVisible({ timeout: 20_000 });
-  await page.waitForTimeout(450); // the button ignores presses that belong to the previous screen
-  await page.getByRole('button', { name: 'Ready' }).click();
-}
-async function next(page: Page): Promise<void> {
-  const b = page.getByRole('button', { name: 'Next' });
-  await expect(b).toBeVisible();
-  await page.waitForTimeout(450);
-  await b.click();
-}
 
 test('without a server the site works, stays on its own host and offers nothing online', async ({ page }) => {
   const seen = watch(page);
@@ -41,8 +30,8 @@ test('without a server the site works, stays on its own host and offers nothing 
   await expect(page.getByText(/online/i)).toHaveCount(0);
   await page.goto('#/customize/versus');
   await expect(page.getByText(/online/i)).toHaveCount(0);
-  await expect(page.getByRole('checkbox', { name: name('streetview') })).toBeDisabled();
-  await expect(page.getByRole('link', { name: 'Needs a server' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: name('streetview') })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: `${name('streetview')}: Needs a server` })).toBeVisible();
   expect(seen).toEqual({ errors: [], foreign: [] });
 });
 
@@ -50,51 +39,42 @@ for (const game of MINIGAME_IDS.filter((g) => g !== 'streetview')) { // that one
   test(`${game}: question, answer and solution`, async ({ page }) => {
     const seen = watch(page);
     await versus(page, game);
-    await turn(page, 'Player 1');
+    await ready(page, 'Player 1');
     await expect(page.getByRole('region', { name: 'Question' })).toBeVisible();
     await expect(page.locator('.gg-globe canvas')).toBeVisible();
     await page.getByRole('button', { name: 'Skip' }).click();
-    await turn(page, 'Player 2');
-    await page.getByRole('button', { name: 'Skip' }).click();
-    await expect(page.getByRole('button', { name: 'Next' })).toBeVisible();
+    await ready(page, 'Player 2');
+    await solved(() => press(page, 'Skip'), page);
     expect(seen.errors).toEqual([]);
     expect(seen.foreign).toEqual([]);
   });
 }
 
 test('a whole pass-and-play game ends with a ranking', async ({ page }) => {
-  test.setTimeout(180_000); // ten rounds, with software rendering in CI
-  await versus(page, 'flag-name');
-  for (let round = 1; round <= 10; round++) {
-    for (const who of ['Player 1', 'Player 2']) { await turn(page, who); await page.getByRole('button', { name: 'Skip' }).click(); }
-    await next(page);
+  await home(page, { rounds: 3, minigames: ['flag-name'] }, ['', '']);
+  await press(page, 'Versus');
+  for (let n = 1; n <= 3; n++) {
+    await ready(page, 'Player 1');
+    await press(page, 'Skip');
+    await ready(page, 'Player 2');
+    await solved(() => press(page, 'Skip'), page); // and then it is the first player's turn again by itself
   }
-  await expect(page.getByText('Player 1').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^(Draw|Player \d wins)$/ })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole('button', { name: /again/i })).toBeVisible();
 });
 
 test('two browsers play online, and a reload does not lose the seat', async ({ browser }) => {
-  const open = async (path: string) => (await browser.newContext()).newPage().then(async (p) => { await p.goto(path); return p; });
-  const a = await open(`./?server=${encodeURIComponent(SERVER)}#/online`);
-  await a.getByLabel('Your name').fill('Anna');
-  await a.getByRole('button', { name: 'Create room' }).click();
-  await expect(a.getByText('Anna (you)')).toBeVisible();
-  const invite = await a.getByLabel('Invite link').inputValue();
-  expect(invite).toContain('room=');
-  const b = await open(`${invite.replace(/#.*/, '')}#/online`);
-  await b.getByLabel('Your name').fill('Ben');
-  await b.getByRole('button', { name: 'Join' }).click();
-  await expect(a.getByText('2 players')).toBeVisible();
-  await a.getByRole('button', { name: 'Start', exact: true }).click();
-  const skip = (p: Page) => p.getByRole('button', { name: 'Skip' }).click({ timeout: 20_000 });
-  await skip(a);
-  await expect(a.getByText('Waiting for Ben', { exact: true })).toBeVisible();
+  const [a, b] = await room(browser);
+  await expect(a.getByRole('list', { name: 'Players' })).toContainText('Annayou');
+  await expect(a.getByRole('list', { name: 'Players' })).toContainText('Ben');
+  await press(a, 'Start');
+  await Promise.all([asked(a), asked(b)]);
   await b.reload();
-  await skip(b);
-  await expect(a.getByRole('button', { name: 'Next' })).toBeVisible();
-  await expect(b.getByRole('button', { name: 'Next' })).toBeVisible();
-  await next(a); await next(b);
-  await expect(a.getByLabel('Round 2 of', { exact: false })).toBeVisible();
+  await asked(b);
+  await press(b, 'Skip');
+  await expect(b.getByRole('button', { name: 'Skip' })).toHaveCount(0);
+  await solved(() => press(a, 'Skip'), a);
+  await Promise.all([round(a, 2), round(b, 2)]); // for both, and nobody pressed anything
   await a.context().close(); await b.context().close();
 });
 
@@ -104,7 +84,7 @@ for (const width of [360, 390, 768]) {
     for (const path of ['#/', '#/customize/survival', '#/customize/versus', '#/learn', '#/settings']) {
       await page.goto(path);
       await page.waitForTimeout(300);
-      const more = page.getByRole('button', { name: 'More options' });
+      const more = page.getByRole('button', { name: 'Options' });
       if (await more.count()) await more.click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
     }

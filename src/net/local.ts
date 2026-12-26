@@ -22,7 +22,7 @@
  * the view always change together. msLeft and energy are as of `viewTime` (performance.now()); count down from there.
  */
 import type { GameData } from '@shared/data';
-import { GameSession, type SessionDeps } from '@shared/session';
+import { GameSession, REVEAL_LEAST_MS, type SessionDeps } from '@shared/session';
 import type { GameClient, GameConfig, PlayerInfo, SessionView } from '@shared/types';
 import { cleanName, pickColor, uniqueName } from './players';
 
@@ -48,7 +48,10 @@ export interface LocalGameClient extends GameClient {
    */
   setPaused(on: boolean): void;
   readonly paused: boolean;
-  /** Like a pause, for the time before the first question can be seen; an answer ends it. */
+  /**
+   * Stops the clock without covering anything: before the first question can be seen (an answer ends it), or during the reveal
+   * while somebody looks around on the globe (next() ends it and goes on).
+   */
   hold(on: boolean): void;
   /** Learn mode: what is known so far; pass it to a later createLocalGame with the same config to go on from there. */
   masteredKeys(): string[];
@@ -174,7 +177,14 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
       if (held) resume = true; else setClock(questionStart, true);
       refresh();
     },
-    next() { for (const p of players) session.next(p.id); },
+    next() {
+      if (held && session.view().phase === 'reveal') {
+        stop(() => { held = false; });
+        // Whoever held it has seen enough.
+        setClock(now() + REVEAL_LEAST_MS, runningSince !== null);
+      }
+      for (const p of players) session.next(p.id);
+    },
     finish() { session.finish(); },
     get paused() { return paused; },
     setPaused(on) { if (on !== paused) stop(() => { paused = on; }); },

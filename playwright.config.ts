@@ -8,7 +8,8 @@ export default defineConfig({
   fullyParallel: true,
   workers: process.env.CI ? 2 : 6,
   retries: process.env.CI ? 1 : 0,
-  timeout: 60_000,
+  timeout: 150_000,
+  expect: { timeout: 15_000 }, // software rendering, often beside other work
   reporter: 'list',
   use: {
     baseURL: SITE, channel: 'chrome', viewport: { width: 1280, height: 800 },

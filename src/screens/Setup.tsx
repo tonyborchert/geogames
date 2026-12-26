@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { GameConfig } from '@shared/types.ts';
 import { useApp, useEnter } from '../ui/app.ts';
-import { Help, Page } from '../ui/bits.tsx';
 import { modeName } from '../ui/catalog.ts';
+import { Page } from '../ui/Page.tsx';
 import { Marks, SetupForm } from '../ui/SetupForm.tsx';
 import { blocker, parseShare, type PlayMode } from '../ui/setup.ts';
 import { DeviceDialog } from './Home.tsx';
@@ -24,15 +24,12 @@ export function Customize({ mode, query }: { mode: PlayMode; query: string }) {
   useEnter(start);
   const change = (config: GameConfig) => setSetup(mode, { ...setup, config });
   return (
-    <Page title={modeName(mode)} actions={<Help mode={mode} />}>
-      <main>
-        {bad && <p className="notice" role="status">This link is broken</p>}
-        <SetupForm config={setup.config} onChange={change} names={setup.names} onNames={(names) => setSetup(mode, { ...setup, names })} shared={shared} />
-      </main>
-      <div className="go-bar">
-        <Marks config={setup.config} onChange={change} />
-        <button className="btn primary big" disabled={!start} onClick={() => start?.()}>Start</button>
-      </div>
+    <Page title={modeName(mode)} go={<>
+      <Marks config={setup.config} onChange={change} />
+      <button className="btn primary big" disabled={!start} onClick={() => start?.()}>Start</button>
+    </>}>
+      {bad && <p className="notice" role="status">This link is broken</p>}
+      <SetupForm config={setup.config} onChange={change} names={setup.names} onNames={(names) => setSetup(mode, { ...setup, names })} shared={shared} />
       {where && <DeviceDialog onClose={() => setWhere(false)} />}
     </Page>
   );

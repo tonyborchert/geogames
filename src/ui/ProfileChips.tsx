@@ -24,24 +24,24 @@ export function ProfileChips({ config, onChange, shared = '' }: { config: GameCo
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState('');
   const [gone, setGone] = useState<{ p: Profile; at: number } | null>(null);
-  const store = (next: Profile[], removed: typeof gone = null) => { setMine(next); setGone(removed); setNote(saveProfiles(next) ? '' : 'Storage is blocked: kept until you close this tab'); };
+  const store = (next: Profile[], removed: typeof gone = null) => { setMine(next); setGone(removed); setNote(saveProfiles(next) ? '' : 'Not saved: storage blocked'); };
   const applied = (c: GameConfig): GameConfig => ({ ...structuredClone(c), mode: config.mode });
   const now = config.regions.length ? encodeConfig(config) : '';
   const all = [...mine, ...PRESETS], current = all.find((p) => encodeConfig(applied(p.config)) === now);
   return (
-    <section className="step" aria-label="Profiles">
-      <div className="chips profile-chips">
+    <section aria-label="Profiles">
+      <div className="chips one-row">
         {all.map((p) => {
           const at = mine.indexOf(p);
-          const chip = <button key={p.id} type="button" className="chip" aria-pressed={p === current} onClick={() => onChange(applied(p.config))}><span><Icon name="check" size={16} />{p.name}</span></button>;
+          const chip = <button key={p.id} type="button" className="chip" aria-pressed={p === current} onClick={() => onChange(applied(p.config))}><span>{p.name}</span></button>;
           return at < 0 ? chip : (
             <span key={p.id} className="chip-own">{chip}<button type="button" className="btn quiet square" aria-label={`Delete ${p.name}`} title="Delete" onClick={() => store(mine.filter((x) => x !== p), { p, at })}><Icon name="close" size={16} /></button></span>
           );
         })}
-        <button type="button" className="chip chip-save" disabled={!!blocker(config) || !!current} onClick={() => setSaving(true)}><span><Icon name="bookmark" size={16} />{shared && !current ? `Save “${shared}”` : 'Save'}</span></button>
+        <button type="button" className="chip first" disabled={!!blocker(config) || !!current} onClick={() => setSaving(true)}><span><Icon name="bookmark" size={16} />{shared && !current ? `Save “${shared}”` : 'Save'}</span></button>
       </div>
-      <p className={note || gone ? 'hint' : 'sr-only'} role="status">{note}{gone && <>Deleted {gone.p.name} <button type="button" className="btn small" autoFocus onClick={() => store(mine.toSpliced(gone.at, 0, gone.p))}>Undo</button></>}</p>
-      {saving && <SaveDialog title="Save profile" initial={shared} onClose={() => setSaving(false)} onSave={(name) => {
+      <p className={note || gone ? 'hint' : 'sr-only'} role="status">{note}{gone && <>Deleted {gone.p.name} <button type="button" className="btn" autoFocus onClick={() => store(mine.toSpliced(gone.at, 0, gone.p))}>Undo</button></>}</p>
+      {saving && <SaveDialog title="Profile" initial={shared} onClose={() => setSaving(false)} onSave={(name) => {
         store([...mine, { id: newId(), name, config }]); setSaving(false);
       }} />}
     </section>

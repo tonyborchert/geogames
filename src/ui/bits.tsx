@@ -1,7 +1,4 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { MINIGAMES } from '@shared/minigames.ts';
-import { MINIGAME_IDS } from '@shared/types.ts';
-import { MODES } from './catalog.ts';
 import { Icon, type IconName } from './icons.tsx';
 
 /** A radio group that looks like one control. Real radios, so arrow keys work. */
@@ -68,56 +65,14 @@ const hovers = globalThis.matchMedia?.('(hover: hover)');
 /** For a field that would bring up the keyboard of a phone unasked. */
 export const focusHere = () => hovers?.matches || undefined;
 
-export function Page({ title, back = '#/', children, actions }: { title: string; back?: string | (() => void); children: ReactNode; actions?: ReactNode }) {
-  const h = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { document.title = `${title} · GeoGames`; h.current?.focus(); }, [title]);
+/** Copies a link; where the browser does not allow it, shows it to copy by hand. */
+export function CopyField({ value }: { value: string }) {
+  const [state, setState] = useState<'' | 'done' | 'hand'>('');
+  useEffect(() => { if (state !== 'done') return; const t = setTimeout(() => setState(''), 2000); return () => clearTimeout(t); }, [state]);
+  if (state === 'hand') return <input className="field" aria-label="Link" readOnly autoFocus value={value} onFocus={(e) => e.target.select()} />;
   return (
-    <div className="page">
-      <header className="page-head">
-        {typeof back === 'string'
-          ? <a className="btn square" href={back} aria-label="Back"><Icon name="back" /></a>
-          : <button className="btn square" onClick={back} aria-label="Back"><Icon name="back" /></button>}
-        <h1 ref={h} tabIndex={-1}>{title}</h1>
-        <div className="page-actions">{actions}</div>
-      </header>
-      {children}
-    </div>
-  );
-}
-
-export function CopyField({ label, value }: { label: string; value: string }) {
-  const [state, setState] = useState<'' | 'Copied' | 'Copy the selected text'>('');
-  const input = useRef<HTMLInputElement>(null);
-  const id = useId();
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(value); setState('Copied'); }
-    catch { input.current?.select(); setState('Copy the selected text'); }
-  };
-  return (
-    <div className="copy">
-      <label className="label" htmlFor={id}>{label}</label>
-      <div className="row"><input id={id} ref={input} className="field" readOnly value={value} onFocus={(e) => e.target.select()} />
-        <button className="btn" onClick={copy}><Icon name="copy" size={18} />Copy</button></div>
-      <p className="hint" role="status">{state}</p>
-    </div>
-  );
-}
-
-/** The only place that explains the games. */
-export function Help({ mode }: { mode?: string }) {
-  const [open, setOpen] = useState(false);
-  const rule = MODES.find((m) => m.id === mode);
-  return (
-    <>
-      <button className="btn quiet square" aria-label="Help" onClick={() => setOpen(true)}><Icon name="help" /></button>
-      {open && (
-        <Dialog title="Help" onClose={() => setOpen(false)}>
-          <ul className="help">
-            {rule && <li><Icon name={rule.id} size={26} /><b>{rule.name}</b><span>{rule.blurb}</span></li>}
-            {MINIGAME_IDS.map((g) => <li key={g}><Icon name={g} size={26} /><b>{MINIGAMES[g].name}</b><span>{MINIGAMES[g].blurb}</span></li>)}
-          </ul>
-        </Dialog>
-      )}
-    </>
+    <button type="button" className="btn" value={value} onClick={() => { navigator.clipboard.writeText(value).then(() => setState('done')).catch(() => setState('hand')); }}>
+      <Icon name={state ? 'check' : 'link'} size={18} /><span aria-live="polite">{state ? 'Copied' : 'Copy link'}</span>
+    </button>
   );
 }

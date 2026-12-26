@@ -4,9 +4,10 @@ import type { GameConfig } from '@shared/types.ts';
 import type { RoomConnection } from '../net/online.ts';
 import { inviteLink } from '../net/serverUrl.ts';
 import { isDiscord } from '../net/frame.ts';
-import { useApp, useEnter } from '../ui/app.ts';
-import { CopyField, Page } from '../ui/bits.tsx';
+import { go, useApp, useEnter } from '../ui/app.ts';
+import { CopyField } from '../ui/bits.tsx';
 import { Icon } from '../ui/icons.tsx';
+import { LeaveDialog, Page } from '../ui/Page.tsx';
 import { Facts, Marks, SetupForm } from '../ui/SetupForm.tsx';
 import { blocker } from '../ui/setup.ts';
 import { Game } from './Game.tsx';
@@ -24,8 +25,8 @@ export function RoomBar({ conn }: { conn: RoomConnection }) {
   const playing = conn.client.getView();
   return (
     <aside className="room-bar panel" aria-label="Your room">
-      <p role="status">{isDiscord() ? 'Lobby' : <>Room <b className="num">{conn.room.code}</b></>}{playing && playing.phase !== 'finished' && ': playing'}</p>
-      <a className="btn primary" href="#/room">Return</a>
+      <p role="status">{isDiscord() ? 'Lobby' : <>Room <b className="num">{conn.room.code}</b></>}</p>
+      <a className="btn" href="#/room">Return</a>
       <button className="btn" onClick={() => leaveRoom(true)}>Leave</button>
     </aside>
   );
@@ -49,27 +50,28 @@ export function Room({ conn, data }: { conn: RoomConnection; data: GameData }) {
   useSyncExternalStore(conn.subscribe, conn.getSnapshot);
   const [refused, setRefused] = useState('');
   useEffect(() => conn.on('error', (e) => { setRefused(e.message); }), [conn]);
+  const leaveHome = () => { leaveRoom(true); go('#/'); };
   const room = conn.room;
   const view = conn.client.getView();
   if (conn.state === 'closed') return (
-    <Page title="Room closed" back={() => leaveRoom()}><main className="narrow"><p>{explain(Object.assign(new Error(''), { reason: conn.closedReason ?? undefined }))}</p>
-      <button className="btn primary" onClick={() => leaveRoom()}>Back</button></main></Page>
+    <Page title="Room" go={<button className="btn primary big" onClick={() => leaveRoom()}>New room</button>}>
+      <p className="notice" role="alert">{explain(Object.assign(new Error(''), { reason: conn.closedReason ?? undefined }))}</p>
+    </Page>
   );
-  if (!room) return <p className="wait" role="status">Joining…</p>;
+  if (!room) return <Page title="Room"><p role="status">Joining…</p></Page>;
   if (view) return <>
     <Left conn={conn} />
-    <Game client={conn.client} view={view} data={data} canFinish={conn.isHost} reconnecting={conn.state === 'reconnecting'} onQuit={() => leaveRoom()} again={conn.isHost ? () => conn.start() : undefined}
+    <Game client={conn.client} view={view} data={data} canFinish={conn.isHost} reconnecting={conn.state === 'reconnecting'} onQuit={leaveHome} again={conn.isHost ? () => conn.start() : undefined}
       resultActions={<>
-        {conn.isHost ? <><button className="btn primary big" onClick={() => conn.start()}><Icon name="restart" />Rematch</button><button className="btn" onClick={() => conn.toLobby()}><Icon name="sliders" size={18} />Customize</button></>
-          : <p className="muted" role="status">Waiting for the host</p>}
-        <button className="btn" onClick={() => leaveRoom()}>Leave</button>
+        {conn.isHost ? <><button className="btn big" onClick={() => conn.toLobby()}><Icon name="sliders" size={18} />Customize</button><button className="btn primary big" onClick={() => conn.start()}>Rematch</button></>
+          : <p className="muted" role="status">Waiting for host</p>}
       </>} />
   </>;
-  return <><Left conn={conn} /><Lobby conn={conn} refused={refused} /></>;
+  return <><Left conn={conn} /><Lobby conn={conn} refused={refused} onLeave={leaveHome} /></>;
 }
 
-function Lobby({ conn, refused }: { conn: RoomConnection; refused: string }) {
-  const { leaveRoom } = useApp();
+function Lobby({ conn, refused, onLeave }: { conn: RoomConnection; refused: string; onLeave(): void }) {
+  const [leaving, setLeaving] = useState(false);
   const room = conn.room!;
   // The host edits a local copy, so typing does not wait for the server.
   const [draft, setDraft] = useState<GameConfig | null>(() => drafts.get(conn) ?? null);
@@ -80,25 +82,21 @@ function Lobby({ conn, refused }: { conn: RoomConnection; refused: string }) {
   const start = conn.isHost && !stop && conn.state === 'online' ? () => conn.start() : null;
   useEnter(start);
   return (
-    <Page title={isDiscord() ? 'Lobby' : 'Room'} back={() => leaveRoom()}>
-        <main className="lobby">
-          {conn.state === 'reconnecting' && <p className="notice" role="alert"><Icon name="offline" size={18} />Reconnecting…</p>}
-          <section className="panel room-card">
-            {!isDiscord() && <div className="room-code"><span className="label">Room code</span><b className="num" aria-label={room.code.split('').join(' ')}>{room.code}</b></div>}
-            <div className="room-people">
-              <h2 className="label">{room.players.length === 1 ? '1 player' : `${room.players.length} players`}</h2>
-              <ul>{room.players.map((p) => <li key={p.id}><i className="dot" style={{ background: p.color }} />{p.name}{p.id === conn.meId && ' (you)'}{p.id === room.hostId && <small className="muted">host</small>}</li>)}</ul>
-            </div>
-            {!isDiscord() && <CopyField label="Invite link" value={inviteLink(conn.url, room.code)} />}
-          </section>
-          {conn.isHost ? <SetupForm modes config={config} onChange={change} /> : <Facts config={config} />}
-        </main>
-        <div className="go-bar">
-          {conn.isHost ? <Marks config={config} onChange={change} /> : <p className="muted" role="status">Waiting for the host</p>}
-          {refused && <p className="stop" role="alert">{refused}</p>}
-          <button className="btn" onClick={() => leaveRoom()}>Leave</button>
-          {conn.isHost && <button className="btn primary big" disabled={!start} onClick={() => start?.()}>Start</button>}
-        </div>
+    <Page title={isDiscord() ? 'Lobby' : 'Room'} ask={() => setLeaving(true)} go={<>
+      {conn.isHost ? <Marks config={config} onChange={change} /> : <p className="muted" role="status">Waiting for host</p>}
+      {refused && <p className="stop" role="alert">{refused}</p>}
+      {conn.isHost && <button className="btn primary big" disabled={!start} onClick={() => start?.()}>Start</button>}
+    </>}>
+      <div className="stack">
+        {conn.state === 'reconnecting' && <p className="notice" role="alert"><Icon name="offline" size={18} />Reconnecting…</p>}
+        <section className="panel room-card">
+          {!isDiscord() && <div className="room-code"><b className="num" aria-label={room.code.split('').join(' ')}>{room.code}</b></div>}
+          <ul className="chips" aria-label="Players">{room.players.map((p) => <li key={p.id} className="chip"><span><i className="dot" style={{ background: p.color }} />{p.name}{p.id === conn.meId && <small>you</small>}{p.id === room.hostId && <i title="Host"><Icon name="crown" size={16} /></i>}</span></li>)}</ul>
+          {!isDiscord() && <CopyField value={inviteLink(conn.url, room.code)} />}
+        </section>
+        {conn.isHost ? <SetupForm modes config={config} onChange={change} /> : <Facts config={config} />}
+      </div>
+      {leaving && <LeaveDialog onStay={() => setLeaving(false)} onLeave={onLeave} />}
     </Page>
   );
 }
