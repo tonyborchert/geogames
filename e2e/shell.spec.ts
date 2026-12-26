@@ -246,19 +246,58 @@ test('a player who goes back is told so and can return or leave; the host can en
   await expect(question(b)).toBeVisible();
 
   await press(a, 'Skip');
-  await expect(a.getByText('Waiting for Ben', { exact: true }).last()).toBeVisible({ timeout: 20_000 });
-  await press(a, 'Go on without');
+  await expect(a.getByText('Waiting for Ben', { exact: true })).toBeVisible();
+  await a.getByRole('button', { name: 'Go on without Ben' }).click({ timeout: 25_000 });
   await expect(a.getByRole('button', { name: 'Next' })).toBeVisible();
   await expect(b.getByRole('button', { name: 'Next' })).toBeVisible();
   await b.goBack();
   await bar.getByRole('button', { name: 'Leave' }).click();
   await expect(bar).toHaveCount(0);
+  await expect(a.getByText('Ben left')).toBeVisible();
   await expect(a.getByRole('button', { name: 'Next' })).toBeVisible(); // nobody left to wait for
 
   await press(a, 'Leave');
   await press(a, 'End for all');
   await expect(a.getByRole('button', { name: 'Rematch' })).toBeVisible();
   await a.context().close(); await b.context().close();
+});
+
+test('a profile is saved from the keyboard, and removed again where it is used', async ({ page }) => {
+  await home(page, { regions: ['asia'] });
+  await page.getByRole('link', { name: 'Customize Survival' }).click();
+  await press(page, 'Save');
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused();
+  await page.keyboard.type('My trip');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const mine = page.getByRole('button', { name: 'My trip', exact: true });
+  await expect(mine).toHaveAttribute('aria-pressed', 'true');
+  await press(page, 'Delete My trip');
+  await expect(mine).toHaveCount(0);
+  await press(page, 'Undo');
+  await expect(mine).toBeVisible();
+  await page.goto('./#/settings');
+  await press(page, 'Rename My trip');
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused();
+  await page.keyboard.type('Asia');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Asia', exact: true })).toBeVisible();
+});
+
+test('the option just chosen looks chosen while the pointer is still on it', async ({ page }) => {
+  await page.goto('./#/learn');
+  const option = page.locator('.seg label', { hasText: '4 choices' }), face = option.locator('span');
+  const colour = (l: typeof face) => l.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const chosen = page.locator('.seg label', { hasText: 'Type' }).locator('span');
+  const accent = await colour(chosen);
+  await option.hover();
+  expect(await colour(face)).not.toBe(accent);
+  await option.click();
+  await expect.poll(() => colour(face)).toBe(accent);
+  const chip = page.locator('.chip', { hasText: 'Asia' }).first();
+  await page.goto('./#/customize/survival?');
+  await chip.click();
+  await expect.poll(() => colour(chip.locator('span').first())).toBe(accent);
 });
 
 test('sound can be turned off and stays off; sound, profiles and design are in Settings', async ({ page }) => {

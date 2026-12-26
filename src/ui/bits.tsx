@@ -36,14 +36,17 @@ export function Switch({ label, hint, checked, onChange }: { label: string; hint
   );
 }
 
-export function Dialog({ title, onClose, children, wide, ask, className = '' }: { title: string; onClose(): void; children: ReactNode; wide?: boolean; /** A question whose buttons are its only ways out; the primary one has the focus. */ ask?: boolean; className?: string }) {
+export function Dialog({ title, onClose, children, wide, ask, className = '' }: { title: string; onClose(): void; children: ReactNode; wide?: boolean; /** A question whose buttons are its only ways out. */ ask?: boolean; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
     const d = ref.current!;
     const before = document.activeElement as HTMLElement | null;
     if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); }
-    if (ask) d.querySelector<HTMLElement>('.dialog-go .primary')?.focus();
+    // showModal() takes the focus to the close button, whatever autoFocus said; `data-focus` marks where it belongs.
+    const first = d.querySelector<HTMLElement>('[data-focus]') ?? (ask ? d.querySelector<HTMLElement>('.dialog-go .primary') : null);
+    first?.focus();
+    if (first instanceof HTMLInputElement) first.select();
     return () => { d.close?.(); before?.focus?.(); };
   }, []);
   return (
@@ -60,6 +63,10 @@ export function Dialog({ title, onClose, children, wide, ask, className = '' }: 
 const wide = typeof matchMedia === 'function' ? matchMedia('(min-width: 900px)') : null;
 /** Room for two columns. */
 export const useWide = () => useSyncExternalStore((f) => { wide?.addEventListener('change', f); return () => wide?.removeEventListener('change', f); }, () => wide?.matches ?? true);
+
+const hovers = globalThis.matchMedia?.('(hover: hover)');
+/** For a field that would bring up the keyboard of a phone unasked. */
+export const focusHere = () => hovers?.matches || undefined;
 
 export function Page({ title, back = '#/', children, actions }: { title: string; back?: string | (() => void); children: ReactNode; actions?: ReactNode }) {
   const h = useRef<HTMLHeadingElement>(null);

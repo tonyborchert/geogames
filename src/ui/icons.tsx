@@ -46,11 +46,11 @@ const P: Record<string, JSX.Element> = {
   'capital-name': <path d="M12 2.500l2.9 6 6.6.9-4.8 4.6 1.2 6.500L12 17.300l-5.9 3.2 1.2-6.500L2.5 9.400l6.6-.9z" fill="currentColor" fillOpacity=".28" />,
   'city-locate': <><path d="M12 17.500c-3.6-4-5.5-6.8-5.5-9.400a5.5 5.5 0 0 1 11 0c0 2.6-1.9 5.4-5.5 9.400z" fill="currentColor" fillOpacity=".28" /><circle cx="12" cy="8" r="1.9" fill="currentColor" stroke="none" /><path d="M7 17.300c-2.6.5-4 1.2-4 2 0 1.3 4 2.2 9 2.200s9-.9 9-2.200c0-.8-1.4-1.5-4-2" /></>,
   // A line from a start, and how far a city is off it.
-  'line-city': <><path d="M2 14.5C7 7 14 4 22 4.5" strokeWidth="2.4" /><path d="M12.5 7.5l2.3 5.5" strokeDasharray=".1 3.2" strokeWidth="2.4" /><circle cx="16.2" cy="17" r="3.6" fill="currentColor" fillOpacity=".28" /><circle cx="16.2" cy="17" r="1.2" fill="currentColor" stroke="none" /></>,
+  'line-city': <><path d="M2 14.5C7 7 14 4 22 4.5" strokeWidth="2.4" /><path d="M12.5 7.5l2.3 5.5" strokeWidth="2.4" /><circle cx="16.2" cy="17" r="3.6" fill="currentColor" fillOpacity=".28" /><circle cx="16.2" cy="17" r="1.2" fill="currentColor" stroke="none" /></>,
   'territory-click': <><path d="M9.5 17.5L4.5 16 2.5 10.5l2-5.5L10.5 2.5l6.5 1.5 3 4.5" fill="currentColor" fillOpacity=".28" /><path d="M10.5 9.5l11 4.2-4.6 2-2 4.8z" fill="currentColor" /></>,
   // From one country over the next into a third.
   'country-path': <><path d="M12 7.5l4 2.3v4.6l-4 2.3-4-2.3V9.8z" /><path d="M4.5 3l3.5 2v4.3l-3.5 2.2L1.5 9.5V5zM19.5 12.5l3 2v4.5l-3 2-3.5-2v-4.5z" fill="currentColor" /></>,
-  'city-path': <><circle cx="5" cy="18" r="2.7" fill="currentColor" /><circle cx="19" cy="6" r="2.7" fill="currentColor" /><path d="M8.5 17.500c5 0 1.5-11 7-11.3" strokeDasharray="2.6 3" /></>,
+  'city-path': <><circle cx="5" cy="18" r="2.7" fill="currentColor" /><circle cx="19" cy="6" r="2.7" fill="currentColor" /><path d="M8.5 17.500c5 0 1.5-11 7-11.3" /></>,
   'stat-guess': <><path d="M2.5 21h19M5.5 21v-6M10.5 21v-9.5" strokeWidth="2.2" /><path d="M14 21V11h4.500v10" fill="currentColor" fillOpacity=".28" /><path d="M14 4.300a2.3 2.3 0 1 1 3.2 2.100c-.7.3-1 .7-1 1.4" /></>,
   'stat-match': <><rect x="2.5" y="4" width="6" height="4.5" rx="1" fill="currentColor" /><rect x="2.5" y="15.5" width="6" height="4.5" rx="1" /><rect x="15.5" y="4" width="6" height="4.5" rx="1" /><rect x="15.5" y="15.5" width="6" height="4.5" rx="1" fill="currentColor" /><path d="M8.5 6.300l7 11.400M8.5 17.700l7-11.4" /></>,
 };

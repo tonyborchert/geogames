@@ -3,15 +3,15 @@ import { read, write } from './store.ts';
 export type DesignId = 'meridian' | 'orbit' | 'signpost' | 'autobahn' | 'trailhead' | 'expedition' | 'survey' | 'nautical';
 export type Mode = 'light' | 'dark' | 'system';
 
-export const DESIGNS: { id: DesignId; name: string; blurb: string }[] = [
-  { id: 'meridian', name: 'Meridian', blurb: 'Modern and calm' },
-  { id: 'orbit', name: 'Orbit', blurb: 'Playful and loud' },
-  { id: 'signpost', name: 'Signpost', blurb: 'Road signs' },
-  { id: 'autobahn', name: 'Autobahn', blurb: 'Motorway' },
-  { id: 'trailhead', name: 'Trailhead', blurb: 'Park boards' },
-  { id: 'expedition', name: 'Expedition', blurb: 'Printed atlas' },
-  { id: 'survey', name: 'Survey', blurb: 'Contour map' },
-  { id: 'nautical', name: 'Nautical', blurb: 'Sea chart' },
+export const DESIGNS: { id: DesignId; name: string }[] = [
+  { id: 'meridian', name: 'Meridian' },
+  { id: 'orbit', name: 'Orbit' },
+  { id: 'signpost', name: 'Signpost' },
+  { id: 'autobahn', name: 'Autobahn' },
+  { id: 'trailhead', name: 'Trailhead' },
+  { id: 'expedition', name: 'Expedition' },
+  { id: 'survey', name: 'Survey' },
+  { id: 'nautical', name: 'Nautical' },
 ];
 export const DESIGN_GROUPS: { name: string; ids: DesignId[] }[] = [
   { name: 'Modern', ids: ['meridian', 'orbit'] }, { name: 'Signs', ids: ['signpost', 'autobahn', 'trailhead'] }, { name: 'Atlas', ids: ['expedition', 'survey', 'nautical'] },

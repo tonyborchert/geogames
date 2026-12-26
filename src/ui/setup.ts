@@ -166,6 +166,12 @@ export function saveLesson(l: Lesson, known: string[], total: number): void {
   write('learned', { ...all, [lessonKey(l)]: { known: complete ? [] : known, total, done: complete || !!all[lessonKey(l)]?.done } });
 }
 export function restartLesson(l: Lesson): void { write('learned', { ...loadLearned(), [lessonKey(l)]: { ...lessonState(l), known: [] } }); }
+/** The next minigame of the same place that is not finished yet. */
+export function nextLesson(l: Lesson): Lesson | null {
+  const all = loadLearned(), at = MINIGAME_IDS.indexOf(l.game);
+  const game = [...MINIGAME_IDS.slice(at + 1), ...MINIGAME_IDS.slice(0, at)].find((g) => fits(g, l.place, l.tier) && !stateIn(all, { ...l, game: g }).done);
+  return game ? { ...l, game } : null;
+}
 /** Finished and possible minigames per place. */
 export function placeProgress(tier: Tier): Map<string, { done: number; of: number }> {
   const all = loadLearned();

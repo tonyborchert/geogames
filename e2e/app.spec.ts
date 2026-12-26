@@ -88,7 +88,7 @@ test('two browsers play online, and a reload does not lose the seat', async ({ b
   await a.getByRole('button', { name: 'Start', exact: true }).click();
   const skip = (p: Page) => p.getByRole('button', { name: 'Skip' }).click({ timeout: 20_000 });
   await skip(a);
-  await expect(a.getByText('Waiting for 1 more')).toBeVisible();
+  await expect(a.getByText('Waiting for Ben', { exact: true })).toBeVisible();
   await b.reload();
   await skip(b);
   await expect(a.getByRole('button', { name: 'Next' })).toBeVisible();

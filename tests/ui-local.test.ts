@@ -39,6 +39,22 @@ test('survival goes on to the next question at once and ends when the energy is 
   g.dispose();
 });
 
+test('survival drains only once the first question can be seen, or is answered', async () => {
+  for (const start of [(g: LocalGameClient) => g.hold(false), (g: LocalGameClient) => g.submit({ type: 'skip' })]) {
+    const g = createLocalGame(cfg({ mode: 'survival' }), ['Anna'], data);
+    g.hold(true);
+    await until(g, () => g.getView()?.phase === 'question');
+    const full = g.getView()!.energy!.value;
+    await wait(1200);
+    g.hold(true);
+    expect(g.getView()!.energy).toMatchObject({ value: full, drainPerSec: 0 });
+    start(g);
+    expect(g.getView()!.energy!.drainPerSec).toBeGreaterThan(0);
+    await until(g, () => g.getView()!.energy!.value < full);
+    g.dispose();
+  }
+});
+
 test('a pause during pass and play does not start the clock of somebody who is still waiting', async () => {
   const g = createLocalGame(cfg({ mode: 'versus' }), ['Anna', 'Ben'], data);
   await until(g, () => !!g.turn?.waiting);

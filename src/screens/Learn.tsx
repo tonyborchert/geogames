@@ -59,7 +59,7 @@ export function Learn() {
       {picking && <Dialog title="Place" wide onClose={() => setPicking(false)}><PlacePicker single chosen={[place]} onPick={visit} note={mark} /></Dialog>}
       {asked && (
         <Dialog title={`Start ${MINIGAMES[asked].name} over?`} onClose={() => setAsked(null)}>
-          <div className="dialog-go"><button className="btn" autoFocus onClick={() => setAsked(null)}>Cancel</button><button className="btn primary" onClick={() => { restartLesson({ place, game: asked, tier }); setAsked(null); }}>Start over</button></div>
+          <div className="dialog-go"><button className="btn" data-focus onClick={() => setAsked(null)}>Cancel</button><button className="btn primary" onClick={() => { restartLesson({ place, game: asked, tier }); setAsked(null); }}>Start over</button></div>
         </Dialog>
       )}
     </Page>

@@ -13,7 +13,7 @@ export function Burst({ color }: { color?: string }) {
           { duration: 1100 + (i * 71) % 400, delay: 250, easing: 'cubic-bezier(.2,.6,.6,1)', fill: 'backwards' });
       } else {
         const at = (d: number, s: number) => `rotate(${a}rad) translateX(${d}px) scaleX(${s})`;
-        animate(el, [{ transform: at(30, 0.1), opacity: 0 }, { transform: at(70, 1), opacity: 1, offset: 0.4 }, { transform: at(120, 0.1), opacity: 0 }], { duration: 700, delay: 500, easing: 'ease-out', iterations: 2 });
+        animate(el, [{ transform: at(24, 0.1), opacity: 0 }, { transform: at(34, 1), opacity: 1, offset: 0.4 }, { transform: at(46, 0.1), opacity: 0 }], { duration: 700, delay: 500, easing: 'ease-out', iterations: 2 });
       }
     });
   }, [color]);

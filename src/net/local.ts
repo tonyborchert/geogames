@@ -48,6 +48,8 @@ export interface LocalGameClient extends GameClient {
    */
   setPaused(on: boolean): void;
   readonly paused: boolean;
+  /** Like a pause, for the time before the first question can be seen; an answer ends it. */
+  hold(on: boolean): void;
   /** Learn mode: what is known so far; pass it to a later createLocalGame with the same config to go on from there. */
   masteredKeys(): string[];
 }
@@ -78,7 +80,9 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
   let queued = false;
   let disposed = false;
   let paused = false;
-  /** Whether the clock goes on after the pause; it stands still anyway while the device is passed on. */
+  let held = false;
+  const still = (): boolean => paused || held;
+  /** Whether the clock goes on after that; it stands still anyway while the device is passed on. */
   let resume = false;
 
   const turnOf = (index: number, waiting: boolean): Turn => ({ playerId: players[index]!.id, name: players[index]!.name, index, count: players.length, waiting });
@@ -89,7 +93,7 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
     if (hotseat) {
       if (v.phase !== 'question') {
         turn = null;
-        if (runningSince === null) { if (paused) resume = true; else setClock(clockAt, true); }
+        if (runningSince === null) { if (still()) resume = true; else setClock(clockAt, true); }
       } else if (session.questionId() !== questionId || !turn) {
         questionId = session.questionId();
         questionStart = now();
@@ -99,9 +103,19 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
       }
       if (turn?.waiting) delete v.question;
     }
-    view = paused ? { ...v, msLeft: null, ...(v.energy && { energy: { ...v.energy, drainPerSec: 0 } }) } : v;
+    view = still() ? { ...v, msLeft: null, ...(v.energy && { energy: { ...v.energy, drainPerSec: 0 } }) } : v;
     viewTime = performance.now();
     for (const cb of [...listeners]) cb();
+  }
+  function stop(change: () => void): void {
+    if (disposed) return;
+    const before = still();
+    change();
+    if (still() !== before) {
+      if (!before) resume = runningSince !== null;
+      setClock(now(), before && resume);
+    }
+    refresh();
   }
   session.onChange = () => {
     if (queued) return;
@@ -111,6 +125,7 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
 
   function submit(answer: Parameters<GameClient['submit']>[0]): void {
     if (disposed || paused) return;
+    if (held) stop(() => { held = false; });
     if (!hotseat) return session.submit(players[0]!.id, answer);
     if (!turn || turn.waiting) return;
     const { playerId, index } = turn;
@@ -126,7 +141,7 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
   }
 
   const timer = setInterval(() => {
-    if (paused) return;
+    if (still()) return;
     if (!hotseat || !turn) return session.tick();
     // The session would end the round for everybody, so the time limit of a turn is handled here.
     if (turn.waiting) return;
@@ -156,19 +171,14 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
     beginTurn() {
       if (!turn?.waiting || paused) return;
       turn = { ...turn, waiting: false };
-      setClock(questionStart, true);
+      if (held) resume = true; else setClock(questionStart, true);
       refresh();
     },
     next() { for (const p of players) session.next(p.id); },
     finish() { session.finish(); },
     get paused() { return paused; },
-    setPaused(on) {
-      if (disposed || on === paused) return;
-      if (on) resume = runningSince !== null;
-      paused = on;
-      setClock(now(), !on && resume);
-      refresh();
-    },
+    setPaused(on) { if (on !== paused) stop(() => { paused = on; }); },
+    hold(on) { if (on !== held) stop(() => { held = on; }); },
     masteredKeys: () => session.masteredKeys(),
     dispose() {
       disposed = true;

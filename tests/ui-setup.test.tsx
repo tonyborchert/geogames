@@ -5,14 +5,14 @@ import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DEFAULT_CONFIG, DEFAULT_SURVIVAL, encodeConfig } from '../shared/config.ts';
 import { MINIGAMES } from '../shared/minigames.ts';
-import type { GameConfig, SessionView } from '../shared/types.ts';
+import { MINIGAME_IDS, type GameConfig, type SessionView } from '../shared/types.ts';
 import { App } from '../src/App.tsx';
 import { Game, verdict } from '../src/screens/Game.tsx';
 import { answerLabel } from '../src/screens/Review.tsx';
 import { REGIONS } from '../src/ui/catalog.ts';
 import { EnergyBar } from '../src/ui/EnergyBar.tsx';
 import { Facts, Marks, SetupForm } from '../src/ui/SetupForm.tsx';
-import { activeGames, blocker, fits, lessonState, loadLearnView, loadProfiles, loadSetups, parseShare, PRESETS, recordRun, repairConfig, restartLesson, saveLesson, saveLearnView, setStreet, shareLink, smallPools, toggleRegion, whyNot } from '../src/ui/setup.ts';
+import { activeGames, blocker, fits, lessonState, loadLearnView, loadProfiles, loadSetups, nextLesson, parseShare, PRESETS, recordRun, repairConfig, restartLesson, saveLesson, saveLearnView, setStreet, shareLink, smallPools, toggleRegion, whyNot } from '../src/ui/setup.ts';
 
 vi.mock('../src/map/index.ts', () => ({ MinigameStage: () => <button aria-disabled="true">Answered</button>, googlePanoResolver: () => undefined }));
 // Whatever key this machine has, the tests decide. `keys` records what the session was given.
@@ -424,4 +424,38 @@ test('the end of survival: the count, the best, and every question to look at ag
 test('a route in the review is named by its ends', () => {
   const q = { game: 'country-path', from: 'FRA', to: 'POL' } as never, r = { solution: { type: 'path' }, results: {} } as never;
   expect(answerLabel(q, r, (id) => ({ FRA: 'France', POL: 'Poland' })[id]!)).toBe('France – Poland');
+});
+
+test('without a place, a minigame that cannot work anywhere is still off and says why', () => {
+  render(<Harness start={cfg({ regions: [], minigames: ['streetview', 'flag-name'] })} />);
+  expect(box('Where am I?').disabled).toBe(true);
+  expect(box('Where am I?').checked).toBe(false);
+  expect(document.querySelector('.tile')!.textContent).toContain('Needs a server');
+  expect(box('Flags').checked).toBe(true);
+});
+
+test('nothing right is no record, and there is no best to show', () => {
+  const v = survival({ config: cfg({ mode: 'survival', regions: ['caribbean'] }), phase: 'finished', question: undefined, players: [{ ...player, correct: 0, score: 0 }] });
+  render(<Game client={fake(v)} view={v} data={null as never} canFinish={false} onQuit={() => {}} resultActions={null} />);
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Out of energy');
+  expect(document.querySelector('.score')!.textContent).not.toContain('Best');
+  expect(recordRun(v.config, 3)).toBeNull();
+});
+
+test('a finished lesson leads to the next open one of its place', () => {
+  const l = { place: 'europe', game: 'flag-name', tier: 1 } as const;
+  expect(nextLesson(l)?.game).toBe('territory-name');
+  saveLesson({ ...l, game: 'territory-name' }, ['a'], 1);
+  expect(nextLesson(l)?.game).toBe('outline-name');
+  for (const game of MINIGAME_IDS) saveLesson({ ...l, game }, ['a'], 1);
+  expect(nextLesson(l)).toBeNull();
+});
+
+test('the list of players closes when the next question comes', async () => {
+  const two = [player, { ...player, id: 'p2', name: 'Ben' }], v = survival({ config: cfg({ mode: 'versus' }), energy: undefined, last: undefined, players: two });
+  const { rerender } = render(game(v));
+  fireEvent.click(screen.getByRole('button', { name: 'Players' }));
+  expect(document.querySelector('.standings')).toBeTruthy();
+  rerender(game({ ...v, round: 6 }));
+  expect(document.querySelector('.standings')).toBeNull();
 });

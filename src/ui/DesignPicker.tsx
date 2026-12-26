@@ -21,11 +21,10 @@ export function DesignPicker() {
         <div className="previews">
           {DESIGNS.filter((d) => g.ids.includes(d.id)).map((d) => (
             <label key={d.id} className="preview-pick">
-              <input type="radio" name={name} checked={design === d.id} onChange={() => setDesign(d.id)} aria-label={`${d.name}: ${d.blurb}`} />
+              <input type="radio" name={name} checked={design === d.id} onChange={() => setDesign(d.id)} aria-label={d.name} />
               <span className="preview themed" data-design={d.id} data-mode={shown}>
                 <span className="pv-card">
                   <strong>{d.name}</strong>
-                  <small>{d.blurb}</small>
                   <span className="pv-row"><span className="pv-btn">Play</span><span className="pv-num">1,204 km</span></span>
                 </span>
                 <MiniGlobe />

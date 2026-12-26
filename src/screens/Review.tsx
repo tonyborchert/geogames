@@ -60,7 +60,7 @@ export function ReviewList({ view, history: items, data, meId }: { view: Session
 }
 
 function ReviewGlobe({ view, items, data, meId, at, onMove }: { view: SessionView; items: Item[]; data: GameData; meId: string; at: number; onMove(n: number): void }) {
-  const item = items[at]!, right = wasRight(item), box = useRef<HTMLDivElement>(null);
+  const item = items[at]!, box = useRef<HTMLDivElement>(null);
   const move = (by: number) => { if (items[at + by]) onMove(at + by); };
   useEffect(() => { box.current?.focus(); }, []);
   useEffect(() => {
@@ -79,7 +79,6 @@ function ReviewGlobe({ view, items, data, meId, at, onMove }: { view: SessionVie
       <header className="hud"><div className="hud-row">
         <button className="btn quiet square hud-leave" onClick={() => history.back()} aria-label="Close"><Icon name="close" size={20} /></button>
         <span className="hud-round num"><b>{at + 1}</b>/{items.length}</span>
-        <span className="hud-mid"><span className={`verdict ${right ? 'good' : 'bad'}`}><Icon name={right ? 'check' : 'close'} size={18} />{right ? 'Correct' : 'Missed'}</span></span>
       </div></header>
       <div className="hud-go">
         <button className="btn square" aria-label="Previous" disabled={!at} onClick={() => move(-1)}><Icon name="back" /></button>

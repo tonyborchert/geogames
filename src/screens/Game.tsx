@@ -54,12 +54,14 @@ export interface GameProps {
   data: GameData;
   turn?: Turn | null;
   beginTurn?(): void;
-  /** Offers to end the game early and see its results. */
+  /** The host may end the game for everybody and see its results. */
   canFinish: boolean;
   reconnecting?: boolean;
   /** Stops the clock; only games on this device can, and survival never does. */
   pause?(on: boolean): void;
   paused?: boolean;
+  /** The globe has drawn the first question. */
+  onDrawn?(): void;
   /** Each increase opens the question whether to leave. */
   askQuit?: number;
   onQuit(): void;
@@ -68,7 +70,7 @@ export interface GameProps {
   resultActions: ReactNode;
 }
 
-export function Game({ client, view, data, turn, beginTurn, canFinish, reconnecting, pause, paused = false, askQuit = 0, onQuit, again, resultActions }: GameProps) {
+export function Game({ client, view, data, turn, beginTurn, canFinish, reconnecting, pause, paused = false, onDrawn, askQuit = 0, onQuit, again, resultActions }: GameProps) {
   const [leaving, setLeaving] = useState(false);
   const [away, setAway] = useState(false);
   const [stuck, setStuck] = useState(false);
@@ -144,6 +146,10 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
     return () => clearTimeout(t);
   }, [holdKey]);
 
+  // The list must not lie over the next question.
+  const asked = view.phase === 'question' ? `${view.round}:${turn?.playerId}:${turn?.waiting}` : '';
+  useEffect(() => { if (asked) setShowPlayers(false); }, [asked]);
+
   if (finished) return <Results view={view} data={data} meId={client.meId} again={again} actions={resultActions} />;
 
   const shared = others.length > 0 && !hotseat;
@@ -152,7 +158,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
       <div ref={stage} className="stage" inert={waitingTurn || paused || undefined}>
         <StageBoundary>
           <Suspense fallback={null}>
-            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} paused={!survival && (waitingTurn || paused)} />
+            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} onDrawn={onDrawn} paused={!survival && (waitingTurn || paused)} />
           </Suspense>
         </StageBoundary>
       </div>
@@ -167,12 +173,12 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
         <div className="hud-go">
           {view.phase === 'reveal'
             ? me?.ready && shared ? <WaitChip n={others.filter((p) => !p.ready).length} /> : <button className="btn primary" onClick={next}>Next<Icon name="next" size={18} /></button>
-            : me?.answered ? <WaitChip n={others.filter((p) => !p.answered).length} /> : <button className="btn" onClick={() => client.submit({ type: 'skip' })}>Skip</button>}
+            : !me?.answered && <button className="btn" onClick={() => client.submit({ type: 'skip' })}>Skip</button>}
         </div>
       )}
 
       {/* The stage announces the verdict; this adds what it only draws. */}
-      <p className="sr-only" aria-live="polite">{survival ? view.last && (view.last.correct ? 'Right' : 'Wrong') : result && `${solutionText(view)} ${Math.round(result.score * 1000)} points.`}</p>
+      <p className="sr-only" aria-live="polite">{survival ? view.last && (view.last.correct ? 'Right' : 'Wrong') : result && `${solutionText(view)}${mode === 'learn' ? '' : ` ${Math.round(result.score * 1000)} points.`}`}</p>
       {reconnecting && <p className="notice lost" role="alert"><Icon name="offline" size={18} />Reconnecting…</p>}
 
       {waitingTurn && turn && <Handover turn={turn} color={me?.color} view={view} onReady={() => { setAway(false); beginTurn!(); }} />}
@@ -180,7 +186,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
         <div className="veil solid"><div className="handover">{!leaving && <><h2>Paused</h2><button className="btn primary big" autoFocus onClick={() => setAway(false)}>Continue</button></>}</div></div>
       )}
       {stuck && holding.length > 0 && (
-        <p className="notice lost" role="status"><span>Waiting for {holding.map((p) => p.name).join(', ')}</span><button className="btn small" onClick={() => client.skipWaiting?.()}>Go on without</button></p>
+        <p className="notice lost" role="status"><button className="btn" onClick={() => client.skipWaiting?.()}>Go on without {holding.map((p) => p.name).join(', ')}</button></p>
       )}
       {view.phase === 'error' && (
         <div className="veil" role="alert"><div className="panel veil-card"><h2>Game stopped</h2><p>{view.error ?? 'Something went wrong.'}</p><button className="btn primary" onClick={onQuit}>Leave</button></div></div>
@@ -191,7 +197,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
           {mode === 'learn' && <p>Progress is saved</p>}
           <div className="dialog-go">
             <button className="btn" onClick={onQuit}>Leave</button>
-            {canFinish && <button className="btn" onClick={() => { setLeaving(false); client.finish(); }}>{mode === 'learn' ? 'End game' : 'End for all'}</button>}
+            {canFinish && <button className="btn" onClick={() => { setLeaving(false); client.finish(); }}>End for all</button>}
             <button className="btn primary" onClick={() => setLeaving(false)}>Continue</button>
           </div>
         </Dialog>
@@ -250,7 +256,7 @@ function Hud({ view, viewTime, meId, hotseat, paused, onLeave, showPlayers, onPl
   const strip = left !== null && full.current.ms ? left / full.current.ms : null;
 
   const points = useRef<HTMLElement>(null), total = useRef<HTMLSpanElement>(null);
-  const won = result && !hotseat ? Math.round(result.score * 1000) : 0;
+  const won = result && mode === 'versus' && !hotseat ? Math.round(result.score * 1000) : 0;
   useEffect(() => { if (won && points.current && total.current) flyTo(points.current, total.current); }, [won, view.round]);
   return (
     <header className="hud">
@@ -264,7 +270,7 @@ function Hud({ view, viewTime, meId, hotseat, paused, onLeave, showPlayers, onPl
             {view.learn ? <><Icon name="check" size={18} /><b>{view.learn.mastered}</b>/{view.learn.total}</> : <><b>{round}</b>{view.totalRounds ? `/${view.totalRounds}` : ''}</>}
           </span>
           <span className="hud-mid">
-            {result && !hotseat ? <span key={view.round} className={`verdict ${verdict(result).tone}`}><Icon name={result.correct ? 'check' : 'close'} size={18} /><span className={won > 0 ? 'word' : undefined}>{verdict(result).word}</span>{won > 0 && <b ref={points} className="num">+{won.toLocaleString('en')}</b>}</span>
+            {result ? mode === 'versus' && !hotseat && <span key={view.round} className={`verdict ${verdict(result).tone}`}><b ref={points} className="num">+{won.toLocaleString('en')}</b></span>
               : asking && secs !== null && <span className={`clock num${secs <= 5 ? ' low' : ''}`} role="timer" aria-label={`${secs} seconds left`}>{secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : secs}</span>}
           </span>
           {mode !== 'versus' && view.streak > 1 && <span key={view.streak} className="hud-streak num pop" aria-label={`${view.streak} in a row`}><Icon name="flame" size={20} />{view.streak}</span>}

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { GameData } from '@shared/data.ts';
 import type { GameConfig } from '@shared/types.ts';
 import type { RoomConnection } from '../net/online.ts';
@@ -31,6 +31,19 @@ export function RoomBar({ conn }: { conn: RoomConnection }) {
   );
 }
 
+/** Says for a moment who has left for good. */
+function Left({ conn }: { conn: RoomConnection }) {
+  const [name, setName] = useState('');
+  const players = conn.room?.players, before = useRef(players);
+  useEffect(() => {
+    const left = before.current?.filter((p) => p.id !== conn.meId && !players?.some((x) => x.id === p.id)) ?? [];
+    before.current = players;
+    if (left.length) setName(left.map((p) => p.name).join(', '));
+  }, [players, conn]);
+  useEffect(() => { if (!name) return; const t = setTimeout(() => setName(''), 4000); return () => clearTimeout(t); }, [name]);
+  return <p className={name ? 'notice toast' : 'sr-only'} role="status">{name && `${name} left`}</p>;
+}
+
 export function Room({ conn, data }: { conn: RoomConnection; data: GameData }) {
   const { leaveRoom } = useApp();
   useSyncExternalStore(conn.subscribe, conn.getSnapshot);
@@ -43,15 +56,16 @@ export function Room({ conn, data }: { conn: RoomConnection; data: GameData }) {
       <button className="btn primary" onClick={() => leaveRoom()}>Back</button></main></Page>
   );
   if (!room) return <p className="wait" role="status">Joining…</p>;
-  if (view) return (
+  if (view) return <>
+    <Left conn={conn} />
     <Game client={conn.client} view={view} data={data} canFinish={conn.isHost} reconnecting={conn.state === 'reconnecting'} onQuit={() => leaveRoom()} again={conn.isHost ? () => conn.start() : undefined}
       resultActions={<>
         {conn.isHost ? <><button className="btn primary big" onClick={() => conn.start()}><Icon name="restart" />Rematch</button><button className="btn" onClick={() => conn.toLobby()}><Icon name="sliders" size={18} />Customize</button></>
           : <p className="muted" role="status">Waiting for the host</p>}
         <button className="btn" onClick={() => leaveRoom()}>Leave</button>
       </>} />
-  );
-  return <Lobby conn={conn} refused={refused} />;
+  </>;
+  return <><Left conn={conn} /><Lobby conn={conn} refused={refused} /></>;
 }
 
 function Lobby({ conn, refused }: { conn: RoomConnection; refused: string }) {

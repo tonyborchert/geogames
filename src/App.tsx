@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { GameData } from '@shared/data.ts';
+import { MINIGAMES } from '@shared/minigames.ts';
 import type { GameConfig } from '@shared/types.ts';
 import { initDiscord, type DiscordIdentity } from './net/discord.ts';
 import { isDiscord } from './net/frame.ts';
@@ -7,9 +7,10 @@ import type { LocalGameClient } from './net/local.ts';
 import { resumable, RoomConnection } from './net/online.ts';
 import { fetchMapsKey, findServer, linkedRoom, probeServer, type FoundServer } from './net/serverUrl.ts';
 import { AppCtx, go, nav, replaceTo, useApp, type AppState } from './ui/app.ts';
+import { data } from './ui/data.ts';
 import { Icon } from './ui/icons.tsx';
 import { play as playSound } from './ui/feel.ts';
-import { lessonOf, lessonState, loadSetups, parseShare, playerName, playMode, saveLesson, savePlayerName, saveSetups, setStreet, type PlayMode, type Setup } from './ui/setup.ts';
+import { lessonConfig, lessonOf, lessonState, loadLearnView, loadSetups, nextLesson, parseShare, playerName, playMode, saveLearnView, saveLesson, savePlayerName, saveSetups, setStreet, type PlayMode, type Setup } from './ui/setup.ts';
 import { Game } from './screens/Game.tsx';
 import { Home } from './screens/Home.tsx';
 import { Launch } from './screens/Launch.tsx';
@@ -18,12 +19,6 @@ import { Online } from './screens/Online.tsx';
 import { Room, RoomBar, seedLobby } from './screens/Room.tsx';
 import { Settings } from './screens/Settings.tsx';
 import { Customize } from './screens/Setup.tsx';
-
-const data = new GameData(async (path) => {
-  const res = await fetch(`${import.meta.env.BASE_URL}data/${path}`);
-  if (!res.ok) throw new Error(`${path}: ${res.status}`);
-  return res.json() as Promise<unknown>;
-});
 
 const onHash = (f: () => void) => {
   const changed = () => { if (!nav.block?.()) f(); };
@@ -214,7 +209,10 @@ function LocalGame({ run }: { run: LocalRun }) {
 
 function RunningLocal({ client, config, onReady, onQuit, again, change }: { client: LocalGameClient; config: GameConfig; onReady(on: boolean): void; onQuit(): void; again(): void; change(): void }) {
   const view = useSyncExternalStore(client.subscribe, client.getView);
+  const { play } = useApp();
   const [askQuit, setAskQuit] = useState(0);
+  const [drawn, setDrawn] = useState(false);
+  const onDrawn = useCallback(() => setDrawn(true), []);
   const phase = view?.phase, learn = view?.learn;
   const running = phase === 'loading' || phase === 'question' || phase === 'reveal';
   useEffect(() => {
@@ -232,10 +230,17 @@ function RunningLocal({ client, config, onReady, onQuit, again, change }: { clie
   useEffect(() => {
     if (learn && (phase === 'reveal' || phase === 'finished')) saveLesson(lessonOf(config), client.masteredKeys(), learn.total);
   }, [client, config, learn, phase]);
-  useEffect(() => { if (phase && phase !== 'loading') onReady(true); }, [phase, onReady]);
+  // The first question and its clock wait for the globe; the loading screen covers both until then.
+  const ready = phase === 'error' || (drawn && !!phase && phase !== 'loading');
+  useEffect(() => { client.hold(!ready); onReady(ready); }, [client, ready, onReady]);
+  useEffect(() => { const t = setTimeout(onDrawn, 8000); return () => clearTimeout(t); }, [onDrawn]);
   if (!view) return null;
-  const unfinished = learn && learn.mastered < learn.total;
-  return <Game client={client} view={view} data={data} turn={client.turn} beginTurn={() => client.beginTurn()} pause={client.setPaused} paused={client.paused} canFinish={config.mode === 'learn'} askQuit={askQuit} onQuit={onQuit}
-    again={again} resultActions={<><button className="btn primary big" onClick={again}><Icon name={unfinished ? 'next' : 'restart'} />{unfinished ? 'Continue' : 'Again'}</button>
+  // A finished lesson leads on to the next one of its place.
+  const upcoming = learn && phase === 'finished' ? nextLesson(lessonOf(config)) : null;
+  const main = upcoming ? () => { saveLearnView({ ...loadLearnView(), last: upcoming }); play(lessonConfig(upcoming, config.options.answerMode), ['']); } : again;
+  return <Game client={client} view={view} data={data} turn={client.turn} beginTurn={() => client.beginTurn()} pause={client.setPaused} paused={client.paused} canFinish={false} onDrawn={onDrawn} askQuit={askQuit} onQuit={onQuit}
+    again={main} resultActions={<>
+      {upcoming && <button className="btn primary big" onClick={main}><Icon name={upcoming.game} />{MINIGAMES[upcoming.game].name}<Icon name="next" size={18} /></button>}
+      <button className={upcoming ? 'btn' : 'btn primary big'} onClick={again}><Icon name="restart" size={upcoming ? 18 : undefined} />Again</button>
       {learn ? <button className="btn" onClick={onQuit}>Minigames</button> : <><button className="btn" onClick={change}><Icon name="sliders" size={18} />Customize</button><button className="btn" onClick={onQuit}>Home</button></>}</>} />;
 }

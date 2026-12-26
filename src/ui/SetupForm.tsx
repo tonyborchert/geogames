@@ -14,7 +14,9 @@ export const Why = ({ game, tag, id }: { game: MinigameId; tag: string; id?: str
   <small id={id}>{game === 'streetview' && tag.startsWith('Needs a ') ? <a href="#/settings">{tag}</a> : tag}</small>;
 
 function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChange(c: GameConfig): void }) {
-  const possible = (g: MinigameId) => !c.regions.length || c.regions.some((r) => fits(g, r, c.tier));
+  // Without a place everything can be chosen, except what does not work anywhere.
+  const where = (g: MinigameId) => (c.regions.length || g !== 'streetview' ? c.regions : ['world']);
+  const possible = (g: MinigameId) => !where(g).length || where(g).some((r) => fits(g, r, c.tier));
   const names = (ids: string[]) => list(ids.map((r) => regionInfo(r).name));
   return (
     <section className="step" aria-labelledby="st-games">
@@ -29,7 +31,7 @@ function Games({ c, matrix, onChange }: { c: GameConfig; matrix: boolean; onChan
         <div className="tiles">
           {MINIGAME_IDS.map((id) => {
             const ok = possible(id);
-            const missing = c.regions.filter((r) => !fits(id, r, c.tier));
+            const missing = where(id).filter((r) => !fits(id, r, c.tier));
             const tag = !missing.length ? '' : ok ? `Not in ${missing.length > 1 ? `${missing.length} places` : regionInfo(missing[0]!).name}` : whyNot(id, missing[0]!, c.tier)!;
             return (
               <label key={id} className="tile" title={ok && missing.length > 1 ? names(missing) : undefined}>
