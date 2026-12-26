@@ -230,7 +230,11 @@ export interface SessionView {
   /** survival only, once finished: every question asked with its solution and answers, in order. */
   history?: { question: Question; reveal: Reveal }[];
   /** survival only. Drains at `drainPerSec` while phase === 'question'. Starts at 100, capped at `max`. */
-  energy?: { value: number; max: number; drainPerSec: number; lastDelta: number };
+  energy?: {
+    value: number; max: number; drainPerSec: number; lastDelta: number;
+    /** From right answers in a row: how much the next right answer is multiplied by (1 = no boost), and progress 0..1 to the next level (1 at the top level). */
+    boost: { level: number; factor: number; progress: number };
+  };
   /** learn only. */
   learn?: { mastered: number; total: number; missed: string[] };
   /** Team stats for survival / casual / learn. */
