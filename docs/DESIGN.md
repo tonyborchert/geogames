@@ -48,3 +48,29 @@ It should feel like a game, not like a web form. Every design shares this behavi
 - You always know what is asked, how to answer, how it went, and what comes next, without reading a sentence.
 - Back always goes one step back. Starting again after a game is one press.
 - Phone: main actions within reach of the thumb, targets of at least 48 px, the globe never hidden by the keyboard or a card.
+
+## One system (user feedback: "much better, consistent"; "the home button should not be different on each page")
+Every page and every minigame is built from the same few parts, in the same places. A part that exists is used; nobody styles a second version of it. Pictures of the state before: `.cache/audit/` (D- desktop, P- phone).
+
+**One frame for every menu page** (Home, Customize, Learn, Settings, Online, Room, Results, Review), one component `Page`:
+- Same content width (max 1120 px), same side margins, same header height and position. Nothing jumps when pages change.
+- Top left: **the Home button**, always the same globe symbol, size and place, on every page and in every game. No arrow, no ×, no extra "Home" buttons elsewhere. On Home it is the same symbol with the name beside it. In a running game or a room it first asks briefly.
+- Then the page title in one size. Top right: design, sound, settings, the same three icon buttons on every menu page. The "?" goes.
+- Behind every menu page lies the same globe as on Home, in the same place, calmer where there is content on top. Pages change with one and the same short motion.
+- The main action is always the same large button at the bottom right of the content (phone: full width at the bottom), on Results too ("Again"). At most one filled primary button per screen.
+
+**One frame for every game screen**, one component `Hud`: Home button left, in the middle the energy bar (Survival) or the timer bar (Versus) in the same place and height, on the right the count or score. Learn uses the same bar for its progress.
+
+**One question card** for all twelve minigames, same width and position (Match up may be wider), always in this order:
+1. the task in one line (question) or **the solution in the same line** (reveal): always the answer itself, large, with tick or cross. Never the repeated question ("Where is Guatemala City?", "Find Qatar" and "Which is which?" are wrong there).
+2. the thing itself (flag, figures, legend) if there is one
+3. the input
+4. on reveal: the players' rows, always last, also in Match up and Figures
+No sources, units or notes that are not needed to play ("mledoze/countries" goes to Settings).
+- One submit button for all: same place in the card, same look, the word "Answer" everywhere ("Confirm", "Check" and "Place your pin" go). Skip is the same quiet button at the bottom right everywhere, and "Next" stands in exactly the same place afterwards.
+
+**One language on the globe:** what is asked about = accent colour; the right solution = green, always, also for capitals and Figures; a wrong pick = red; start and end of a route = the two route colours; players = their colours. Labels have one style. The camera always frames the solution so that it fills a good part of the free space (routes and small countries were tiny).
+
+**One set of parts:** button (primary, normal, quiet, each in one height plus one large), icon button, chip, tile, switch, field, panel, dialog, badge. One border strength, one radius scale, one shadow scale, spacing in steps of 4. The minigame tile is the same in Customize, Learn, Room and Review; Learn only adds its progress ring. Each design changes the material of these parts, never their position, size or behaviour.
+
+**Loading** shows the calm globe without a marked country (it looked like a question) and only when something really takes longer than 300 ms.
