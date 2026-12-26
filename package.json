@@ -12,7 +12,8 @@
     "data": "tsx scripts/build-data.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "playable": "tsx scripts/build-playable.ts"
   },
   "dependencies": {
     "@discord/embedded-app-sdk": "^2.5.0",

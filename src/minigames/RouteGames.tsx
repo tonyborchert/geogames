@@ -157,7 +157,7 @@ export function CityPath({ q }: { q: Q<'city-path'> }) {
       answerText={(x) => (x.type === 'path' ? list(x.ids, byId) : null)}>
       {!reveal && (borders.failed ? <p className="gg-note">Borders did not load. <button type="button" className="btn" onClick={borders.retry}>Try again</button></p> :
         <PathControls entry={entry}>
-          <div className="gg-picked"><span>{route ? <>Your route: <b className="num">{fmtKm(route.lengthKm)}</b></> : 'Not connected yet'}</span>
+          <div className="gg-picked"><span>{route ? <>Your route: <b className="num">{fmtKm(route.lengthKm)}</b></> : link.connected ? 'These touch, but only at a cut-off part of a country. Name another way round.' : 'Not connected yet'}</span>
             {!locked && <button type="button" className="btn primary" disabled={!route} onClick={send}>Submit route</button>}</div>
         </PathControls>)}
       {best && (
