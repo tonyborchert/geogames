@@ -1,101 +1,106 @@
-# Design system: eight designs, each with light and dark
+# Design
 
-The player picks a design and a mode (Light / Dark / System) in the app. Both apply instantly, globe included, and are remembered.
-`<html data-design="meridian|orbit|signpost|autobahn|trailhead|expedition|survey|nautical" data-mode="light|dark">`. Set before first paint (tiny inline-free script or first import), default design `meridian`, default mode System.
+How GeoGames looks and feels today. Why: [DECISIONS.md](DECISIONS.md).
 
-A design is more than a palette: it changes type, corner shape, borders, shadows, density of ornament and the globe itself. Layout and behaviour stay the same.
+## Principles
+1. **A game, not a form.** Everything answers at once, and right or wrong is felt.
+2. **As few words as possible.** What the globe, a picture, a colour or a position already says is never written as well.
+3. **One system.** Every page and every minigame is built from the same parts in the same places.
+4. **Nothing in the way.** One Enter answers, the solution shows briefly, the next question comes by itself.
 
-| Design | Character | Type | Shape | Colour idea |
+## Eight designs, each light and dark
+The player picks a design and a mode (light, dark, system). Both apply at once, the globe included, and are remembered. Default: Meridian, system.
+In the page: `<html data-design="…" data-mode="light|dark">`.
+
+A design changes colours, type, corners, borders, shadows, ornament and the globe. It never changes the position, size or behaviour of anything.
+
+| Design | Character | Type | Shape | Colours |
 |---|---|---|---|---|
-| Meridian | modern, calm, precise; the default | Geist + Geist Mono | 12 px radius, hairlines, soft shadow | near-white / near-black neutrals with one confident cobalt accent; pale grey-blue globe in light, graphite globe in dark |
-| Signpost | road signs | Overpass + Overpass Mono | 6 px radius, thick inset sign borders | sign green, marker yellow; daylight sky and paper land in light, deep sea ink in dark |
-| Expedition | printed atlas | Newsreader headings, Instrument Sans text | 2 px radius, double rules, no shadows, **no dashed or chequered line round the globe or the page** (user dislikes it) | light: cool white paper, engraved blue sea, rust red accent; dark: night-chart navy with pale brass lines |
-| Autobahn | a second take on road signs: German motorway | Barlow Condensed headings, Barlow text | 8 px radius, thin white inset line, white arrows and route numbers | motorway blue surfaces with white type; light: pale concrete with blue signs; dark: asphalt; yellow and white only as sign accents |
-| Trailhead | a third take on signs: national park and hiking trail | National Park | 4 px radius, chunky routed-wood lettering, coloured trail blazes as markers | dark: deep forest and bark brown with pale lettering; light: cool lichen grey-green with brown signs; blaze orange accent |
-| Survey | a second take on Expedition: modern topographic map | Archivo headings and text, tabular figures | square corners, hairlines, contour lines as quiet ornament, map-sheet numbers | light: clean white sheet, contour brown, forest green, water blue, one signal red; dark: slate with luminous contours |
-| Nautical | a third take on Expedition: sea chart | Source Serif 4 headings, Public Sans text | 3 px radius, single rules, depth bands in the sea, compass rose used once | light: chart blue shallows, buff land, magenta accent as on real charts; dark: night-bridge red-on-black with dim blue |
-| Orbit | playful, lively | Bricolage Grotesque headings, Onest text | 20 px radius, chunky pressed-edge buttons | saturated flat colour: tangerine and teal on pale mint in light, on aubergine in dark |
+| Meridian | modern, calm, precise; the default | Geist, Geist Mono | 12 px corners, hairlines, soft shadow | near-white or near-black with one cobalt accent |
+| Orbit | playful, lively | Bricolage Grotesque, Onest | 20 px corners, chunky pressed-edge buttons | tangerine and teal on pale mint, or on aubergine |
+| Signpost | road signs | Overpass, Overpass Mono | 6 px corners, thick inset borders | sign green, marker yellow |
+| Autobahn | German motorway signs | Barlow Condensed, Barlow | 8 px corners, thin white inset line | motorway blue with white type; concrete or asphalt behind |
+| Trailhead | hiking trail and national park | National Park | 4 px corners, routed-wood lettering | forest and bark, blaze orange accent |
+| Expedition | printed atlas | Newsreader, Instrument Sans | 2 px corners, double rules, no shadows | cool paper and rust red, or night navy and pale brass |
+| Survey | modern topographic map | Archivo | square corners, hairlines, contour lines | clean white with contour brown and signal red, or slate |
+| Nautical | sea chart | Source Serif 4, Public Sans | 3 px corners, single rules, depth bands | chart blue, buff land and magenta, or red on black at night |
 
-## Tokens (the only colours components may use)
-Surfaces: `--bg --surface --surface-2 --line --text --muted`
-Action: `--accent --accent-hover --accent-text` (text on accent) `--focus`
-Meaning: `--good --bad --warn` and `--good-text --bad-text --warn-text` (text on them)
-Path games: `--path-start --path-end --path-none`
-Globe: `--map-space --map-atmosphere --map-sea --map-land --map-land-alt --map-border --map-highlight --map-label --map-label-bg`
-Shape: `--r --r-sm --border-w --shadow --gap`
-Type: `--font --font-display --mono`
+**Never** a dashed, dotted or chequered line, least of all as a frame round the globe or the page. A test checks this.
 
-Rules: text contrast at least 4.5:1 and controls 3:1 in all eight combinations; good and bad differ by more than hue (icon or label too); player colours stay readable on every globe; no literal colours outside the theme files.
-The globe listens for changes of the two attributes (MutationObserver) and repaints without rebuilding the map or losing pins.
+## Tokens
+All colours come from `src/ui/theme.css`; components use nothing else.
 
-The picker groups them: Modern (Meridian, Orbit), Signs (Signpost, Autobahn, Trailhead), Atlas (Expedition, Survey, Nautical).
-No design may put a dashed, dotted or chequered frame round the globe or the page.
+| For | Tokens |
+|---|---|
+| surfaces and text | `--bg --surface --surface-2 --text --muted`; `--line` outlines controls, `--rule` divides |
+| action | `--accent --accent-hover --accent-text --focus` |
+| meaning | `--good --bad --warn`, each with `-text`; `--gold --gold-text` for perfect answers |
+| Border hop and Short trip | `--path-start --path-end --path-none` |
+| globe | `--map-space --map-atmosphere --map-sea --map-shelf --map-land --map-land-alt --map-border --map-highlight --map-shape --map-fan --map-label --map-label-bg` |
+| shape and type | `--r --r-sm --border-w --shadow --gap`, `--font --font-display --mono` |
+| spacing and motion | `--gap-1` to `--gap-6`, `--t-press --t-pop --t-move --ease-out --ease-spring` (in `app.css`) |
 
-## Game feel (user feedback: "more satisfying, logical, and like a game")
-It should feel like a game, not like a web form. Every design shares this behaviour; each gives it its own material.
+`tests/ui-contrast.test.ts` checks all sixteen combinations: text at least 4.5:1, controls 3:1, and colours that lie side by side on the globe must be easy to tell apart. Good and bad always differ by a sign as well, never by colour alone.
 
-**Everything answers at once.** Press: the control goes down within one frame and springs back. Hover and focus are visible. Nothing waits for an animation, and input is never blocked by one.
+## Page frame
+Menu pages use the component `Page`, games the component `Hud`.
 
-**Motion with a reason.** One small set of timings and springs as tokens (`--t-press`, `--t-pop`, `--t-move`, `--ease-spring`), used everywhere. Screens connect: the globe on Home is the globe you play on, so starting a game flies into it, and leaving flies out again. Cards come from where they belong. Transform and opacity only, 60 fps. Reduced motion gets fades.
+- Content is at most 1120 px wide and lines up with the header.
+- **Top left: the Home button,** the same symbol, size and place on every page and in every game. In a running game or a room it asks first. There is no other way home and no back arrow.
+- **Top right:** design, sound, settings.
+- **Main action:** one large button at the bottom right, on a phone across the bottom. At most one filled button per screen.
+- **In a game:** Home button left, energy bar (Survival), time (Versus) or progress (Learn) in the middle, score right. Skip sits at the bottom right.
+- The same globe lies behind all menu pages.
 
-**Winning and losing are felt.** Right: the answer locks in, the place lights up on the globe, points fly to the score and count up, the streak grows. Wrong: a short shake, the right answer shown clearly. Closer guesses in distance games get a bigger response, a perfect one a special one. A duel builds up: round intro, lead changes, last round marked, a real ending with the winner. A new record is celebrated. Never the same confetti for everything.
+## Question card
+The same for all twelve minigames, always in this order:
+1. **Headline:** the task, or after the answer the solution in the same place, with its sign. Never the repeated question.
+2. **The thing itself,** if there is one: flag, figures.
+3. **Input.** On the reveal instead: how the players did.
 
-**Sound.** Short, soft sounds made in the browser (no files to load): press, right (rising with the streak), wrong, energy low, boost, win. On by default at low volume, with a mute button on Home and in Settings that is remembered; never before the first press.
+There is an "Answer" button only where a pin has to be placed first and, on phones, beside a text field. There is no "Next".
 
-**Logical.**
-- One obvious main action per screen, always in the same place, always on Enter.
-- The same thing looks and behaves the same everywhere; what can be pressed looks pressable, what cannot does not.
-- You always know what is asked, how to answer, how it went, and what comes next, without reading a sentence.
-- Back always goes one step back. Starting again after a game is one press.
-- Phone: main actions within reach of the thumb, targets of at least 48 px, the globe never hidden by the keyboard or a card.
+## Text budget
+A test counts the visible words. Names of places, players and minigames do not count.
 
-## One system (user feedback: "much better, consistent"; "the home button should not be different on each page")
-Every page and every minigame is built from the same few parts, in the same places. A part that exists is used; nobody styles a second version of it. Pictures of the state before: `.cache/audit/` (D- desktop, P- phone).
+| Question | Solution | Home | Learn | Customize | Results |
+|---|---|---|---|---|---|
+| 6 | 6 | 8 | 20 | 25 | 8 |
 
-**One frame for every menu page** (Home, Customize, Learn, Settings, Online, Room, Results, Review), one component `Page`:
-- Same content width (max 1120 px), same side margins, same header height and position. Nothing jumps when pages change.
-- Top left: **the Home button**, always the same globe symbol, size and place, on every page and in every game. No arrow, no ×, no extra "Home" buttons elsewhere. On Home it is the same symbol with the name beside it. In a running game or a room it first asks briefly.
-- Then the page title in one size. Top right: design, sound, settings, the same three icon buttons on every menu page. The "?" goes.
-- Behind every menu page lies the same globe as on Home, in the same place, calmer where there is content on top. Pages change with one and the same short motion.
-- The main action is always the same large button at the bottom right of the content (phone: full width at the bottom), on Results too ("Again"). At most one filled primary button per screen.
+- Buttons have one word, two at most. No descriptions, hints or notes on the pages.
+- No second line under a task: "Where is Nairobi?" does not name the country. After the answer it may ("Nairobi, Kenya").
+- Longer texts only in Settings, behind a line that has to be opened.
+- Screen readers get full descriptions.
 
-**One frame for every game screen**, one component `Hud`: Home button left, in the middle the energy bar (Survival) or the timer bar (Versus) in the same place and height, on the right the count or score. Learn uses the same bar for its progress.
+## Globe
+| What | Colour |
+|---|---|
+| what is asked about | accent |
+| the solution | good, always |
+| a perfect, good, fair or missed answer | gold, good, neutral, bad |
+| start and end of a route | the two path colours |
+| players | their own colours |
 
-**One question card** for all twelve minigames, same width and position (Match up may be wider), always in this order:
-1. the task in one line (question) or **the solution in the same line** (reveal): always the answer itself, large, with tick or cross. Never the repeated question ("Where is Guatemala City?", "Find Qatar" and "Which is which?" are wrong there).
-2. the thing itself (flag, figures, legend) if there is one
-3. the input
-4. on reveal: the players' rows, always last, also in Match up and Figures
-No sources, units or notes that are not needed to play ("mledoze/countries" goes to Settings).
-- One submit button for all: same place in the card, same look, the word "Answer" everywhere ("Confirm", "Check" and "Place your pin" go). Skip is the same quiet button at the bottom right everywhere. There is no "Next": the game moves on by itself after the feedback (docs/PLAN.md, Fourth pass, 19).
+- **No circles round small countries and no dots.** The camera goes close enough to see the shape itself: at least about 60 px across, 48 px on a phone. The player can zoom out.
+- The camera always frames the solution so that it fills a good part of the free space.
+- Coasts and borders get finer while zooming in.
+- **On the line:** a soft fan opens from the city, strongest along the direction, fading evenly to both sides, with one thin edge and a fine line for the exact direction. The rest of the globe steps back to one calm grey. Its colour always says exactly what an answer there would score.
+- **Border hop and Short trip:** an empty globe apart from the two ends. Each named country pops up at its place; colours flow into it when it is linked. The last link is the moment: both colours run towards each other and the whole chain lights up.
 
-**One language on the globe:** what is asked about = accent colour; the right solution = green, always, also for capitals and Figures; a wrong pick = red; start and end of a route = the two route colours; players = their colours. Labels have one style. The camera always frames the solution so that it fills a good part of the free space (routes and small countries were tiny).
+## Energy bar
+One plain, thick bar with nothing inside or under it: no icon, no marks, no number. A boost is a badge at its end (×1.1, ×1.2, ×1.3).
+Winning shoots up with a slight overshoot; losing knocks a chunk out that drains away. Below 30 % everything tightens: colour, pulse, heartbeat, a dark edge round the picture.
 
-**One set of parts:** button (primary, normal, quiet, each in one height plus one large), icon button, chip, tile, switch, field, panel, dialog, badge. One border strength, one radius scale, one shadow scale, spacing in steps of 4. The minigame tile is the same in Customize, Learn, Room and Review; Learn only adds its progress ring. Each design changes the material of these parts, never their position, size or behaviour.
+## Match up and Figures
+No tables. Match up shows a card per unknown place with its figures large and an obvious empty spot; the place cards lie below. At most one short word per figure ("people", "income"), none where the unit says it ("81 years"). Two meaningful digits, whole and in words: "84 million", "$61,000".
 
-**Loading** shows the calm globe without a marked country (it looked like a question) and only when something really takes longer than 300 ms.
+## Pictures of the minigames
+Each tile shows a small scene of the game itself instead of an icon, drawn from real map shapes in the colours of the current design (`src/ui/scenes.tsx`). One idea per picture, recognisable at 96 px. On hover the scene makes its one move: the pin drops, the route draws itself.
 
-## Minigame pictures instead of icons (user: "I don't like the icons, show a simplified version of how it looks in the game")
-Each minigame tile shows a small, simplified scene of the game itself, drawn from real map shapes in the colours of the current design and mode: the same globe, the same highlight colours, the same pin, line and labels as in the game. Recognisable at 96 px, one idea per picture, no text except where the text is the game (a figure, a "?"). The scene fills the tile's upper part edge to edge, the name stands below. Selected: strong frame and tick, the picture keeps its colours. On hover or press the scene does its one move (the pin drops, the route draws itself, the country lights up); still with reduced motion.
-Flags: a real flag waving slightly. Name it: globe with one country lit. Outline: one lone shape. Capitals: lit country with its marked city. Pin the city: globe with pin. On the line: city with the green fan. Find it: hand on a country lighting up. Border hop: chain of countries between two coloured ones. Short trip: two cities with a route across countries. Figures: country with a bar chart. Match up: three small shapes joined to three figures. Where am I?: a street with horizon and a small globe in the corner.
-Where a small sign is needed in running text or in the review list, the same scene is used small, or nothing.
+## Motion and sound
+- Pressing answers within one frame. No animation ever delays an input.
+- Only transform and opacity. With "reduced motion" there are fades and plain colour changes.
+- Short, soft sounds made in the browser (`src/ui/sound.ts`), on at low volume, muted with one button that is remembered. Never before the first press.
 
-## On the line (user's reference)
-A soft green fan opens from the city: strongest along the direction, fading smoothly to both sides without steps, closed by one thin green edge along its sides and its far arc. A fine, slightly darker line marks the exact direction. The city is a dark dot with a white ring and a dark label in small capitals. The rest of the globe steps back: land in one calm grey, no borders, pale sea, fine graticule. The legend with bands and percentages is gone; the picture explains itself. On reveal the answer city appears with its angle drawn as a thin line from the origin and the best city beside it. Every design uses its own green or accent, same shape.
-
-**No second line under the task** (user: "we don't need the text"): the question card has its headline and nothing explaining it. "Where is Nairobi?" does not name the country, "Which city is on this line?" does not say "From Stockholm", since Stockholm is marked on the globe. The same for every other minigame: what the globe or the picture already shows is not written again. After the answer the country may stand beside the city ("Nairobi, Kenya").
-
-## Match up and Figures (user: "the table is really ugly, way too much text for each column")
-No table. Each unknown place is a card with its figures large and an obvious empty spot for the country; the country cards lie in a row below. At most one short word per figure ("people", "income"), none where the unit says it ("360,000 km²", "81 years"). No headings, grid lines, years or sources. Figures: the country, one word for what is asked, the input.
-
-## Text budget (user, repeatedly: "generally less text")
-A game, not a manual. Every visible word has to earn its place: if the player would do the same without it, it goes. What the globe, a picture, a colour or a position already says is never written as well.
-- **Question card:** the task in at most five words, nothing else. No hints, no counts ("Link them with 2 countries"), no placeholder that repeats the task ("Type the country" under "Which country?").
-- **Reveal:** the answer, and at most one figure ("412 km", "4°", "2 of 3"). No sentences.
-- **Menu pages:** title, tiles with their names, one main button. Headings only where two groups would otherwise be confused. No descriptions, no notes, no "x of y finished" beside a bar that shows it.
-- **Buttons:** one word, two at most.
-- **Errors:** three or four words and one button.
-- Longer texts live only in Settings behind a line one has to open (sources, key for Street View).
-Limits, checked by a test that counts the visible words (without place names, player names and numbers): question 6, reveal 6, Home 8, Learn 20, Customize 25 beside the names of regions, results 8. Screen readers keep their full descriptions.
-
-**No circles round countries** (user: "just zoom in a bit"). A country that is asked about, answered or shown is never ringed, however small. The camera goes close enough that the filled shape itself is easy to see (at least about 60 px across on desktop, 48 px on a phone), with enough of its surroundings to tell where it is: for a tiny one that means a clearly closer view, and the player can zoom out. The same on reveal and in the review.
+## Phones
+Usable from 360 px wide. Main actions in reach of the thumb, targets of at least 44 px, nothing scrolls sideways, and the globe is never fully hidden by the keyboard or a card. Everything can be played by keyboard alone on a computer.

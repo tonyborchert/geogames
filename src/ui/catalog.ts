@@ -2,7 +2,7 @@ import type { MinigameId, Region } from '@shared/types.ts';
 
 /**
  * Region names the setup needs before (or without) loading world.json, which is large.
- * tests/ui-catalog.test.tsx checks this list against the real data.
+ * tests/ui-setup.test.tsx checks this list against the real data.
  */
 export interface RegionInfo { id: string; name: string; kind: Region['kind']; units: string; group: string }
 
@@ -38,4 +38,4 @@ const MODE_NAMES: Record<string, string> = { survival: 'Survival', versus: 'Vers
 export const modeName = (id: string) => MODE_NAMES[id] ?? id;
 
 /** Games answered with a name, so the answer style applies. */
-export const NAME_GAMES: MinigameId[] = ['flag-name', 'territory-name', 'capital-name'];
+export const NAME_GAMES: MinigameId[] = ['flag-name', 'territory-name', 'outline-name', 'capital-name'];

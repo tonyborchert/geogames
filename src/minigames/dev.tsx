@@ -1,5 +1,5 @@
 /**
- * Development only: http://localhost:5204/src/minigames/dev.html?game=line-city&region=world&players=3&seed=2
+ * Development only: http://localhost:5173/src/minigames/dev.html?game=line-city&region=world&players=3&seed=2
  * Plays the real engine and data. More parameters: answer=type|choice|map, borders=0, tier, difficulty, design, mode, play=survival, pano=1 (made-up scenes) or pano=google (real ones, needs a key).
  */
 import '../ui/design.ts';

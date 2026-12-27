@@ -38,7 +38,7 @@ ODbL is share-alike for databases: `world.json` contains names and areas from ml
 npm run data
 ```
 
-Runs three steps in order: the base data, the finer geometry (`npm run data:detail`, which also corrects centres and city regions and so must never be left out) and the table of playable combinations. Needs `unzip` and, the first time, about 300 MB of downloads, plus 1.2 GB for the finer geometry. They are kept in `.cache/dl`, and later runs of the first step take well under a minute. A cached file is never refreshed on its own: delete it (or all of `.cache/dl`) to get newer data.
+Runs five steps in order: the base data, the finer geometry (`npm run data:detail`, which also corrects centres and city regions and so must never be left out), the separate parts of countries, the land for routes, and the tables of playable combinations and outlines (`npm run playable`). Needs `unzip` and, the first time, about 300 MB of downloads, plus 1.2 GB for the finer geometry. They are kept in `.cache/dl`, and later runs of the first step take well under a minute. A cached file is never refreshed on its own: delete it (or all of `.cache/dl`) to get newer data.
 Wikimedia limits how many flag originals an anonymous client may fetch; the build waits as long as the server asks, so a first run can take a long time in the flag step. `OFFLINE_FLAGS=1 npm run data` uses only cached flags and leaves the others out.
 The build stops if a country's subdivision count changes, if a shape has no territory or the other way round, or if an expected source polygon is gone. It prints differences between its sources (capitals, areas, borders) for a person to read. `npx vitest run tests/data` checks the shipped files.
 
@@ -49,7 +49,7 @@ npx tsx scripts/build-parts.ts     # shared/landmass.table.ts, half a minute
 npx tsx scripts/build-land.ts      # public/data/land.json, two minutes
 ```
 
-Both read the finished outlines, so run them after `data:detail`, whenever outlines or neighbours have changed, and `npm run playable` after them.
+`npm run data` includes both. They read the finished outlines, so when running them by hand do it after `data:detail`, whenever outlines or neighbours have changed, and `npm run playable` after them.
 
 `shared/landmass.table.ts` lists the separate parts of countries and subdivisions (Kaliningrad is `RUS/1`), with boxes that say which outline belongs to which part, and which part touches which. A part needs a land border and 200 km², or 50 km² when it is a twentieth of the main part, or a neighbour that the main part does not have (Ceuta, Nakhchivan). Water up to 1.5 km across does not separate, and neither do the river mouths of Zeeland and Delaware. Islands without a border belong to the part they lie beside, so the Aleutians go with Alaska; only islands more than 400 km from every part count as the main part. Malaysia, Indonesia and Puducherry have no clear main part and are never a start or an end.
 
@@ -73,7 +73,7 @@ npm run data:detail -- world DEU       # only these; `small-sub` for the small s
 1. Country areas from geoBoundaries, with the border decisions below and microstates from OpenStreetMap, are simplified as one topology and cut with OpenStreetMap's land. Land that the border lines miss goes to the nearest country. Lagoons and estuaries that the coarse map shows as water stay water.
 2. A country's subdivisions divide exactly that land, so both maps have the same coast.
 3. Each map is written at two levels: from zoom 5.5 with 300 m, from zoom 8 with 60 m tolerance (90 m for subdivisions above 10,000 km²), down to 1.5 m for the smallest states. Islands below about 0.08 km² are left out (0.004 km² in small island states).
-4. The levels are cut into cells of at most 12,000 points. `index.json` is `{ levels: [{ minZoom, maxError, cells: [{ file, bbox }] }] }`. A cell is TopoJSON with `territories` (id) and `lines` (`a`, `b`; without `b` it is a coast), the latter without the cut edges. What no territory covers is sea. Cells with sea only are not written, and none cross 180° or lie south of 60° S.
+4. The levels are cut into cells of at most 12,000 points. `geo/detail/index.json` (one per map) is `{ levels: [{ minZoom, maxError, cells: [{ file, bbox }] }] }`. A cell is TopoJSON with `territories` (id) and `lines` (`a`, `b`; without `b` it is a coast), the latter without the cut edges. What no territory covers is sea. Cells with sea only are not written, and none cross 180° or lie south of 60° S.
 
 SVG flags are refused if they hold scripts, event handlers, embedded images, `foreignObject`, entities, or references to anything outside the file. Refused or large (over 60 kB) ones are replaced by Commons' own PNG rendering.
 

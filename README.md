@@ -5,7 +5,20 @@ Twelve geography minigames on one 3D globe. Pick regions, pick games, play alone
 **Play: <https://tonyborchert.github.io/geogames/>**
 
 ## What you can play
-Street View, flags, name the shape, name the outline, capitals, pin the city, on the line, find it on the map, border hop, shortest trip, guess the figure, match the stats.
+| | |
+|---|---|
+| **Where am I?** | look around in Street View, then pin the place |
+| **Flags** | name the flag |
+| **Name it** | name the country that lights up |
+| **Outline** | name a country by its bare shape |
+| **Capitals** | name the marked capital |
+| **Pin the city** | find a city on the globe |
+| **On the line** | name a city in the direction shown |
+| **Find it** | click the country |
+| **Border hop** | link two countries through as few others as possible |
+| **Short trip** | link two cities by the shortest way over land |
+| **Figures** | guess the population, area, income and more |
+| **Match up** | find out which figures belong to which country |
 
 - **Where:** the world (well-known countries, all 197, or territories too), 19 areas from Europe to the Pacific islands, and the subdivisions of 26 countries (German Bundesländer, US states and so on).
 - **How:** Survival (your energy runs down, only right answers keep you going), Versus (most points after a set number of rounds) and Learn (one place and one game at a time, until you know it all). Everything starts with the well known and gets harder.
@@ -37,5 +50,13 @@ npm run server   # optional: online play on port 8787, found by the dev site aut
 
 Without a server the game is marked unavailable; everything else works. Players can also enter a key of their own in Settings. More in [Hosting](docs/HOSTING.md).
 
-## More
-[Hosting](docs/HOSTING.md) · [Discord Activity](docs/DISCORD.md) · [Data sources and licences](docs/DATA.md) · [Game rules and architecture](docs/PLAN.md) · [Design system](docs/DESIGN.md)
+## Documentation
+| | |
+|---|---|
+| [Game rules](docs/GAME.md) | how everything plays, with all numbers |
+| [Architecture](docs/ARCHITECTURE.md) | how the code is built, tests, how to add a minigame, region or design |
+| [Design](docs/DESIGN.md) | the eight designs, shared parts, rules for text and motion |
+| [Decisions](docs/DECISIONS.md) | why it is this way, what is open, what was never tested |
+| [Data](docs/DATA.md) | sources, licences, borders, rebuilding |
+| [Hosting](docs/HOSTING.md) | playing online, settings, Google key |
+| [Discord](docs/DISCORD.md) | setting up the Discord Activity |

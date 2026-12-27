@@ -69,6 +69,13 @@ test('options that do not apply are hidden; survival has neither time nor rounds
   expect(screen.queryByLabelText('Rounds')).toBeNull();
 });
 
+test.each(['flag-name', 'territory-name', 'outline-name', 'capital-name'] as const)('%s can be answered by typing or from four choices', (game) => {
+  render(<Harness start={cfg({ minigames: [game] })} />);
+  more();
+  fireEvent.click(within(screen.getByRole('group', { name: 'Answers' })).getByRole('radio', { name: '4 choices' }));
+  expect(latest.options.answerMode).toBe('choice');
+});
+
 test('only Survival and Versus can be chosen', () => {
   render(<Harness start={cfg()} />);
   expect(within(screen.getByRole('group', { name: 'Mode' })).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual(['Survival', 'Versus']);

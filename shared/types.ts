@@ -96,7 +96,7 @@ export interface MinigameMeta {
   regionKinds: Region['kind'][];
   /** Default seconds per question in timed play. */
   seconds: number;
-  /** 1 easy and quick … 3 hard or slow. Decides when survival asks it and what it is worth. */
+  /** 1 easy and quick … 3 hard or slow. Decides when survival asks it; what it is worth follows from usualSeconds (shared/minigames.ts). */
   level: 1 | 2 | 3;
 }
 

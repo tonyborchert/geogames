@@ -77,5 +77,5 @@ One key cannot have the website restriction and do both, because the server's lo
 Inside Discord: the `/backend` URL mapping, then the activity's own address.
 
 ## Limits
-16 players per room, at most 8 of them from one address (Discord activities excepted), 200 rooms. A round waits 8 seconds for a lost connection; its seat stays for 2 minutes, a room without anybody for 5. If the host is gone for 10 seconds, the next player becomes host.
+16 players per room, at most 8 of them from one address (Discord activities excepted), 200 rooms. A round waits 8 seconds for a lost connection; its seat stays for 2 minutes, a room without anybody for 5, and a room where nobody does anything is closed after 2 hours. If the host is gone for 10 seconds, the next player becomes host.
 `GET /health` returns `{"ok":true,"app":"geogames","v":1,"streetview":false}`; `streetview` says whether online games can use Street View.
