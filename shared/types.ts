@@ -117,8 +117,8 @@ export interface GameConfig {
   perRegion: Record<string, MinigameId[]>;
   /** Highest territory tier for world/area regions. */
   tier: Tier;
-  /** 1 easy (big cities, choices nearby are obvious) … 3 hard. Survival ramps up from here. */
-  difficulty: 1 | 2 | 3;
+  /** 1 easy (big cities, choices nearby are obvious), 2 medium, 3 hard, 4 extreme (the hardest from the first question on). Survival ramps up from here. */
+  difficulty: 1 | 2 | 3 | 4;
   options: {
     /** How flag-name, territory-name, outline-name and capital-name are answered ('map' only applies to flag-name; the others fall back to 'type'). */
     answerMode: AnswerMode;
@@ -195,8 +195,11 @@ export interface AnswerResult {
   correct: boolean;
   /** How the answer is to be shown; always set by the engine. perfect: gold, good: green, fair: neutral (gained a little or nothing), miss: red, energy was lost. Games with one right answer only know good and miss. */
   verdict?: Verdict;
-  /** What this answer added to the player's score; always set by the engine. */
+  /** What this answer added to the player's score, everything included; always set by the engine. */
   points?: number;
+  /** Right and quick, where a clock runs: 0..1, how quick compared with the usual time of the question, and how many of the `points` that brought. */
+  speed?: number;
+  bonus?: number;
   /** Short human text, e.g. "412 km away", "2 countries, best is 2". */
   detail: string;
   /** Extra geometry worth drawing. */
@@ -230,18 +233,22 @@ export interface SessionView {
   question?: Question;
   /** Milliseconds left at the moment this view was produced; null = untimed. Clients count down locally. */
   msLeft: number | null;
+  /** Only during the reveal: how long it lasts in all, so that what was won can run in for that long. */
+  revealMs?: number;
   reveal?: Reveal;
   /** Ordered as joined. In non-versus modes with several players the team shares the best answer of each round. */
   players: PlayerState[];
   /** survival only: how the previous question went, for the feedback on the bar during and after the brief reveal. */
-  last?: { questionId: string; score: number; correct: boolean; verdict?: Verdict; delta: number };
+  last?: { questionId: string; score: number; correct: boolean; verdict?: Verdict; delta: number; /** As in AnswerResult, and how much of `delta` it brought. */ speed?: number; bonus?: number };
   /** survival only, once finished: every question asked with its solution and answers, in order. */
   history?: { question: Question; reveal: Reveal }[];
   /** survival only. Drains at `drainPerSec` while phase === 'question'; stands still (0) during the reveal. Starts at 60, capped at `max`. */
   energy?: {
     value: number; max: number; drainPerSec: number; lastDelta: number;
-    /** From right answers in a row: how much the next right answer is multiplied by (1 = no boost), and progress 0..1 to the next level (1 at the top level). */
-    boost: { level: number; factor: number; progress: number };
+    /** What the next right answer is multiplied by, 1 (none) to 2. Every right answer lifts it, a quick one more; it cools by `coolPerSec` while a question is open; a miss ends it. */
+    boost: { factor: number; coolPerSec: number };
+    /** Won in the middle of this question by getting closer (Border hop, Short trip); `n` counts up. */
+    step?: { n: number; delta: number };
   };
   /** learn only. */
   learn?: { mastered: number; total: number; missed: string[] };
@@ -257,6 +264,8 @@ export interface GameClient {
   getView(): SessionView | null;
   subscribe(cb: () => void): () => void;
   submit(answer: Answer): void;
+  /** Border hop and Short trip: the places named so far. Counts if nothing better follows, and in survival every step closer wins energy at once. */
+  progress?(answer: Answer): void;
   /** Move on before the reveal ends by itself; ignored in its first 300 ms. Online it takes everyone connected. */
   next(): void;
   /** Ends an endless game and shows results. Online: host only. */
@@ -268,7 +277,7 @@ export interface GameClient {
 
 // ───────────────────────── Network protocol (JSON over WebSocket at /ws) ─────────────────────────
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface RoomView {
   code: string;
@@ -284,6 +293,8 @@ export type ClientMsg =
   | { t: 'config'; config: GameConfig }      // host
   | { t: 'start' }                           // host
   | { t: 'answer'; questionId: string; answer: Answer }
+  /** See GameClient.progress. */
+  | { t: 'progress'; questionId: string; answer: Answer }
   | { t: 'next' }
   | { t: 'finish' }                          // host
   /** Anyone who has answered, in an untimed question that has been open for a while: the others count as skipped. */

@@ -7,11 +7,16 @@ import { CapitalName, CityLocate, FlagName, TerritoryClick, TerritoryName } from
 import { CityPath, CountryPath, LineCity } from './RouteGames.tsx';
 import { StatGuess, StatMatch } from './StatGames.tsx';
 import { Streetview } from './Streetview.tsx';
+import { useEffects } from './effects.ts';
 import './stage.css';
 
 export interface StageProps {
   view: SessionView; meId: string; data: GameData;
   onSubmit(a: Answer): void;
+  /** Border hop and Short trip: the places named so far. */
+  onProgress?(a: Answer): void;
+  /** In a game, not in the review: the globe answers to right and wrong, and what was won flies to the bar. */
+  effects?: boolean;
   /** performance.now() when the view was made; without it, the moment the view first got here. */
   viewTime?: number;
   /** The clock is standing still (menu open in local play). */
@@ -43,8 +48,6 @@ function Game({ q }: { q: Question }) {
   }
 }
 
-const Bars = ({ plus }: { plus?: boolean }) => <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={plus ? 'M12 5v14M5 12h14' : 'M5 12h14'} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>;
-
 /** Card beside the globe on wide screens, above it on narrow ones; the shell's HUD is on top. `subject`: what is asked must also stay clear of the buttons at the bottom. */
 function measure(stage: HTMLElement, subject: boolean): Insets {
   if (stage.dataset.layout === 'corner') return { top: 0, right: 0, bottom: 0, left: 0 };
@@ -52,8 +55,7 @@ function measure(stage: HTMLElement, subject: boolean): Insets {
   const box = stage.getBoundingClientRect(), card = stage.querySelector('.gg-card')?.getBoundingClientRect();
   const narrow = box.width <= 760;
   if (!card) return { top: hud, right: 0, bottom: 0, left: 0 };
-  const zoom = stage.querySelector('.gg-zoom')?.getBoundingClientRect();
-  if (!narrow) return { top: hud, right: zoom?.width ? box.right - zoom.left : 68, bottom: subject ? 84 : 24, left: Math.min(card.right - box.left, box.width * 0.6) };
+  if (!narrow) return { top: hud, right: 24, bottom: subject ? 84 : 24, left: Math.min(card.right - box.left, box.width * 0.6) };
   // A tall card leaves little room: then let the globe run under it instead of shrinking to a dot.
   return { top: Math.min(card.bottom - box.top, box.height * 0.66), right: 0, bottom: 80, left: 0 };
 }
@@ -89,7 +91,7 @@ function useRegions(data: GameData, id: string | undefined, all: string[]) {
   return { base: (id && ready[id]) || null, failed, retry: () => again((n) => n + 1) };
 }
 
-export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, onDrawn, onTurn }: StageProps) {
+export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, onDrawn, onTurn, onProgress, effects }: StageProps) {
   const stage = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null);
   const [globe, setGlobe] = useState<Globe | null>(null);
   const [noGl, setNoGl] = useState(false);
@@ -101,7 +103,7 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, on
     try { loan = borrowGlobe(box.current!); } catch (e) { console.error(e); setNoGl(true); return; }
     const own = stage.current!;
     loan.globe.insets = (subject) => measure(own, subject);
-    loan.globe.obstacles = () => [...own.querySelectorAll('.gg-card, .gg-zoom'), ...document.querySelectorAll('.hud-go')].map((el) => el.getBoundingClientRect());
+    loan.globe.obstacles = () => [...own.querySelectorAll('.gg-card'), ...document.querySelectorAll('.hud-go')].map((el) => el.getBoundingClientRect());
     setGlobe(loan.globe);
     return () => { setGlobe(null); loan.release(); };
   }, []);
@@ -165,6 +167,11 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, on
     return true;
   }, [turn]);
 
+  const named = useRef<string | undefined>(undefined), onWay = useRef(onProgress);
+  onWay.current = onProgress;
+  const progress = useCallback((a: Answer) => { if (a.type === 'path') named.current = a.ids.at(-1); onWay.current?.(a); }, []);
+  useEffects({ globe: effects ? globe : null, view, meId, byId: assets?.byId, named, stage });
+
   // A Street View scene may take a moment to be found: nothing of the last solution stays on the globe meanwhile.
   useEffect(() => { if (view.phase === 'loading') globe?.clear(); }, [globe, view.phase]);
 
@@ -214,14 +221,10 @@ export function MinigameStage({ view, meId, data, onSubmit, viewTime, paused, on
       {noGl && <p className="panel gg-error">The globe needs WebGL, which this browser has turned off or does not support.</p>}
       {failed && <p className="panel gg-error">The map data did not load. <button type="button" className="btn primary" onClick={retry}>Try again</button></p>}
       {q && assets && (globe || noGl) && view.phase !== 'loading' && (
-        <PlayContext.Provider value={{ view, meId, reveal, locked, draft, shared: seats.current.size > 1, submit, assets, globe, layout, setLayout }}>
+        <PlayContext.Provider value={{ view, meId, reveal, locked, draft, shared: seats.current.size > 1, submit, progress, assets, globe, layout, setLayout }}>
           <Game key={turn} q={q} />
         </PlayContext.Provider>
       )}
-      {globe && <div className="gg-zoom">
-        <button type="button" className="btn square" aria-label="Zoom in" onClick={() => globe.zoomBy(1)}><Bars plus /></button>
-        <button type="button" className="btn square" aria-label="Zoom out" onClick={() => globe.zoomBy(-1)}><Bars /></button>
-      </div>}
     </div>
   );
 }

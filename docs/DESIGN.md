@@ -40,7 +40,7 @@ All colours come from `src/ui/theme.css`; components use nothing else.
 | shape and type | `--r --r-sm --border-w --shadow --gap`, `--font --font-display --mono` |
 | spacing and motion | `--gap-1` to `--gap-6`, `--t-press --t-pop --t-move --ease-out --ease-spring` (in `app.css`) |
 
-`tests/ui-contrast.test.ts` checks all sixteen combinations: text at least 4.5:1, controls 3:1, and colours that lie side by side on the globe must be easy to tell apart. Good and bad always differ by a sign as well, never by colour alone.
+`tests/ui-contrast.test.ts` checks all sixteen combinations: text at least 4.5:1, controls 3:1, and colours that lie side by side on the globe must be easy to tell apart. Good and bad always differ by a sign as well, never by colour alone: bad has one, good has none.
 
 ## Page frame
 Menu pages use the component `Page`, games the component `Hud`.
@@ -54,18 +54,18 @@ Menu pages use the component `Page`, games the component `Hud`.
 
 ## Question card
 The same for all twelve minigames, always in this order:
-1. **Headline:** the task, or after the answer the solution in the same place, with its sign. Never the repeated question.
+1. **Headline:** the task, or after the answer the solution in the same place. Right is the normal case and has no sign, never a check mark; a star, a wave or a cross stand for perfect, fair and missed. Never the repeated question.
 2. **The thing itself,** if there is one: flag, figures.
 3. **Input.** On the reveal instead: how the players did.
 
 There is an "Answer" button only where a pin has to be placed first and, on phones, beside a text field. There is no "Next".
 
 ## Text budget
-A test counts the visible words. Names of places, players and minigames do not count.
+A test counts the visible words. Names of places, players and minigames do not count. Match up may have one more, the names of its rows.
 
 | Question | Solution | Home | Learn | Customize | Results |
 |---|---|---|---|---|---|
-| 6 | 6 | 8 | 20 | 25 | 8 |
+| 6 | 6 | 8 | 20 | 28 | 8 |
 
 - Buttons have one word, two at most. No descriptions, hints or notes on the pages.
 - No second line under a task: "Where is Nairobi?" does not name the country. After the answer it may ("Nairobi, Kenya").
@@ -81,18 +81,27 @@ A test counts the visible words. Names of places, players and minigames do not c
 | start and end of a route | the two path colours |
 | players | their own colours |
 
-- **No circles round small countries and no dots.** The camera goes close enough to see the shape itself: at least about 60 px across, 48 px on a phone. The player can zoom out.
+- **No circles round small countries and no dots.** The camera goes close enough to see the shape itself: at least about 60 px across, 48 px on a phone. The player can zoom with the wheel, two fingers, a double click or the keys + and −; there are no buttons for it.
 - The camera always frames the solution so that it fills a good part of the free space.
 - Coasts and borders get finer while zooming in.
 - **On the line:** a soft fan opens from the city, strongest along the direction, fading evenly to both sides, with one thin edge and a fine line for the exact direction. The rest of the globe steps back to one calm grey. Its colour always says exactly what an answer there would score.
 - **Border hop and Short trip:** an empty globe apart from the two ends. Each named country pops up at its place; colours flow into it when it is linked. The last link is the moment: both colours run towards each other and the whole chain lights up.
 
 ## Energy bar
-One plain, thick bar with nothing inside or under it: no icon, no marks, no number. A boost is a badge at its end (×1.1, ×1.2, ×1.3).
-Winning shoots up with a slight overshoot; losing knocks a chunk out that drains away. Below 30 % everything tightens: colour, pulse, heartbeat, a dark edge round the picture.
+One plain, thick bar without icons or marks. **It never stands still:**
+- Light always runs through the fill, faster the higher the boost.
+- **The plus** rides on the tip of the bar, counts up and pours in for about 70 % of the time the solution shows. What quickness adds hangs on it as a gold flash and then merges into it. Each step of a path game is a short pour of its own.
+- **A miss** knocks a chunk out that drains away as long as the solution shows.
+- **The boost** is a badge at the end of the bar with two decimals (×1.46) that climb and cool as one watches. It fills up, turns gold, shakes when nearly full, throws sparks when it rises and breaks into pieces on a miss.
+- In Versus the time that was left runs out of the bar while the points pop up and fly to the score.
+
+ Below 30 % everything tightens: colour, pulse, heartbeat, a dark edge round the picture.
+
+## The globe answers
+Right: the land flashes up, waves run out from the place, the rim of the globe lights up, and sparks fly from there to the bar or the score (`src/minigames/effects.ts`, `react()` in `src/map/globe.ts`). Perfect and quick answers get more of it, in gold. Wrong: one short jolt and a red rim. A high boost makes the globe glow. Nothing of this in the review, and nothing with "reduced motion".
 
 ## Match up and Figures
-No tables. Match up shows a card per unknown place with its figures large and an obvious empty spot; the place cards lie below. At most one short word per figure ("people", "income"), none where the unit says it ("81 years"). Two meaningful digits, whole and in words: "84 million", "$61,000".
+Match up shows a card per unknown place with its figures large and an obvious empty spot; the place cards lie below. What a row is about stands **once** at its start with its unit ("People", "Area km²", "Income"), never on every card. On a phone each unknown is a line, with the names above the columns. Two meaningful digits, whole and short: "84M", "1.4B", "360K" km². Only money up to a million is written out, as on a payslip: "$61,000".
 
 ## Pictures of the minigames
 Each tile shows a small scene of the game itself instead of an icon, drawn from real map shapes in the colours of the current design (`src/ui/scenes.tsx`). One idea per picture, recognisable at 96 px. On hover the scene makes its one move: the pin drops, the route draws itself.

@@ -12,14 +12,14 @@ import { readScaled } from '../src/minigames/scaled.ts';
 const people = { unit: 'people' }, km2 = { unit: 'km²' }, money = { unit: 'US$' }, years = { unit: 'years' }, share = { unit: '%' };
 
 describe('figures', () => {
-  it('are told in two meaningful digits, whole and in words', () => {
+  it('are told in two meaningful digits, whole and short', () => {
     expect([formatStat(83_577_140, people), formatStat(1_450_935_791, people), formatStat(357_588, km2), formatStat(61_110, money), formatStat(81.29, years), formatStat(32.66, share), formatStat(8.97e6, people), formatStat(0.49, km2)])
-      .toEqual(['84 million', '1.5 billion', '360,000 km²', '$61,000', '81 years', '33%', '9 million', '0.49 km²']);
+      .toEqual(['84M', '1.5B', '360K km²', '$61,000', '81 years', '33%', '9M', '0.49 km²']);
   });
   it('are told alike within a column and never look the same when they differ', () => {
-    expect(formatStats([9.1e6, 1.4e6, 84e6], people)).toEqual(['9.1 million', '1.4 million', '84 million']);
+    expect(formatStats([9.1e6, 1.4e6, 84e6], people)).toEqual(['9.1M', '1.4M', '84M']);
     expect(formatStats([74.7, 74.9, 79], years)).toEqual(['74.7 years', '74.9 years', '79.0 years']);
-    expect(formatStats([9_187_430, 9_051_029, null], people)).toEqual(['9.19 million', '9.05 million', '–']);
+    expect(formatStats([9_187_430, 9_051_029, null], people)).toEqual(['9.19M', '9.05M', '–']);
     const rng = createRng(1);
     for (let i = 0; i < 300; i++) {
       const values = Array.from({ length: 4 }, () => Math.exp(rng.next() * 20) * (rng.next() < 0.3 ? 1.001 : 1)), near = [...values, values[0]! * 1.0004];
@@ -30,8 +30,8 @@ describe('figures', () => {
     expect([84e6, 393_349, 1.45e9, 764, 999_700].map(v => scaleOf(v, people))).toEqual([1e6, 1e3, 1e9, 1, 1e6]);
     expect([scaleOf(29e12, money), scaleOf(81, years), scaleOf(33, share)]).toEqual([1e12, 1, 1]);
     expect([unitOf(people, 1e6), unitOf(people), unitOf(km2, 1e3), unitOf(money, 1e3), unitOf(share)]).toEqual([
-      { before: '', after: 'million' }, { before: '', after: 'people' }, { before: '', after: 'thousand km²' }, { before: '$', after: 'thousand' }, { before: '', after: '%' }]);
-    expect([formatStat(357_588, km2, 1e3), formatStat(61_110, money, 1e3), formatStat(1_402_000, people, 1e6), formatStat(764, people, 1), formatStat(81.29, years, 1)]).toEqual(['358 thousand km²', '$61 thousand', '1.4 million', '764', '81 years']);
+      { before: '', after: 'M' }, { before: '', after: 'people' }, { before: '', after: 'K km²' }, { before: '$', after: 'K' }, { before: '', after: '%' }]);
+    expect([formatStat(357_588, km2, 1e3), formatStat(61_110, money, 1e3), formatStat(1_402_000, people, 1e6), formatStat(764, people, 1), formatStat(81.29, years, 1)]).toEqual(['358K km²', '$61K', '1.4M', '764', '81 years']);
   });
   it.each([
     ['84', 1e6, 84e6], ['340', 1e6, 340e6], ['1.4', 1e6, 1.4e6], ['1,4', 1e6, 1.4e6], ['84000000', 1e6, 84e6], ['84m', 1e6, 84e6], ['84 million', 1e6, 84e6], ['1.4 billion', 1e6, 1.4e9],

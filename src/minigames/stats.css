@@ -24,11 +24,18 @@
 .st-match { position: relative; display: grid; gap: var(--st-gap); user-select: none; -webkit-user-select: none; }
 .st-row { display: grid; grid-template-columns: repeat(var(--across, 3), minmax(0, 1fr)); gap: var(--st-gap); }
 .st-match[data-places='4'] { --across: 4; }
-.st-who { display: grid; align-content: space-between; gap: 12px; padding-top: 14px; border-radius: var(--r-sm); background: var(--surface-2); text-align: center; }
-.st-figure { display: grid; justify-items: center; padding: 0 12px; white-space: nowrap; }
+.st-board { --label: 58px; grid-template-columns: var(--label) repeat(var(--across, 3), minmax(0, 1fr)); grid-template-rows: repeat(var(--figures), auto) auto; row-gap: 12px; }
+.st-tray { margin-left: calc(58px + var(--st-gap)); }
+/* Each figure is explained once, at the start of its row. */
+.st-label { grid-area: var(--k) / 1; align-self: center; display: grid; line-height: 1.15; }
+.st-label:first-child { padding-top: 14px; }
+.st-label b { font-size: 16px; }
+.st-label span { font-size: 14px; color: var(--muted); }
+.st-who { grid-row: 1 / -1; display: grid; grid-template-rows: subgrid; border-radius: var(--r-sm); background: var(--surface-2); text-align: center; }
+.st-figure { display: grid; align-content: center; justify-items: center; padding: 0 12px; white-space: nowrap; }
+.st-figure:first-child { padding-top: 14px; }
 .st-figure b { font-family: var(--font-display); font-weight: var(--x-display-weight, 700); letter-spacing: var(--x-display-track, 0); font-size: 26px; line-height: 1.05; }
-[data-places='4'] .st-figure b { font-size: 21px; }
-.st-figure span { font-size: 15px; line-height: 1.3; color: var(--muted); }
+[data-places='4'] .st-figure b { font-size: 22px; }
 .st-figure i { justify-self: stretch; height: 6px; margin-top: 6px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in oklab, var(--text) 62%, var(--surface-2)) max(3px, calc(var(--p) * 100%)), color-mix(in oklab, var(--text) 13%, transparent) 0); }
 .st-slot { height: var(--tall); padding: 0; border: 0; border-radius: var(--r-sm); background: color-mix(in oklab, var(--text) 10%, var(--surface-2)); box-shadow: inset 0 2px 6px rgb(0 0 0 / .25); font: 700 30px/1 var(--font-display); color: var(--muted); cursor: pointer; transition: background-color .12s, box-shadow .12s; }
 .st-slot:disabled { cursor: default; }
@@ -83,22 +90,26 @@
 @keyframes st-cross { 0%, 60% { opacity: 1; } }
 
 @media (max-width: 760px) {
-  .gg-card:has(.st-match) { --st-gap: 8px; --tall: 80px; }
-  .st-who { gap: 10px; padding-top: 10px; }
-  .st-figure { padding: 0 8px; }
-  .st-figure b { font-size: 18px; }
-  .st-face { gap: 6px; padding: 6px 4px; }
-  .st-face b { font-size: 15px; }
-  .st-face img { flex-basis: 32px; }
-  /* Four: two by two, each figure with its word in one line, and flat cards. */
-  .gg-card:has([data-places='4']) { --tall: 54px; --tray: calc(2 * var(--tall) + var(--st-gap)); }
+  /* Turned on its side: a line for each unknown, its figures in columns under one heading, and the spot at the end. */
+  .gg-card:has(.st-match) { --st-gap: 7px; --tall: 56px; }
+  .st-board { grid-template-rows: auto; grid-template-columns: repeat(var(--figures), auto) minmax(96px, 32%); gap: 6px 0; }
+  .st-label { grid-area: 1 / var(--k); justify-self: center; display: flex; gap: 4px; align-items: baseline; }
+  .st-label:first-child { padding-top: 0; }
+  .st-label b { font-size: 14px; }
+  .st-label span { font-size: 13px; }
+  .st-who { grid-area: auto / 1 / auto / -1; grid-template: none / subgrid; align-items: center; }
+  .st-figure, .st-figure:first-child { padding: 0 7px; }
+  .st-figure b, [data-places='4'] .st-figure b { font-size: 17px; }
+  .st-figure i { height: 4px; margin-top: 4px; }
+  .st-tray { margin-left: 0; }
+  .st-face { gap: 4px; padding: 4px; }
+  .st-face b, [data-places='4'] .st-face b { font-size: 13px; }
+  .st-face :is(img, svg) { flex-basis: 24px; min-height: 14px; }
+  .st-slot { font-size: 24px; }
+  /* Four places wait two by two. */
+  .gg-card:has([data-places='4']) { --st-gap: 6px; --tall: 52px; --tray: calc(2 * var(--tall) + var(--st-gap)); }
   .st-match[data-places='4'] { --across: 2; }
-  [data-places='4'] .st-who { gap: 6px; padding-top: 8px; }
-  [data-places='4'] .st-figure { grid-template-columns: auto auto; justify-content: space-between; align-items: baseline; padding: 0 9px; }
-  [data-places='4'] .st-figure b { font-size: 17px; line-height: 1.25; }
-  [data-places='4'] .st-figure i { grid-column: 1 / -1; height: 4px; margin-top: 1px; }
-  [data-places='4'] .st-face { flex-direction: row; justify-content: flex-start; gap: 9px; padding: 6px 10px; }
-  [data-places='4'] .st-face :is(img, svg) { flex: 0 0 36px; width: 36px; height: 34px; min-height: 0; }
-  [data-places='4'] .st-face b { font-size: 15px; text-align: left; }
-  [data-places='4'] .st-slot { font-size: 24px; }
+  [data-places='4'] .st-place:not([data-placed]) .st-face { flex-direction: row; gap: 9px; }
+  [data-places='4'] .st-place:not([data-placed]) .st-face :is(img, svg) { flex: 0 0 34px; width: 34px; }
+  [data-places='4'] .st-place:not([data-placed]) .st-face b { font-size: 15px; text-align: left; }
 }

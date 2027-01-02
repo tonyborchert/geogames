@@ -8,7 +8,9 @@ import type { ServerOptions } from '../server/app';
 import { googlePanos } from '../server/streetview';
 import { parseMessage } from '../server/protocol';
 import { DEFAULT_CONFIG } from '../shared/config';
-import { cfg, Client, duo, right, serve, sleep } from './fixtures/server';
+import { missingSteps } from '../shared/path';
+import { PROTOCOL_VERSION } from '../shared/types';
+import { cfg, Client, duo, neighbors, right, serve, sleep } from './fixtures/server';
 
 describe('rooms', () => {
   it('plays a whole versus game, and shows nobody an answer before the reveal', async () => {
@@ -49,6 +51,19 @@ describe('rooms', () => {
     await b.until(() => b.view === null && !b.room.inGame);
     a.send({ t: 'start' });
     await b.phase('question', 1);
+  });
+
+  it('pays steps of a path game at once, for the whole team', async () => {
+    const { port } = await serve();
+    const [a, b] = await duo(port, cfg({ mode: 'survival', minigames: ['country-path'] }));
+    a.send({ t: 'start' });
+    await Promise.all([a.phase('question'), b.phase('question')]);
+    const q = a.view!.question as { id: string; from: string; to: string };
+    const of = (id: string) => neighbors.get(id) ?? [], step = of(q.from).find((id) => missingSteps([id], q.from, q.to, of) < missingSteps([], q.from, q.to, of))!;
+    a.send({ t: 'progress', questionId: q.id, answer: { type: 'path', ids: [step] } });
+    await b.until(() => !!b.view!.energy!.step);
+    expect(b.view!).toMatchObject({ phase: 'question', energy: { step: { n: 1 } } });
+    expect(JSON.stringify(b.view)).not.toContain('solution');
   });
 
   it('plays together: one good answer ends the round, and the host ends the game', async () => {
@@ -314,7 +329,7 @@ describe('hostile input', () => {
   it('limits guessing room codes', async () => {
     const { port } = await serve();
     const c = await Client.dial(port);
-    for (let n = 0; !c.errors().includes('rate') && n < 80; n++) { c.send({ t: 'join', v: 1, name: 'x', room: 'ZZZZ' }); await sleep(5); }
+    for (let n = 0; !c.errors().includes('rate') && n < 80; n++) { c.send({ t: 'join', v: PROTOCOL_VERSION, name: 'x', room: 'ZZZZ' }); await sleep(5); }
     expect(c.errors()).toContain('rate');
   });
 
@@ -363,11 +378,11 @@ describe('http', () => {
     for (const path of ['/health', '/.proxy/health', '/backend/health', '/.proxy/backend/health']) {
       const r = await get(port, path);
       expect(r.headers['access-control-allow-origin']).toBe('*');
-      expect(JSON.parse(r.body.toString())).toEqual({ ok: true, app: 'geogames', v: 1, streetview: false });
+      expect(JSON.parse(r.body.toString())).toEqual({ ok: true, app: 'geogames', v: PROTOCOL_VERSION, streetview: false });
     }
     for (const path of ['/.proxy/ws', '/backend/ws']) {
       const c = await Client.dial(port, path);
-      c.send({ t: 'join', v: 1, name: 'A' });
+      c.send({ t: 'join', v: PROTOCOL_VERSION, name: 'A' });
       await c.until(() => c.me !== '');
     }
     await expect(Client.dial(port, '/other')).rejects.toThrow('404');

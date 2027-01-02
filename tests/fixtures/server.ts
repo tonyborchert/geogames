@@ -5,15 +5,16 @@ import { WebSocket } from 'ws';
 import { startServer, type RunningServer, type ServerOptions } from '../../server/app';
 import { diskData } from '../../server/data';
 import { DEFAULT_CONFIG } from '../../shared/config';
-import type { Answer, ClientMsg, GameConfig, RoomView, ServerMsg, SessionView } from '../../shared/types';
+import { PROTOCOL_VERSION, type Answer, type ClientMsg, type GameConfig, type RoomView, type ServerMsg, type SessionView } from '../../shared/types';
 
 const root = resolve(import.meta.dirname, '../..');
 const data = diskData(root); // shared, so that the big files are read once
 const names = new Map<string, string>();
+export const neighbors = new Map<string, string[]>();
 const open: { close(): unknown }[] = [];
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-beforeAll(async () => { for (const c of (await data.world()).countries) names.set(c.id, c.name); });
+beforeAll(async () => { for (const c of (await data.world()).countries) { names.set(c.id, c.name); neighbors.set(c.id, c.neighbors); } });
 afterEach(async () => { for (const x of open.splice(0).reverse()) await x.close(); });
 
 export async function serve(opts: Partial<ServerOptions> = {}): Promise<RunningServer> {
@@ -57,7 +58,7 @@ export class Client {
   }
   static async join(port: number, name: string, extra: Partial<Extract<ClientMsg, { t: 'join' }>> = {}, headers: Record<string, string> = {}): Promise<Client> {
     const c = await Client.dial(port, '/ws', headers);
-    c.send({ t: 'join', v: 1, name, ...extra });
+    c.send({ t: 'join', v: PROTOCOL_VERSION, name, ...extra });
     await c.until(() => c.me !== '' || c.errors().length > 0);
     return c;
   }

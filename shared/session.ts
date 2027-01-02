@@ -8,7 +8,7 @@ import type { GameData } from './data.ts';
 import { MINIGAMES, usualSeconds } from './minigames.ts';
 import { distanceKm } from './geo.ts';
 import { createRng, hashString, type Rng } from './rng.ts';
-import { energyShare, pointsFor, verdictOf } from './scoring.ts';
+import { energyShare, PATH_GAMES, pointsFor, SPEED_BONUS, speedOf, verdictOf } from './scoring.ts';
 import { aim, byFame, obscurity, subjects } from './fame.ts';
 import { drawKey, remember, spreadKm, type Ctx, type Difficulty, type Round } from './games/common.ts';
 import { GAMES } from './games/index.ts';
@@ -32,39 +32,45 @@ export interface SessionDeps {
  * `calm` when empty to 1 at `start` and above that when fuller: a full bar runs out fast, a nearly empty one leaves a chance.
  * Lost by a miss on top: `loss`.
  * Won: `1 - exp(-refill * (T / QUICK) ^ stake * boost * share)` of what is missing up to `top`, `share` being what the answer's closeness
- * earns (scoring.ts). So low bars recover fast, and nobody gets far above the start.
+ * and quickness earn (scoring.ts). Steps towards the goal of a path game take their part of it at once. So low bars recover fast, and nobody gets far above the start.
  */
-export const ENERGY = { max: 100, top: 80, start: 60, cost: 24, double: 31, calm: 0.45, stake: 0.4, loss: 7, refill: 0.75 };
+export const ENERGY = { max: 100, top: 80, start: 60, cost: 24, double: 26, calm: 0.45, stake: 0.4, loss: 7, refill: 0.6 };
+/** The hardest difficulty starts as fast as others are after this many quick questions. */
+const EXTREME_STRAIN = 15;
 const QUICK = 5.5;
 const stakes = (r: Round) => (usualSeconds(r.question, r.solution) / QUICK) ** ENERGY.stake;
 /** How long the solution shows (ms) before the next question comes by itself, in every mode. */
 export const REVEAL_MS = {
-  /** Right, in survival and Learn, where speed is everything. */
-  right: 1000,
-  other: 2000,
+  /** Right, in survival and Learn: time for the plus to run in. */
+  right: 1600,
+  other: 2200,
   /** More to look at: routes, Match up, several players in versus. */
-  long: 3000,
+  long: 3200,
   /** On top after the question that ended a survival run: nothing follows. */
   end: 500,
 };
 const LONG_LOOK = new Set<MinigameId>(['country-path', 'city-path', 'stat-match']);
 /** In every mode: Next means nothing this soon after the solution appeared, or a key pressed a moment too late would swallow it. */
 export const REVEAL_LEAST_MS = 300;
-/** Right answers in a row multiply the energy won by the next one. */
-export const BOOSTS = [{ from: 0, factor: 1 }, { from: 3, factor: 1.1 }, { from: 5, factor: 1.2 }, { from: 8, factor: 1.3 }];
+/**
+ * The boost multiplies what the next right answer wins, in energy and points, by 1 up to 1 + `most`. A right answer adds `right` and, the
+ * quicker, up to `quick` on top. While a question is open it cools: by the share `cool` in the usual time. A miss ends it.
+ */
+export const BOOST = { most: 1, right: 0.04, quick: 0.12, cool: 0.25 };
 /**
  * How far the climb from easy to hard has come at question n (from 0) where there is no end (survival, casual). Things most people have
  * at least heard of last until question 40; only then come dependent territories, microstates and cities known to few.
  */
 export const climb = (n: number) => (n < 20 ? 0.0175 * n : n < 40 ? 0.35 + 0.0125 * (n - 20) : Math.min(1, 0.6 + 0.01 * (n - 40)));
 /** Versus climbs over its rounds, Learn over its deck: from where to where, by difficulty. */
-const ROUNDS_CLIMB: Record<Difficulty, [number, number]> = { 1: [0, 0.55], 2: [0.15, 0.8], 3: [0.35, 1] };
+const ROUNDS_CLIMB: Record<GameConfig['difficulty'], [number, number]> = { 1: [0, 0.55], 2: [0.15, 0.8], 3: [0.35, 1], 4: [0.8, 1] };
 /** Learn: how far down a deck of made-up questions goes. */
 const DECK_DEPTH: Record<Difficulty, number> = { 1: 0.6, 2: 0.8, 3: 1 };
-/** Chance of a minigame of level 1, 2, 3 at question n (from 0). Level 1 alone at first, then 2, from question 12 on also 3. */
+/** Chance of a minigame of level 1, 2, 3 at question n (from 0). Two of level 1 to warm up, then also 2, from the sixth question on all. */
 export function levelMix(n: number): [number, number, number] {
-  if (n < 5) return [1, 0, 0];
-  const hard = n < 12 ? 0 : Math.min(0.4, 0.05 * (n - 11)), easy = Math.max(0.2, 0.7 - 0.04 * (n - 5));
+  if (n < 2) return [1, 0, 0];
+  if (n < 5) return [0.6, 0.4, 0];
+  const hard = Math.min(0.45, 0.25 + 0.02 * (n - 5)), easy = Math.max(0.2, 0.4 - 0.02 * (n - 5));
   return [easy, 1 - easy - hard, hard];
 }
 /** Each step of the configured difficulty starts this many questions further on. */
@@ -131,12 +137,20 @@ export class GameSession {
   private answers = new Map<string, AnswerResult>();
   private reveal: Reveal | null = null;
   private deadline: number | null = null;
+  /** When the question appeared. */
+  private askedAt = 0;
+  /** Path games: what each player has named so far, and the share of the plus already won with it. */
+  private paths = new Map<string, Answer>();
+  private given = 0;
+  private step: { n: number; delta: number } | null = null;
+  /** The boost above 1 as it was when the question came. */
+  private heatUp = 0;
   private streak = 0;
   private bestStreak = 0;
   private energy = ENERGY.start;
   private energyAt = 0;
   /** The usual time of all questions so far, in quick ones. */
-  private strain = 0;
+  private strain: number;
   private lastDelta = 0;
   private revealedAt = 0;
   /** When the reveal ends by itself. */
@@ -163,6 +177,7 @@ export class GameSession {
     this.config = structuredClone(config);
     this.deps = deps;
     this.rng = createRng(deps.seed);
+    this.strain = config.difficulty === 4 ? EXTREME_STRAIN : 0;
     this.mastered = new Set(deps.mastered);
     for (const p of players) this.join(p);
   }
@@ -192,8 +207,11 @@ export class GameSession {
     await this.ask();
   }
 
-  /** With `questionId`, an answer meant for an earlier question is ignored; in survival the next one is there at once. */
-  submit(playerId: string, answer: Answer, questionId?: string): void {
+  /**
+   * With `questionId`, an answer meant for an earlier question is ignored; in survival the next one is there at once. `took`: the seconds it
+   * took, where that is not the time since the question appeared.
+   */
+  submit(playerId: string, answer: Answer, questionId?: string, took = (this.deps.now() - this.askedAt) / 1000): void {
     if (this.settle()) return; // too late; a listener may even have moved on to the next question
     if (questionId !== undefined && questionId !== this.question?.id) return;
     const p = this.player(playerId);
@@ -201,14 +219,39 @@ export class GameSession {
     let clean = parseAnswer(answer);
     if (!clean) return;
     const failed = clean.type === 'skip' && clean.failed && this.round.question.game === 'streetview' && ++p.failed <= MAX_FAILED;
-    if (clean.type === 'skip' && !failed) clean = { type: 'skip' };
+    // Whoever gives up on a path keeps what was found of it.
+    if (clean.type === 'skip' && !failed) clean = this.paths.get(playerId) ?? { type: 'skip' };
     const grade = clean.type === 'skip' ? { score: 0, detail: failed ? 'Did not load' : '' } : this.round.grade(clean);
     if (!grade) return;
-    this.answers.set(playerId, { answer: clean, ...grade, correct: grade.score >= CORRECT_THRESHOLD });
+    const { mode, timeLimit } = this.config, correct = grade.score >= CORRECT_THRESHOLD;
+    // Quickness counts only where there is a clock.
+    const clocked = mode === 'survival' || (mode === 'versus' && timeLimit !== null);
+    const speed = correct && clocked ? speedOf(took, usualSeconds(this.round.question, this.round.solution)) : 0;
+    this.answers.set(playerId, { answer: clean, ...grade, correct, ...(speed > 0 && { speed }) });
     if (clean.type !== 'skip') p.played = true;
-    const { mode } = this.config;
     const solved = mode !== 'versus' && grade.score >= (mode === 'survival' ? CORRECT_THRESHOLD : SOLVED);
     if (solved || this.allAnswered()) this.finishRound();
+    this.emit();
+  }
+
+  /** Path games: the places named so far. They count if nothing better follows; in survival every step closer wins energy at once. */
+  progress(playerId: string, answer: Answer, questionId?: string): void {
+    if (this.settle()) return;
+    const { round } = this;
+    if (questionId !== undefined && questionId !== this.question?.id) return;
+    if (this.phase !== 'question' || !round || !PATH_GAMES.has(round.question.game) || !this.player(playerId) || this.answers.has(playerId)) return;
+    const clean = parseAnswer(answer), grade = clean?.type === 'path' ? round.grade(clean) : null;
+    if (!clean || !grade) return;
+    this.paths.set(playerId, clean);
+    // A finished way is an answer and comes as one.
+    if (this.config.mode !== 'survival' || grade.score >= CORRECT_THRESHOLD) return;
+    const share = energyShare(round.question.game, grade.score), now = this.deps.now();
+    if (share <= this.given) return;
+    const before = this.energyNow(now), delta = this.winFrom(before, share - this.given, 1 + this.boostAbove(now));
+    this.given = share;
+    this.energy = before + delta;
+    this.energyAt = now;
+    this.step = { n: (this.step?.n ?? 0) + 1, delta };
     this.emit();
   }
 
@@ -290,10 +333,10 @@ export class GameSession {
       totalRounds: mode === 'versus' ? this.config.rounds : mode === 'learn' ? learn.total : null,
       ...(shown && this.question && { question: this.question }),
       msLeft: this.phase === 'question' && this.deadline !== null ? Math.max(0, this.deadline - now) : null,
-      ...(this.phase === 'reveal' && this.reveal && { reveal: this.reveal }),
+      ...(this.phase === 'reveal' && this.reveal && { reveal: this.reveal, revealMs: this.revealUntil - this.revealedAt }),
       players: this.players.map(({ played: _, left: __, failed: ___, ...p }) => ({ ...p, answered: shown && this.answers.has(p.id) })),
       ...(mode === 'survival' && {
-        energy: { value: this.energyNow(now), max: ENERGY.max, drainPerSec: this.drainPerSec(), lastDelta: this.lastDelta, boost: this.boost() },
+        energy: { value: this.energyNow(now), max: ENERGY.max, drainPerSec: this.drainPerSec(), lastDelta: this.lastDelta, boost: this.boost(now), ...(this.step && { step: this.step }) },
         ...(this.lastAnswer && { last: this.lastAnswer }),
         ...(this.phase === 'finished' && { history: this.history }),
       }),
@@ -357,10 +400,12 @@ export class GameSession {
     return Math.max(0, this.energy - (Math.max(0, now - this.energyAt) / 1000) * this.drainPerSec());
   }
 
-  private boost() {
-    const level = BOOSTS.findLastIndex(b => this.streak >= b.from), { from, factor } = BOOSTS[level]!, next = BOOSTS[level + 1];
-    return { level, factor, progress: next ? (this.streak - from) / (next.from - from) : 1 };
-  }
+  /** What the boost has above 1, and how much of that it loses per second. */
+  private cooling() { return this.phase === 'question' ? (this.heatUp * BOOST.cool) / usualSeconds(this.round!.question, this.round!.solution) : 0; }
+  private boostAbove(now: number) { return Math.max(0, this.heatUp - this.cooling() * Math.max(0, now - this.askedAt) / 1000); }
+  private boost(now: number) { return { factor: 1 + this.boostAbove(now), coolPerSec: this.cooling() }; }
+  /** The energy that a share of the usual plus wins at this height of the bar. */
+  private winFrom(before: number, share: number, boost: number) { return Math.max(0, ENERGY.top - before) * (1 - Math.exp(-ENERGY.refill * stakes(this.round!) * boost * Math.max(0, share))); }
 
   private timeUp() { return this.deadline !== null && this.deps.now() >= this.deadline; }
 
@@ -383,26 +428,31 @@ export class GameSession {
 
   private finishRound() {
     const { mode } = this.config, round = this.round!, { game } = round.question;
-    this.energy = this.energyNow(this.deps.now());
+    const ended = this.deps.now(), above = this.boostAbove(ended), survival = mode === 'survival', factor = survival ? 1 + above : 1;
+    this.energy = this.energyNow(ended);
     const drained = mode === 'survival' && this.energy <= 0;
     if (this.nothingSeen() && !drained && !this.timeUp()) return this.stopping ? this.end() : this.askInstead();
     this.phase = 'reveal';
-    this.revealedAt = this.deps.now();
+    this.revealedAt = ended;
+    this.step = null;
+    this.heatUp = above;
 
-    let best = 0;
+    let best = 0, speed = 0;
     const results: Record<string, AnswerResult> = {};
     for (const p of this.players) {
-      const given = this.answers.get(p.id) ?? noAnswer(), r = { ...given, points: pointsFor(round.question, given.score, round.solution), verdict: verdictOf(game, given.score) };
+      const given = this.answers.get(p.id) ?? this.unfinished(p.id) ?? noAnswer(), base = pointsFor(round.question, given.score, round.solution) * factor;
+      const points = Math.round(base * (1 + SPEED_BONUS * (given.speed ?? 0))), bonus = points - Math.round(base);
+      const r: AnswerResult = { ...given, points, ...(bonus > 0 && { bonus }), verdict: verdictOf(game, given.score) };
       results[p.id] = r;
-      best = Math.max(best, r.score);
-      p.score += r.points;
+      if (r.score > best) [best, speed] = [r.score, r.speed ?? 0]; else if (r.score === best) speed = Math.max(speed, r.speed ?? 0);
+      p.score += points;
       if (r.correct) p.correct++;
       p.ready = false;
     }
     if (best > 0 && this.players.length > 1) for (const p of this.players) if (results[p.id]!.score === best) p.wins++;
     this.reveal = { solution: round.solution, results };
 
-    const correct = best >= CORRECT_THRESHOLD, { factor } = this.boost();
+    const correct = best >= CORRECT_THRESHOLD;
     const verdict = verdictOf(game, best), long = LONG_LOOK.has(game) || (mode === 'versus' && this.players.length > 1);
     // Right answers to the long ones need less time than others, but more than a flag.
     const quick = correct && (mode === 'survival' || mode === 'learn');
@@ -416,15 +466,16 @@ export class GameSession {
     // A fair try leaves the row as it is.
     if (correct) this.streak++; else if (verdict === 'miss') this.streak = 0;
     this.bestStreak = Math.max(this.bestStreak, this.streak);
+    if (correct) this.heatUp = Math.min(BOOST.most, above + BOOST.right + BOOST.quick * speed); else if (verdict === 'miss') this.heatUp = 0;
 
     if (mode === 'survival') {
-      const { max, top, refill, loss } = ENERGY, before = this.energy;
-      const share = energyShare(game, best);
-      const change = drained ? 0 : share < 0 ? share * loss : Math.max(0, top - before) * (1 - Math.exp(-refill * stakes(round) * factor * share));
-      this.energy = Math.max(0, Math.min(max, before + change));
+      const before = this.energy, share = energyShare(game, best), { given } = this;
+      const change = drained ? 0 : share < 0 ? share * ENERGY.loss : this.winFrom(before, share * (1 + SPEED_BONUS * speed) - given, factor);
+      const bonus = speed > 0 && !drained ? change - this.winFrom(before, share - given, factor) : 0;
+      this.energy = Math.max(0, Math.min(ENERGY.max, before + change));
       this.strain += usualSeconds(round.question, round.solution) / QUICK;
       this.lastDelta = this.energy - before;
-      this.lastAnswer = { questionId: this.question!.id, score: best, correct, verdict, delta: this.lastDelta };
+      this.lastAnswer = { questionId: this.question!.id, score: best, correct, verdict, delta: this.lastDelta, ...(bonus > 0 && { speed, bonus }) };
       this.remember();
       if (this.energy <= 0) this.revealUntil += REVEAL_MS.end;
     }
@@ -438,6 +489,12 @@ export class GameSession {
       }
       learn.current = null;
     }
+  }
+
+  /** A path that never got to its end still counts as far as it goes. */
+  private unfinished(playerId: string): AnswerResult | null {
+    const answer = this.paths.get(playerId), grade = answer && this.round!.grade(answer);
+    return grade ? { answer, ...grade, correct: grade.score >= CORRECT_THRESHOLD } : null;
   }
 
   /** Everybody who responded had a scene that did not load. */
@@ -511,6 +568,9 @@ export class GameSession {
     this.phase = 'loading';
     this.round = this.question = this.reveal = this.deadline = null;
     this.answers.clear();
+    this.paths.clear();
+    this.given = 0;
+    this.step = null;
     try {
       const next = this.upcoming ?? this.lineUp();
       if (next.pending) {
@@ -530,7 +590,7 @@ export class GameSession {
       for (const p of this.players) p.ready = false;
       const now = this.deps.now(), limit = this.secondsFor(item.game);
       this.deadline = limit === null ? null : now + limit * 1000;
-      this.energyAt = now;
+      this.energyAt = this.askedAt = now;
       this.phase = 'question';
       if (this.config.mode === 'survival') this.lineUp();
       this.emit();
@@ -578,7 +638,7 @@ export class GameSession {
   }
 
   /** How far a versus game is, 0..1. */
-  private progress() { return this.config.rounds > 1 ? Math.min(1, this.roundNo / (this.config.rounds - 1)) : 0; }
+  private versusProgress() { return this.config.rounds > 1 ? Math.min(1, this.roundNo / (this.config.rounds - 1)) : 0; }
 
   /**
    * 0 = the easiest there is, 1 = the hardest the settings allow. Rises with every question from where the difficulty starts it.
@@ -587,12 +647,15 @@ export class GameSession {
   private heat(): number {
     const { mode, difficulty } = this.config, { learn } = this;
     const [from, to] = mode === 'versus' || mode === 'learn' ? ROUNDS_CLIMB[difficulty] : [(difficulty - 1) / 3, 1];
-    const progress = mode === 'versus' ? this.progress() : mode === 'learn' ? learn.mastered / Math.max(1, learn.total) : climb(this.roundNo);
+    const progress = mode === 'versus' ? this.versusProgress() : mode === 'learn' ? learn.mastered / Math.max(1, learn.total) : climb(this.roundNo);
     return from + (to - from) * progress;
   }
 
+  /** How far into the data the questions may reach. The hardest difficulty has nothing of its own there, it only starts where the others end. */
+  private get depth(): Difficulty { return Math.min(3, this.config.difficulty) as Difficulty; }
+
   private pickRound(): Made {
-    const { mode, difficulty, options } = this.config;
+    const { mode, options } = this.config, { depth: difficulty } = this;
     if (mode === 'learn') {
       const { learn } = this;
       while (learn.queue.length) {
@@ -627,7 +690,7 @@ export class GameSession {
 
   /** Minigames in the order to try them. A level is drawn first; one that was not chosen is replaced by the next easier, or else the easiest. */
   private inOrder(): Pair[] {
-    const order = this.rng.shuffle(this.pairs), n = this.config.mode === 'versus' ? this.progress() * VERSUS_MIX : this.roundNo;
+    const order = this.rng.shuffle(this.pairs), n = this.config.mode === 'versus' ? this.versusProgress() * VERSUS_MIX : this.roundNo;
     const mix = levelMix(n + HEAD_START * (this.config.difficulty - 1)), x = this.rng.next();
     const wanted = x < mix[0] ? 1 : x < mix[0] + mix[1] ? 2 : 3;
     const far = ({ game }: Pair) => { const { level } = MINIGAMES[game]; return level <= wanted ? wanted - level : 2 + level; };
@@ -712,7 +775,7 @@ export class GameSession {
         if (!wanted() || late) break;
         // Learning is about certain places, so it only looks elsewhere in the same town.
         if (learning) { key = moveNearby(ctx, first, this.rng); continue; }
-        for (let j = 0; j < 5; j++) { key = GAMES.streetview.draw!(ctx, this.rng, this.config.difficulty, heat) ?? key; if (!this.waitOf(ctx, key)) break; }
+        for (let j = 0; j < 5; j++) { key = GAMES.streetview.draw!(ctx, this.rng, this.depth, heat) ?? key; if (!this.waitOf(ctx, key)) break; }
       }
       return null;
     };
@@ -724,7 +787,7 @@ export class GameSession {
 
   /** What can be asked: playable pairs and, for learn mode, every item. Stops early, with nothing, once outdated. */
   private async prepare(gen: number): Promise<{ pairs: Pair[]; items: Item[] }> {
-    const { data } = this.deps, { config } = this, { tier, difficulty } = config;
+    const { data } = this.deps, { config, depth: difficulty } = this, { tier } = config;
     const pairs: Pair[] = [], decks: { item: Item; at: number }[] = [], seen = new Set<string>();
     const world = await data.world();
     const regions = config.regions.map(id => world.regions.find(r => r.id === id)).filter(r => r !== undefined);

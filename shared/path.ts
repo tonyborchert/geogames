@@ -48,6 +48,27 @@ export function fewestSteps(from: string, to: string, neighborsOf: NeighborsOf, 
   return null;
 }
 
+/** How many more territories have to be named, at least, until these join both ends; Infinity where there is no way. */
+export function missingSteps(ids: Iterable<string>, from: string, to: string, neighborsOf: NeighborsOf): number {
+  const named = new Set(ids).add(from).add(to), best = new Map([[from, 0]]);
+  // Everything that can be reached with n more names, then with n + 1.
+  for (let layer = [from], n = 0; layer.length; n++) {
+    const next: string[] = [];
+    for (const part of layer) {
+      if (best.get(part)! < n) continue;
+      if (part === to) return n;
+      for (const p of partNeighbors(part, neighborsOf)) {
+        const cost = n + (named.has(countryOf(p)) ? 0 : 1);
+        if (cost >= (best.get(p) ?? Infinity)) continue;
+        best.set(p, cost);
+        (cost === n ? layer : next).push(p);
+      }
+    }
+    layer = next;
+  }
+  return Infinity;
+}
+
 /** Borders to cross from the main part of a territory to the main part of every other one within `max`. */
 export function hopsFrom(from: string, neighborsOf: NeighborsOf, max = Infinity): Map<string, number> {
   const steps = new Map([[from, 0]]);

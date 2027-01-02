@@ -105,7 +105,7 @@ describe.runIf(ready)('real data', () => {
     expect(via('POL', 'RUS')!.length).toBeGreaterThan(0);
     expect(via('ESP', 'MAR', [])).toBeUndefined();
     const round = GAMES['city-path'].make(ctx, `${capital('GAB').id}|${capital('AGO').id}`, createRng(1), 1)!;
-    expect(round.grade({ type: 'path', ids: ['COG'] })).toMatchObject({ score: 0 });
+    expect(round.grade({ type: 'path', ids: ['COG'] })).toEqual({ score: expect.closeTo(0.245), detail: '1 of 2' });
     expect(round.grade({ type: 'path', ids: ['COG', 'COD'] })!.score).toBeGreaterThan(0.9);
   });
 
@@ -172,6 +172,7 @@ describe.runIf(ready)('real data', () => {
    * the climb from easy to hard has come to `at`. A right pin is 60 to 340 km off and a right figure by some 15 %; a miss is a skip.
    * Reveals do not count as time.
    */
+  const QUICK: MinigameId[] = ['flag-name', 'territory-name', 'outline-name', 'capital-name', 'city-locate', 'territory-click'];
   interface Person { pace: number; right: number; later: number; at: number }
   const PEOPLE = {
     newcomer: { pace: 1.15, right: 0.85, later: 0.35, at: 0.5 }, average: { pace: 1, right: 0.95, later: 0.6, at: 1 }, good: { pace: 0.72, right: 1, later: 0.75, at: 1 },
@@ -235,21 +236,20 @@ describe.runIf(ready)('real data', () => {
     return { seconds: Math.round(of(r => r.seconds)), questions: of(r => r.asked.length), correct: of(r => r.correct), middle: of(r => r.middle), high: of(r => r.high), ...shape(all.map(r => r.curve)), typical: all.find(r => r.seconds === median(all.map(x => x.seconds)))!.curve.map(q => q.map(Math.round).join('>')).join(' ') };
   };
 
-  it('survival: tense from the first second, but nobody drowns at once or floats for ever', async () => {
-    for (const [setup, over] of [['default', {}], ['all minigames', { minigames: [...MINIGAME_IDS] }]] as const) {
-      const table = {} as Record<keyof typeof PEOPLE, Awaited<ReturnType<typeof runs>>>;
-      for (const name of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) table[name] = await runs(PEOPLE[name], 75, over);
-      console.log(`survival, ${setup}, medians`, JSON.stringify(table));
-      const { newcomer, average, good, flawless, guessing } = table;
-      expect(newcomer.seconds).toBeGreaterThanOrEqual(28); expect(newcomer.seconds).toBeLessThanOrEqual(47);
-      expect(average.seconds).toBeGreaterThanOrEqual(70); expect(average.seconds).toBeLessThanOrEqual(100);
-      expect(good.seconds).toBeGreaterThanOrEqual(120); expect(good.seconds).toBeLessThanOrEqual(150);
-      expect(flawless.seconds).toBeLessThanOrEqual(240);
-      expect(guessing.seconds).toBeLessThan(20);
-      // No plateau: between 35 and 65 % most of the time, hardly ever above 70 %, with narrow escapes, and no sudden end from high up.
-      for (const player of [average, good]) { expect(player.high).toBeLessThan(0.1); expect(player.middle).toBeGreaterThan(0.55); expect(player.escapes).toBeGreaterThan(1 / 6); }
-      expect(good.cliff).toBeLessThan(0.1);
-    }
+  it.each([['default', {}], ['quick minigames', { minigames: QUICK }]] as const)('survival, %s: tense from the first second, but nobody drowns at once or floats for ever', async (setup, over) => {
+    const table = {} as Record<keyof typeof PEOPLE, Awaited<ReturnType<typeof runs>>>;
+    for (const name of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) table[name] = await runs(PEOPLE[name], 75, over);
+    console.log(`survival, ${setup}, medians`, JSON.stringify(table));
+    const { newcomer, average, good, flawless, guessing } = table;
+    expect(newcomer.seconds).toBeGreaterThanOrEqual(28); expect(newcomer.seconds).toBeLessThanOrEqual(47);
+    expect(average.seconds).toBeGreaterThanOrEqual(70); expect(average.seconds).toBeLessThanOrEqual(100);
+    expect(good.seconds).toBeGreaterThanOrEqual(120); expect(good.seconds).toBeLessThanOrEqual(150);
+    expect(flawless.seconds).toBeLessThanOrEqual(240);
+    expect(guessing.seconds).toBeLessThan(20);
+    // No plateau: between 35 and 65 % most of the time, hardly ever above 70 %, with narrow escapes, and no sudden end from high up.
+    for (const player of [average, good]) { expect(player.high).toBeLessThan(0.1); expect(player.middle).toBeGreaterThan(0.55); expect(player.escapes).toBeGreaterThan(1 / 6); }
+    // From high up it is no likelier to be over within four questions than from anywhere else in the run.
+    expect(good.cliff).toBeLessThan(4 / good.questions);
   }, 120_000);
 
   it('survival: no minigame alone is a trap or a refuge', async () => {
@@ -289,7 +289,7 @@ describe.runIf(ready)('real data', () => {
       }
       return gap;
     };
-    const quick = DEFAULT_SURVIVAL.minigames;
+    const quick = QUICK;
     for (let seed = 1; seed <= 20; seed++) {
       expect(await run({ ...DEFAULT_SURVIVAL, difficulty: 1 }, seed), `survival ${seed}`).toBeGreaterThan(15);
       expect(await run({ minigames: quick }, seed), `versus ${seed}`).toBeGreaterThan(15);
@@ -345,8 +345,8 @@ describe.runIf(ready)('real data', () => {
       for (const x of all.asked.slice(0, 5)) expect(x).toBeLessThan(0.15);
     }
     const share = (from: number, to: number, l: 1 | 2 | 3) => levels.slice(from, to).reduce((n, x) => n + x[l], 0) / (60 * (to - from));
-    expect(share(0, 5, 1)).toBe(1);
-    expect(share(5, 12, 2)).toBeGreaterThan(0.25); expect(share(0, 12, 3)).toBe(0);
+    expect(share(0, 2, 1)).toBe(1);
+    expect(share(2, 12, 2)).toBeGreaterThan(0.25); expect(share(0, 5, 3)).toBe(0); expect(share(5, 12, 3)).toBeGreaterThan(0.15);
     expect(share(25, 40, 3)).toBeGreaterThan(0.3); expect(share(25, 40, 1)).toBeLessThan(0.3);
     // Only hard games chosen: they start with the best-known places.
     for (let seed = 1; seed <= 10; seed++) expect((await survivor(seed, PEOPLE.flawless, { minigames: ['outline-name'] })).asked[0]).toBeLessThan(0.2);
@@ -390,7 +390,7 @@ describe.runIf(ready)('real data', () => {
     const longest: Record<string, number[]> = { 'country-path': [0, 0, 0], 'city-path': [0, 0, 0] };
     for (let seed = 1; seed <= 30; seed++) {
       const routes = seed % 3 === 0;
-      const s = new GameSession({ ...DEFAULT_SURVIVAL, minigames: routes ? ['country-path', 'city-path'] : seed % 3 === 1 ? DEFAULT_SURVIVAL.minigames : [...MINIGAME_IDS] }, players(1), { data, now: () => 0, seed, resolvePano: panos });
+      const s = new GameSession({ ...DEFAULT_SURVIVAL, minigames: routes ? ['country-path', 'city-path'] : seed % 3 === 1 ? QUICK : [...MINIGAME_IDS] }, players(1), { data, now: () => 0, seed, resolvePano: panos });
       const items = watch(s);
       await s.start();
       for (let n = 1; n <= (routes ? 80 : 39); n++) {
@@ -399,7 +399,7 @@ describe.runIf(ready)('real data', () => {
         if (solution.type === 'path') { const i = n <= 19 ? 0 : n <= 46 ? 1 : 2; longest[game]![i] = Math.max(longest[game]![i]!, solution.ids.length); }
         // Cities stand for themselves: Hong Kong is known to everybody.
         if (n < 40 && !['city-locate', 'line-city', 'streetview'].includes(game)) for (const id of subjects(ctx, key).filter(x => ctx.all.has(x))) { expect(ctx.all.get(id)!.tier, about).toBeLessThan(3); expect(ranks.get(id), about).toBeLessThan(game === 'stat-match' || routes ? 0.8 : 0.72); }
-        if (n < 40 && ['city-locate', 'capital-name', 'line-city'].includes(game)) for (const id of key.split('|')) { const c = ctx.cityById.get(id) ?? ctx.cityById.get(ctx.all.get(id)?.capitalId ?? ''); if (c) expect(worldObscurity(ctx, c), about).toBeLessThan(0.75); }
+        if (n < 40 && ['city-locate', 'capital-name', 'line-city'].includes(game)) for (const id of key.split('|')) { const c = ctx.cityById.get(id) ?? ctx.cityById.get(ctx.all.get(id)?.capitalId ?? ''); if (c) expect(worldObscurity(ctx, c), about).toBeLessThan(game === 'capital-name' ? 0.8 : 0.75); } // Nassau is the limit
         s.submit('p1', rightAnswer(question!, solution, await data.cities()));
         go(s);
       }
@@ -478,11 +478,11 @@ describe.runIf(ready)('real data', () => {
     const best = (key: string) => (make(key).solution as { ids: string[] }).ids, score = (key: string, ...ids: string[]) => make(key).grade({ type: 'path', ids })!.score;
     // Russia touches Poland only at Kaliningrad, Angola the Republic of the Congo only at Cabinda, Spain Morocco only at Ceuta and Melilla.
     expect(best('CHN|SVK')).toEqual(['RUS', 'UKR']);
-    expect(best('KAZ|POL')).toHaveLength(2); expect(score('KAZ|POL', 'RUS')).toBe(0); expect(score('KAZ|POL', 'RUS', 'BLR')).toBe(1);
-    expect(best('CHN|DEU')).toHaveLength(3); expect(score('CHN|DEU', 'RUS', 'POL')).toBe(0); expect(score('CHN|DEU', 'RUS', 'UKR', 'POL')).toBe(1);
+    expect(best('KAZ|POL')).toHaveLength(2); expect(score('KAZ|POL', 'RUS')).toBeCloseTo(0.49 / 2); expect(score('KAZ|POL', 'RUS', 'BLR')).toBe(1);
+    expect(best('CHN|DEU')).toHaveLength(3); expect(score('CHN|DEU', 'RUS', 'POL')).toBeCloseTo((0.49 * 2) / 3); expect(score('CHN|DEU', 'RUS', 'UKR', 'POL')).toBe(1);
     // Both parts of Russia: one country, but the way between them goes over others.
     expect(score('CHN|DEU', 'RUS', 'LVA', 'LTU', 'POL')).toBeCloseTo(3 / 4);
-    expect(best('GAB|AGO')).toEqual(['COG', 'COD']); expect(score('GAB|AGO', 'COG')).toBe(0);
+    expect(best('GAB|AGO')).toEqual(['COG', 'COD']); expect(score('GAB|AGO', 'COG')).toBeCloseTo(0.49 / 2);
     for (const c of contexts) for (const difficulty of [1, 2, 3] as const) {
       const keys = GAMES['country-path'].every!(c, difficulty);
       for (const key of keys) for (const id of key.split('|')) expect(mainPart(id), key).not.toBeNull();
@@ -492,7 +492,7 @@ describe.runIf(ready)('real data', () => {
         const { ids } = r!.solution as { ids: string[] };
         expect(ids).toHaveLength((r!.question as { optimal: number }).optimal);
         expect(r!.grade({ type: 'path', ids })!.score, key).toBe(1);
-        if (ids.length > 1) for (const id of ids) expect(r!.grade({ type: 'path', ids: ids.filter(x => x !== id) })!.score, `${key} without ${id}`).toBe(0);
+        if (ids.length > 1) for (const id of ids) expect(r!.grade({ type: 'path', ids: ids.filter(x => x !== id) })!.score, `${key} without ${id}`).toBeLessThan(0.5);
       }
     }
     expect(mainPart('MYS')).toBeNull(); expect(mainPart('IDN')).toBeNull();

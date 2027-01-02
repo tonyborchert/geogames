@@ -1,6 +1,6 @@
 import type { City, Territory } from '../types.ts';
 import { distanceKm } from '../geo.ts';
-import { connection, fewestSteps, hopsFrom } from '../path.ts';
+import { connection, fewestSteps, hopsFrom, missingSteps } from '../path.ts';
 import { shortestRoute } from '../land.ts';
 import { countryOf, landmassOf, mainPart } from '../landmass.ts';
 import { hashString } from '../rng.ts';
@@ -25,6 +25,14 @@ const knownTier = (ctx: Ctx) => Math.max(2, ctx.config.tier);
 /** Named ids that count, or null when one of them does not exist. Naming an end is harmless. */
 function named(ids: string[], all: Map<string, Territory>, from: string, to: string): string[] | null {
   return ids.every(id => all.has(id)) ? ids.filter(id => id !== from && id !== to) : null;
+}
+/** Linked at all, however long the way: right. Not linked: less than that, but more with every step closer. */
+const LINKED = 0.5, ALMOST = 0.49, ASTRAY = 0.04;
+/** The ends are not joined yet: what share of the places needed has been found, a little less for each that leads nowhere. */
+function partly(ids: string[], from: string, to: string, neighborsOf: (id: string) => readonly string[]) {
+  const all = missingSteps([], from, to, neighborsOf), found = all - missingSteps(ids, from, to, neighborsOf);
+  if (!(found > 0)) return { score: 0, detail: '' };
+  return { score: Math.max(0, (ALMOST * found) / all - ASTRAY * (ids.length - found)), detail: `${found} of ${all}` };
 }
 /**
  * Pairs of territories that make a good puzzle. Both ends lie in the region; where that gives too few
@@ -90,15 +98,15 @@ export const countryPath: GameDef = {
       grade(a) {
         const ids = a.type === 'path' ? named(a.ids, ctx.all, from.id, to.id) : null;
         if (!ids) return null;
-        if (!connection(ids, from.id, to.id, neighborsOf).connected) return { score: 0, detail: '' };
-        return { score: optimal / ids.length, detail: ids.length === optimal ? '' : `+${ids.length - optimal}` };
+        if (!connection(ids, from.id, to.id, neighborsOf).connected) return partly(ids, from.id, to.id, neighborsOf);
+        return { score: Math.max(LINKED, optimal / ids.length), detail: ids.length === optimal ? '' : `+${ids.length - optimal}` };
       },
     };
   },
 };
 
-/** Taken off for each named country the route does not need; otherwise naming half the world would always win. */
-const UNUSED_PENALTY = 0.1;
+/** Taken off for each named country the route does not need, and for a route twice as long as the shortest; never below LINKED. */
+const UNUSED_PENALTY = 0.1, LONGER_PENALTY = 2;
 
 export const cityPath: GameDef = {
   draw(ctx, rng, difficulty, heat) {
@@ -141,9 +149,9 @@ export const cityPath: GameDef = {
         const ids = a.type === 'path' ? named(a.ids, ctx.countries, from.country, to.country) : null;
         if (!ids) return null;
         const route = shortestRoute(from, to, ctx.land!, ids);
-        if (!route) return { score: 0, detail: '' };
+        if (!route) return partly(ids, from.country, to.country, neighborsIn(ctx.countries));
         const unused = ids.filter(id => !route.ids.includes(id)).length;
-        const score = clamp01(1 - 2.5 * (route.lengthKm / best.lengthKm - 1) - UNUSED_PENALTY * unused);
+        const score = Math.max(LINKED, clamp01(1 - LONGER_PENALTY * (route.lengthKm / best.lengthKm - 1) - UNUSED_PENALTY * unused));
         const longer = Math.round(route.lengthKm - best.lengthKm), detail = longer > 0 ? `+${formatKm(longer)}` : unused ? `+${unused}` : '';
         return { score, detail, line: route.line };
       },

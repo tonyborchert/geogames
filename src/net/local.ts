@@ -134,9 +134,9 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
     const { playerId, index } = turn;
     const last = index + 1 === players.length;
     // Earlier players answer "at the start", with a stopped clock, so one player's time never eats into another's.
-    const at = now();
+    const at = now(), took = (at - questionStart) / 1000;
     if (!last) setClock(questionStart, false);
-    session.submit(playerId, answer);
+    session.submit(playerId, answer, undefined, took);
     if (last) return;
     // The session may refuse an answer, e.g. a city it does not know; then it is still this player's turn.
     if (session.view().players[index]!.answered) turn = turnOf(index + 1, true);
@@ -171,6 +171,10 @@ export function createLocalGame(config: GameConfig, names: string[], data: GameD
     getView: () => view,
     subscribe(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },
     submit,
+    progress(answer) {
+      if (disposed || still() || (hotseat && (!turn || turn.waiting))) return;
+      session.progress(turn?.playerId ?? players[0]!.id, answer);
+    },
     beginTurn() {
       if (!turn?.waiting || paused) return;
       turn = { ...turn, waiting: false };

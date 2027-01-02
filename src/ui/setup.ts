@@ -68,7 +68,7 @@ export const gameCount = (c: GameConfig) => {
   return used.length === 1 ? MINIGAMES[used[0]!].name : `${used.length} minigames`;
 };
 export const TIERS = [{ value: 1, label: 'Well-known' }, { value: 2, label: 'All' }, { value: 3, label: '+ Territories' }] as const;
-export const DIFFICULTIES = [{ value: 1, label: 'Easy' }, { value: 2, label: 'Medium' }, { value: 3, label: 'Hard' }] as const;
+export const DIFFICULTIES = [{ value: 1, label: 'Easy' }, { value: 2, label: 'Medium' }, { value: 3, label: 'Hard' }, { value: 4, label: 'Extreme' }] as const;
 
 /** One short line, e.g. for profiles and results. */
 export const shortLine = (c: GameConfig) => [regionList(c), gameCount(c), DIFFICULTIES[c.difficulty - 1]!.label].filter(Boolean).join(' · ');
@@ -107,11 +107,19 @@ function repairSetup(raw: unknown, mode: PlayMode): Setup {
   while (names.length < minPeople(mode)) names.push('');
   return { config: { ...repairConfig(s.config, DEFAULTS[mode]), mode }, names };
 }
+/** What Survival used to start with; whoever still has just that never chose it, and gets every minigame like everybody new. */
+const QUICK_SIX = ['flag-name', 'territory-name', 'outline-name', 'capital-name', 'city-locate', 'territory-click'].join();
+/** Since `v` 2 a stored choice of minigames was made with all of them on offer. */
+const STORED = 2;
+function withAllGames(s: Setup, v: unknown): Setup {
+  const { config: c } = s, same = c.minigames.join() === QUICK_SIX && !Object.keys(c.perRegion).length;
+  return v !== STORED && same ? { ...s, config: { ...c, minigames: [...MINIGAME_IDS] } } : s;
+}
 /** Until the two modes had setups of their own there was one for all, under 'setup'; both start from it, unless it was never changed. */
 export function loadSetups(): Setups {
-  const s = read<Partial<Setups> | null>('setups', null, isMap), old = read<{ config?: Partial<GameConfig> } | null>('setup', null, isMap);
+  const s = read<(Partial<Setups> & { v?: number }) | null>('setups', null, isMap), old = read<{ config?: Partial<GameConfig> } | null>('setup', null, isMap);
   const all = old?.config?.minigames, untouched = Array.isArray(all) && all.length === 11 && String(old!.config!.regions) === 'world';
-  return { survival: repairSetup(s?.survival ?? (untouched ? { ...old, config: null } : old), 'survival'), versus: repairSetup(s?.versus ?? old, 'versus') };
+  return { survival: withAllGames(repairSetup(s?.survival ?? (untouched ? { ...old, config: null } : old), 'survival'), s?.v), versus: repairSetup(s?.versus ?? old, 'versus') };
 }
 /** Keeps every field that is valid by itself, so that one bad or empty field does not reset the others. */
 export function repairConfig(raw: unknown, base: GameConfig = DEFAULT_CONFIG): GameConfig {
@@ -194,7 +202,7 @@ export function loadLearnView(): LearnView {
 }
 export const saveLearnView = (v: LearnView) => write('learnView', v);
 
-export const saveSetups = (s: Setups) => write('setups', s);
+export const saveSetups = (s: Setups) => write('setups', { ...s, v: STORED });
 export const playerName = () => read('name', '', (v) => typeof v === 'string');
 export const savePlayerName = (n: string) => write('name', n.slice(0, 24));
 
@@ -235,14 +243,13 @@ export interface Run { value: number; label: string }
 export function runOf(v: SessionView): Run | null {
   const top = Math.max(0, ...v.players.map((p) => p.score));
   switch (v.config.mode) {
-    case 'survival': { const n = Math.max(0, ...v.players.map((p) => p.correct)); return { value: n, label: 'correct' }; }
-    case 'versus': return { value: top, label: 'points' };
+    case 'survival': case 'versus': return { value: top, label: 'points' };
     case 'casual': return { value: v.bestStreak, label: 'in a row' };
     case 'learn': return null;
   }
 }
 /** Survival has no clock and no rounds. The number marks the present scoring; earlier bests stay stored but cannot be compared with. */
-const bestKey = (c: GameConfig) => `3_${encodeConfig({ ...c, regions: [...c.regions].sort(), ...(c.mode === 'survival' && { timeLimit: 'auto', rounds: 10 }) })}`;
+const bestKey = (c: GameConfig) => `4_${encodeConfig({ ...c, regions: [...c.regions].sort(), ...(c.mode === 'survival' && { timeLimit: 'auto', rounds: 10 }) })}`;
 type Bests = Record<string, number>;
 const loadBests = () => read<Bests>('best', {}, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
 export const bestFor = (c: GameConfig): number | null => { const v = loadBests()[bestKey(c)]; return typeof v === 'number' ? v : null; };

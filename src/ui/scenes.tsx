@@ -54,8 +54,8 @@ const SCENES: Record<MinigameId, (p: { src?: string }) => ReactNode> = {
     <path className="sc-hand" transform="translate(84 42) scale(1.900)" d="M8.200 13.500V4.500a1.700 1.700 0 0 1 3.400 0V10a1.700 1.700 0 0 1 3.200 0.400 1.700 1.700 0 0 1 3.100 0.600 1.600 1.600 0 0 1 3.100 0.800V16a6.500 6.500 0 0 1-6.500 6.500h-1.500a7 7 0 0 1-5.600-2.800L4 15.300a1.700 1.700 0 0 1 2.600-2.200z" /></>,
   'country-path': () => <T><path className="sc-from" d={HOP.from} /><path className="sc-good sc-light" d={HOP.over} /><path className="sc-to" d={HOP.to} /><path className="sc-border" d={HOP.borders} /></T>,
   'city-path': () => <T><path className="sc-from" d={TRIP.from} /><path className="sc-good" d={TRIP.over} /><path className="sc-to" d={TRIP.to} /><path className="sc-border" d={TRIP.borders} /><path className="sc-route" d={TRIP.line} /><Dot at={TRIP.a} className="sc-a" r={52} /><Dot at={TRIP.b} className="sc-b" r={52} /></T>,
-  'stat-guess': () => <><T><path className="sc-hit" d={BRAZIL} /></T><rect className="sc-field" x="82" y="33" width="42" height="34" rx="7" /><text className="sc-word sc-ask" x="103" y="57.500">?</text><g className="sc-figure"><text x="137" y="56">m</text></g></>,
-  'stat-match': () => <>{['1.4 bn', '27 m', '118 m'].map((n, i) => { const x = 7 + i * 50; return (
+  'stat-guess': () => <><T><path className="sc-hit" d={BRAZIL} /></T><rect className="sc-field" x="82" y="33" width="42" height="34" rx="7" /><text className="sc-word sc-ask" x="103" y="57.500">?</text><g className="sc-figure"><text x="137" y="56">M</text></g></>,
+  'stat-match': () => <>{['1.4B', '27M', '118M'].map((n, i) => { const x = 7 + i * 50; return (
     <g key={n}><rect className="sc-card" x={x} y="10" width="46" height="80" rx="6" /><g className="sc-figure"><text x={x + 23} y="28">{n}</text></g>
       <rect className={i === 1 ? 'sc-slot' : 'sc-filled'} x={x + 4} y="38" width="38" height="48" rx="4" /></g>); })}
     <text className="sc-word sc-ask" x="80" y="69.500">?</text><T><path className="sc-hit" d={SMALL[0]} /><path className="sc-hit" d={SMALL[1]} /></T></>,

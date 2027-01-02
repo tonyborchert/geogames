@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG, decodeConfig, encodeConfig, quickDuel, validateConfig } from '../shared/config.ts';
 import { GameData } from '../shared/data.ts';
 import { bearing, destination, distanceKm, greatCircle, offLineKm, QUARTER_KM } from '../shared/geo.ts';
-import { connection, fewestSteps } from '../shared/path.ts';
+import { connection, fewestSteps, missingSteps } from '../shared/path.ts';
 import { parseAnswer } from '../shared/answer.ts';
 import { matchBest, matchesEntity, matchesName, normalize, search } from '../shared/text.ts';
 import { MINIGAME_IDS, type LngLat } from '../shared/types.ts';
@@ -141,4 +141,11 @@ describe('data', () => {
     await expect(d.sub('../x')).rejects.toThrow();
   });
   it('knows all minigames', () => expect(MINIGAME_IDS).toHaveLength(12));
+});
+
+it('missingSteps: what is left to name, whatever has been named', () => {
+  const borders: Record<string, string[]> = { A: ['B', 'X'], B: ['A', 'C'], C: ['B', 'D'], D: ['C', 'Y'], X: ['A'], Y: ['D'], Z: [] }, of = (id: string) => borders[id] ?? [];
+  const left = (...ids: string[]) => missingSteps(ids, 'A', 'D', of);
+  expect([left(), left('X'), left('B'), left('C'), left('B', 'C'), left('B', 'C', 'X')]).toEqual([2, 2, 1, 1, 0, 0]);
+  expect(missingSteps([], 'A', 'Z', of)).toBe(Infinity);
 });

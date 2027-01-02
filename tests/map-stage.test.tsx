@@ -188,7 +188,7 @@ describe('MinigameStage state', () => {
     expect(submit).toHaveBeenCalledOnce(); // nothing entered, nothing sent
   });
   it('counts survival energy as time, and stands still while paused', async () => {
-    const energy = { value: 2, max: 100, drainPerSec: 2, lastDelta: 0, boost: { level: 0, factor: 1, progress: 0 } }; // one second left
+    const energy = { value: 2, max: 100, drainPerSec: 2, lastDelta: 0, boost: { factor: 1, coolPerSec: 0 } }; // one second left
     const v = viewOf(pin('e1'), { msLeft: 60000, energy });
     const paused = (on: boolean) => <StrictMode><MinigameStage view={v} meId="me" data={data} onSubmit={submit} paused={on} /></StrictMode>;
     const r = render(paused(true));
@@ -232,7 +232,7 @@ describe('MinigameStage state', () => {
   });
   describe('survival', () => {
     const config = { ...DEFAULT_CONFIG, mode: 'survival' as const, regions: ['world'] };
-    const energy = { value: 80, max: 100, drainPerSec: 2, lastDelta: 0, boost: { level: 0, factor: 1, progress: 0 } };
+    const energy = { value: 80, max: 100, drainPerSec: 2, lastDelta: 0, boost: { factor: 1, coolPerSec: 0 } };
     const run = (q: Question, over: Partial<SessionView> = {}) => viewOf(q, { config, energy, msLeft: null, players: [player('me')], ...over });
     const choice = (id: string): Question => ({ id, regionId: 'world', game: 'territory-name', territoryId: 'AAA', answerMode: 'choice', choices: countries.map((t) => ({ id: t.id, label: t.name })) });
     const wait = (ms: number) => act(() => new Promise((f) => setTimeout(f, ms)));
@@ -414,8 +414,7 @@ describe('MinigameStage state', () => {
     await act(() => new Promise((f) => setTimeout(f, 200)));
     expect(wheel()).toBe(true);
     expect(onTurn).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(onTurn).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: /Zoom/ })).toBeNull();
   });
 
   // One system: whatever is played, the same card in the same order, and always the answer.
@@ -465,8 +464,9 @@ describe('MinigameStage state', () => {
       // In Match up the cards below the headline are the solution, all of them.
       if (c.q.game === 'stat-match') for (const name of c.on) expect(visible(document.querySelector('.gg-card')!)).toContain(name);
       else expect(visible(document.querySelector('.gg-title')!)).toContain(c.says);
-      expect(document.querySelectorAll('.gg-title .badge')).toHaveLength(1);
-      expect(document.querySelector('.gg-title .badge')!.classList).toContain({ good: 'good', fair: 'fair', miss: 'bad' }[verdict]);
+      // Right needs no sign, it is only said aloud.
+      expect([...document.querySelectorAll('.gg-title .badge')].map((b) => b.classList.contains({ good: '', fair: 'fair', miss: 'bad' }[verdict]))).toEqual(verdict === 'good' ? [] : [true]);
+      if (verdict === 'good') expect(document.querySelector('.gg-title .sr-only')!.textContent).toBe('Right');
       expect(marks().map((m) => m.textContent)).toEqual(expect.arrayContaining(c.on));
       expect(document.querySelectorAll('.gg-card :is(input, .btn.primary)')).toHaveLength(0);
       expect(visible(document.querySelector('.gg-card')!)).not.toMatch(/No answer|Skipped|Said/);

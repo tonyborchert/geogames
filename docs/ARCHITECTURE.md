@@ -33,8 +33,8 @@ Most files start with a comment that says what they are for.
 2. `GameSession` picks a minigame, a region and an item, and lets the minigame build the round: question, solution and grading.
 3. Everybody gets a `SessionView`. It holds the question but **never the solution** until the round is over.
 4. `Game.tsx` shows the frame (energy, time, Skip), `Stage.tsx` the globe and the card of the minigame.
-5. The answer goes back through `GameClient.submit`. The engine grades it, adds points or energy and sends a view with the phase `reveal`, now with the solution.
-6. After 1 to 3 seconds the engine goes on by itself.
+5. The answer goes back through `GameClient.submit`. The engine grades it, adds points and energy and sends a view with the phase `reveal`, now with the solution. Path games also report every step through `GameClient.progress`, so that it pays at once and an unfinished way still counts.
+6. After 1.6 to 3.2 seconds the engine goes on by itself.
 
 Phases: `loading → question → reveal → question → … → finished`, or `error`.
 
@@ -101,7 +101,7 @@ Some tests guard decisions rather than bugs, so a failure may mean "is this real
 A push to `main` runs all checks on GitHub and then publishes `dist/` to GitHub Pages (`.github/workflows/deploy.yml`). If one check fails, the old version stays online.
 
 ## How to …
-**Change the balance.** Usual times and levels: `shared/minigames.ts`. Energy: `ENERGY` and `BOOSTS` in `shared/session.ts`. Points and what counts as close: `shared/scoring.ts`. Then run `npx vitest run tests/engine.test.ts tests/engine-data.test.ts` and update the tables in [GAME.md](GAME.md).
+**Change the balance.** Usual times and levels: `shared/minigames.ts`. Energy: `ENERGY` and `BOOST` in `shared/session.ts`. Points and what counts as close: `shared/scoring.ts`. Then run `npx vitest run tests/engine.test.ts tests/engine-data.test.ts` and update the tables in [GAME.md](GAME.md).
 
 **Change how many statistics Match up shows.** `STATISTICS` in `shared/games/stats.ts`: a number, or `'as needed'`.
 

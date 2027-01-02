@@ -198,6 +198,8 @@ export class Globe {
   private touched = { source: '', id: '', press: false };
   private halo: HTMLElement;
   private shade: HTMLElement;
+  /** Light round the globe in the colour of the answer. */
+  private aura: HTMLElement;
   private observers: { disconnect(): void }[] = [];
   private colors = new Map<string, string>();
   private refitTimer = 0;
@@ -205,6 +207,7 @@ export class Globe {
   constructor(private root: HTMLElement) {
     const add = (cls: string) => root.appendChild(Object.assign(document.createElement('div'), { className: cls }));
     this.halo = add('gg-halo');
+    this.halo.append(this.aura = Object.assign(document.createElement('div'), { className: 'gg-aura' }));
     const box = add('gg-canvas');
     this.shade = add('gg-shade'); // moved under the pins below
     const first = style();
@@ -612,6 +615,26 @@ export class Globe {
     this.runTide();
     const el = this.marks.get(`n-${id}`)?.text;
     el?.animate?.([{ scale: 1 }, { scale: 1.3, offset: 0.35 }, { scale: 0.95, offset: 0.7 }, { scale: 1 }], { duration: 420, easing: 'ease-out' });
+  }
+  /** Answers to a solution: right, the land flashes up and waves run out from the place, the wider the better; wrong, everything gives a jolt. */
+  react(verdict: Verdict, at: LngLat | null, ids: string[]): void {
+    if (reduced() || this.bare) return;
+    const good = verdict === 'good' || verdict === 'perfect', paint = cssPaint(VERDICT_PAINT[verdict]);
+    this.root.style.setProperty('--aura', paint);
+    this.aura.animate?.([{ opacity: 0 }, { opacity: good ? 0.95 : 0.6, offset: 0.2 }, { opacity: 0 }], { duration: good ? 1100 : 600, easing: 'ease-out' });
+    if (verdict === 'miss') this.root.animate?.([0, -9, 8, -6, 4, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 340, easing: 'ease-out' });
+    if (!good) return;
+    this.root.animate?.([{ transform: 'none' }, { transform: `scale(${verdict === 'perfect' ? 1.03 : 1.018})`, offset: 0.25, easing: 'ease-out' }, { transform: 'none' }], { duration: 480, easing: 'ease-out' });
+    const now = performance.now();
+    if (ids.length && !this.scene?.flow) { this.tide.beats = ids.flatMap((id, i) => [0, 330].map((d) => ({ id, at: now + i * 90 + d, ms: 480 }))); this.runTide(); }
+    if (!at) return;
+    const el = document.createElement('div');
+    el.className = 'gg-wave';
+    el.style.setProperty('--ring', paint);
+    el.style.setProperty('--power', String(POWER[verdict]));
+    el.append(...Array.from({ length: verdict === 'perfect' ? 3 : 2 }, (_, i) => { const ring = document.createElement('i'); ring.style.animationDelay = `${0.12 + i * 0.16}s`; return ring; }));
+    const wave = new Marker({ element: el, anchor: 'center', opacityWhenCovered: '0' }).setLngLat(at).addTo(this.map);
+    setTimeout(() => wave.remove(), 1500);
   }
   private runTide(): void {
     const t = this.tide, m = this.map, colours = new Map([...t.shown, ...t.items].map((f) => [f.id, f.color]));

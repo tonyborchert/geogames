@@ -123,6 +123,7 @@ export function SetupForm({ config: c, onChange, names, onNames, modes, shared }
     <div className="setup-form">
       {modes && <div className="mode-pick"><Segmented label="Mode" hideLabel value={c.mode} options={MODES.map((m) => ({ value: m.id, label: m.name, icon: m.id }))} onChange={(mode) => onChange({ ...c, mode })} /></div>}
       <ProfileChips config={c} onChange={onChange} shared={shared} />
+      <div className="hardness"><Segmented label="Difficulty" hideLabel value={c.difficulty} options={[...DIFFICULTIES]} onChange={(difficulty) => onChange({ ...c, difficulty })} /></div>
       <div className={`columns${matrix ? ' matrix-on' : ''}`}>
         <Games c={c} matrix={matrix} onChange={onChange} />
         <Places c={c} onPick={(id) => onChange(toggleRegion(c, id, matrix))} onClear={() => games({ ...c, regions: [], perRegion: {} }, matrix)} />
@@ -136,7 +137,6 @@ export function SetupForm({ config: c, onChange, names, onNames, modes, shared }
       {more && <Dialog title="Options" wide onClose={() => setMore(false)}>
           <div className="options">
             {r.tier && <Segmented label="Countries" value={c.tier} options={[...TIERS]} onChange={(tier) => onChange({ ...c, tier })} />}
-            <Segmented label="Difficulty" value={c.difficulty} options={[...DIFFICULTIES]} onChange={(difficulty) => onChange({ ...c, difficulty })} />
             {r.answer && <Segmented label="Answers" value={c.options.answerMode === 'map' && !r.mapAnswer ? 'type' : c.options.answerMode}
               options={[{ value: 'type', label: 'Type' }, { value: 'choice', label: '4 choices' }, ...(r.mapAnswer ? [{ value: 'map' as const, label: 'Globe (flags)' }] : [])]} onChange={(answerMode) => opt({ answerMode })} />}
             {r.borders && <Segmented label="Borders" value={c.options.borders ? 'on' : 'off'} options={[{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} onChange={(v) => opt({ borders: v === 'on' })} />}

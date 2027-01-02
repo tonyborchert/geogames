@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { destination, distanceKm, greatCircle, sectorScore } from '@shared/geo';
 import { countryOf, partNeighbors, partsOf } from '@shared/landmass';
 import { shortestRoute, type Route } from '@shared/land';
@@ -71,7 +71,7 @@ interface TripProps {
  * colour of the end it hangs together with, and the one that joins both ends is the answer.
  */
 function Trip({ q, from, to, cities, wayOf, note }: TripProps) {
-  const { reveal, locked, submit, view, meId, globe, assets: { all, byId, region } } = usePlay();
+  const { reveal, locked, submit, progress, view, meId, globe, assets: { all, byId, region } } = usePlay();
   const [ids, setIds] = useState<string[]>([]);
   const [again, setAgain] = useState('');
   // Parts of a country that lie apart (Kaliningrad) are linked only by what touches them, so links and colours go by part.
@@ -80,6 +80,9 @@ function Trip({ q, from, to, cities, wayOf, note }: TripProps) {
   const link = joined(ids), way = useMemo(() => (link.connected && wayOf ? wayOf(ids) : null), [ids, link.connected, wayOf]);
   const done = link.connected && ids.length > 0 && (!wayOf || !!way);
   useEffect(() => { if (done && !locked) submit({ type: 'path', ids }); }, [done, ids, locked]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every step closer counts, and in survival it pays at once.
+  const told = useRef('');
+  useEffect(() => { if (!done && !locked && ids.join() !== told.current) { told.current = ids.join(); progress({ type: 'path', ids }); } }, [done, ids, locked]); // eslint-disable-line react-hooks/exhaustive-deps
   const waiting = done && !reveal && view.players.some((p) => p.id !== meId && p.connected && !p.answered);
   useEffect(() => { if (waiting) play('right'); }, [waiting]);
 

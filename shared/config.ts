@@ -20,10 +20,9 @@ export const DEFAULT_CONFIG: GameConfig = {
   timeLimit: 'auto',
 };
 
-/** What Survival starts with: quick games only, and room for the ramp up to small territories, big cities and a globe without border lines. */
+/** What Survival starts with: every minigame, and room for the ramp up to small territories, big cities and a globe without border lines. */
 export const DEFAULT_SURVIVAL: GameConfig = {
   ...DEFAULT_CONFIG,
-  minigames: ['flag-name', 'territory-name', 'outline-name', 'capital-name', 'city-locate', 'territory-click'],
   tier: 3,
   options: { answerMode: 'type', borders: false, cities: 'big' },
 };
@@ -56,7 +55,7 @@ export function validateConfig(input: unknown): GameConfig | null {
     const minigames = gameList(input.minigames);
     if (!minigames || !oneOf(mode, MODES)) return null;
     if (!Array.isArray(regions) || !regions.length || regions.length > CONFIG_LIMITS.regions || !regions.every(isRegionId)) return null;
-    if (!oneOf(tier, [1, 2, 3] as const) || !oneOf(difficulty, [1, 2, 3] as const)) return null;
+    if (!oneOf(tier, [1, 2, 3] as const) || !oneOf(difficulty, [1, 2, 3, 4] as const)) return null;
     if (!oneOf(answerMode, ANSWER_MODES) || !oneOf(cities, CITY_MODES) || typeof borders !== 'boolean') return null;
     if (!isInt(rounds, ...CONFIG_LIMITS.rounds)) return null;
     if (timeLimit !== null && timeLimit !== 'auto' && !isInt(timeLimit, ...CONFIG_LIMITS.timeLimit)) return null;

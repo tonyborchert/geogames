@@ -1,9 +1,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { GameData } from '@shared/data.ts';
 import { formatStat } from '@shared/games/stats.ts';
-import type { GameClient, SessionView } from '@shared/types.ts';
+import type { Answer, GameClient, SessionView } from '@shared/types.ts';
 import type { Turn } from '../net/local.ts';
 import { modeName } from '../ui/catalog.ts';
+import { heatOf } from '../ui/EnergyBar.tsx';
 import { play } from '../ui/feel.ts';
 import { Icon } from '../ui/icons.tsx';
 import { LeaveDialog } from '../ui/Page.tsx';
@@ -16,6 +17,8 @@ const SOUNDS = { perfect: 'perfect', good: 'right', fair: 'close', miss: 'wrong'
 
 /** A keypress or double click that ended the question must not also skip the solution, or answer the next question. */
 const GUARD_MS = 300;
+/** From here on an answer was quick enough for a flash. */
+const FAST = 0.5;
 
 /**
  * Questions and solutions follow each other by themselves. For a moment after a question appears, keys and
@@ -132,11 +135,18 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
     shown.current = key;
     const r = survival ? view.last : hotseat ? Object.values(view.reveal!.results).sort((a, b) => b.score - a.score)[0] : result;
     if (r) play(SOUNDS[verdictOf(r)], Math.max(1, view.streak));
+    if (r && (r.speed ?? 0) >= FAST) play('fast');
     const e = view.energy;
     if (e && view.last && view.last.delta > 0 && (e.value - view.last.delta) / e.max < 0.2) play('air');
   }, [view, roundKey, survival, hotseat, result]);
-  const boost = view.energy?.boost.level ?? 0, boosted = useRef(boost);
-  useEffect(() => { if (boost > boosted.current) play('boost', boost); boosted.current = boost; }, [boost]);
+  const boost = heatOf(view.energy?.boost.factor ?? 1), boosted = useRef(boost);
+  useEffect(() => { if (boost > boosted.current) play('boost', boost); else if (!boost && boosted.current) play('break'); boosted.current = boost; }, [boost]);
+  const steps = view.energy?.step?.n ?? 0;
+  useEffect(() => { if (steps) play('step', steps); }, [steps]);
+
+  // Border hop and Short trip: what has been named so far counts, so there is no "Skip" any more.
+  const [begun, setBegun] = useState(''), turnKey = `${view.question?.id}|${meId}`;
+  const progress = useCallback((a: Answer) => { client.progress?.(a); setBegun(a.type === 'path' && a.ids.length ? turnKey : ''); }, [client, turnKey]);
 
   const waitingTurn = turn?.waiting ?? false;
   const others = view.players.filter((p) => p.connected && p.id !== meId);
@@ -179,7 +189,7 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
       <div ref={stage} className="stage" inert={waitingTurn || paused || undefined}>
         <StageBoundary>
           <Suspense fallback={null}>
-            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} viewTime={client.viewTime} onDrawn={onDrawn} onTurn={mode === 'learn' ? () => hold?.(true) : undefined} paused={!survival && (waitingTurn || paused)} />
+            <MinigameStage view={view} meId={meId} data={data} onSubmit={client.submit} onProgress={progress} effects viewTime={client.viewTime} onDrawn={onDrawn} onTurn={mode === 'learn' ? () => hold?.(true) : undefined} paused={!survival && (waitingTurn || paused)} />
           </Suspense>
         </StageBoundary>
       </div>
@@ -187,8 +197,9 @@ export function Game({ client, view, data, turn, beginTurn, canFinish, reconnect
       {survival && <div className="peril" aria-hidden="true" />}
       <Hud view={view} viewTime={client.viewTime} meId={meId} hotseat={hotseat} paused={waitingTurn || paused} onHome={() => setLeaving(true)} showPlayers={showPlayers} onPlayers={() => setShowPlayers((v) => !v)} />
 
-      {!waitingTurn && view.phase === 'question' && !me?.answered && <div className="hud-go"><button className="btn" onClick={() => client.submit({ type: 'skip' })}>Skip</button></div>}
-      {result && !hotseat && mode !== 'learn' && <Gain key={roundKey} view={view} result={result} />}
+      {!waitingTurn && view.phase === 'question' && !me?.answered && <div className="hud-go"><button className="btn" onClick={() => client.submit({ type: 'skip' })}>{begun === turnKey ? 'Done' : 'Skip'}</button></div>}
+      {result && !hotseat && mode === 'versus' && <Gain key={roundKey} result={result} ms={view.revealMs ?? 2200} />}
+      {view.phase === 'reveal' && !hotseat && ((survival ? view.last : result)?.speed ?? 0) >= FAST && <div key={`f${roundKey}`} className="flash" aria-hidden="true" />}
 
       {/* The stage announces the verdict; this adds what it only draws. */}
       <p className="sr-only" aria-live="polite">{result && `${survival ? `${VERDICTS[verdictOf(view.last ?? result)].word}. ` : ''}${solutionText(view)}${mode === 'versus' ? ` ${pointsOf(result)} points.` : ''}`}</p>

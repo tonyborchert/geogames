@@ -183,6 +183,9 @@ class Room {
         if (this.session && this.view?.phase === 'question' && msg.questionId === this.session.questionId()) this.session.submit(id, msg.answer, msg.questionId);
         return;
       case 'next': if (this.view?.phase === 'reveal') this.session?.next(id); return;
+      case 'progress':
+        if (this.session && this.view?.phase === 'question') this.session.progress(id, msg.answer, msg.questionId);
+        return;
       case 'skip-waiting': {
         const v = this.session?.view();
         if (!v || v.phase !== 'question' || v.msLeft !== null || !v.players.find((p) => p.id === id)?.answered) return;

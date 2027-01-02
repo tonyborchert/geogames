@@ -122,14 +122,15 @@ test('survival can be played by keyboard alone, from one typed question to the n
   await expect(input).toHaveValue('');
 });
 
-test('a run of right answers lifts the boost and a wrong one ends it', async ({ page }) => {
+test('right answers lift the boost and a wrong one ends it', async ({ page }) => {
   await home(page, { minigames: ['capital-name'], tier: 1 });
   const answer = await capitals(page);
   await press(page, 'Survival');
   await asked(page);
   for (let i = 0; i < 3; i++) await answer(true);
   await expect(page.locator('.bar-badge.boost')).toContainText(/×1\.\d+$/);
-  await expect(page.getByLabel('3 correct')).toBeVisible();
+  await expect(page.locator('.hud-count')).toContainText(/^(9\d\d|1,\d{3})/); // three times 300, and more for being quick
+  await expect(page.locator('.hud .icon-check, .gg-title .badge')).toHaveCount(0);
   await answer(false);
   await expect(page.locator('.bar-badge.boost')).toHaveCount(0);
 });

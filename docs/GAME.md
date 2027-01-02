@@ -25,9 +25,9 @@ Several people on one device play Versus in turns ("pass and play", up to 8) or 
 | Pin the city | `city-locate` | a city's name; place a pin | `exp(-km / s)`, s from 910 down to 350 km on the world |
 | On the line | `line-city` | a direction from a city; name any city that way, 500 to 10,000 km off | `(1 - angle / halfAngle)²`, half angle from 45° down to 25° |
 | Find it | `territory-click` | a name; click the place, with or without borders drawn | right or wrong |
-| Border hop | `country-path` | link two countries by naming those between; as few as possible | fewest possible / used, 0 if not linked |
-| Short trip | `city-path` | link two cities over land by naming countries; as short as possible | `1 - 2.5 × (length / shortest - 1) - 0.1 × countries not needed`, 0 if not linked |
-| Figures | `stat-guess` | guess a figure, such as "[84] million" people | falls smoothly with the distance, see below |
+| Border hop | `country-path` | link two countries by naming those between; as few as possible | fewest possible / used, at least 0.5 once linked; before that by how close it is |
+| Short trip | `city-path` | link two cities over land by naming countries; as short as possible | `1 - 2 × (length / shortest - 1) - 0.1 × countries not needed`, at least 0.5 once linked; before that by how close it is |
+| Figures | `stat-guess` | guess a figure, such as "[84] M" people | falls smoothly with the distance, see below |
 | Match up | `stat-match` | cards with three figures each; find the place for each card | share of cards that are right |
 
 "From … down to" means: generous at the start, stricter as the game climbs. On the line and Short trip are not offered inside a single country (`regionKinds` in `shared/minigames.ts`).
@@ -37,6 +37,7 @@ Several people on one device play Versus in turns ("pass and play", up to 8) or 
 ### Border hop and Short trip
 - Only the start and the end country are drawn, nothing else: no borders, no coasts. Each country appears the moment it is named.
 - Countries linked to the start take its colour, those linked to the end the other one; everything else is grey until a link reaches it.
+- **Every step closer counts.** An unfinished way scores 0.49 × the share of the missing countries that have been found, shown as "2 of 3". In Survival each step pays its energy at once. Each name that leads nowhere takes 0.04 off. Once something is named, the button says Done instead of Skip, and the time running out counts what is there.
 - The last link completes the game by itself. Then the best way is shown, in Short trip as a line with its length.
 - Every country of the world may be named. Puzzles are only picked if the best way needs nothing more obscure than a sovereign state.
 - **Separate parts count separately.** Naming Russia after Poland links only Kaliningrad; the rest of Russia waits for a neighbour of its own. Alaska, Cabinda, Nakhchivan and Ceuta work the same way. Countries without a clear main part (Malaysia, Indonesia) are never a start or an end. Islands without a land border take the colour of the part they lie beside. (`shared/landmass.ts`)
@@ -44,7 +45,7 @@ Several people on one device play Versus in turns ("pass and play", up to 8) or 
 - Countries between the ends: 2 to 3 in easy puzzles, 2 to 4 in medium ones, 3 to 5 in hard ones; Short trip never more than 4.
 
 ### Figures
-- The unit beside the field already holds the size, so that one to three digits are enough ("million", "thousand km²"). "84000000" and "84m" are understood too.
+- The unit beside the field already holds the size, so that one to three digits are enough ("M", "K km²"). "84000000" and "84m" are understood too.
 - For sizes the ratio counts: a factor of 2 off is still good at the start (0.52), later only a factor of 1.3. A wild guess is 5 times off at the start, 3 times later. Percentages and years are judged by difference, compared with the spread in the region.
 - Statistics that hardly anybody knows are judged more gently.
 
@@ -71,8 +72,9 @@ One number, `heat`, rises from 0 to 1 and decides three things: how well known t
 | Easy | 0 → 1 | 0 → 0.55 |
 | Medium | 0.33 → 1 | 0.15 → 0.8 |
 | Hard | 0.67 → 1 | 0.35 → 1 |
+| Extreme | 1 from the start | 0.8 → 1 |
 
-In Survival the climb is quicker at first: 35 % of the way at question 20, 60 % at question 40. The content itself has three grades: easy, medium from a heat of 1/3, hard from 2/3. Survival reaches all three, Versus never goes above the chosen one. On this page "easy", "medium" and "hard" mean these grades.
+In Survival the climb is quicker at first: 35 % of the way at question 20, 60 % at question 40. Extreme also starts Survival as fast as it otherwise gets after 15 quick questions. The content itself has three grades: easy, medium from a heat of 1/3, hard from 2/3. Survival reaches all three, Versus never goes above the chosen one. On this page "easy", "medium" and "hard" mean these grades.
 
 **How well known** something is comes from `shared/fame.ts`: people, land and wealth, corrected by hand where they mislead (`KNOWN_LIKE`). Cities start with a hand-made list of 324 famous ones (`shared/famous.ts`), capitals or not. Before question 40 nothing appears that most people have never heard of. Some easy ones always stay in the mix.
 
@@ -80,11 +82,11 @@ In Survival the climb is quicker at first: 35 % of the way at question 20, 60 % 
 
 | Level | Minigames | Appears |
 |---|---|---|
-| 1 | Flags, Name it, Find it | alone for 5 questions, later one in five |
-| 2 | Outline, Capitals, Pin the city | from question 6 |
-| 3 | On the line, Border hop, Short trip, Figures, Match up, Where am I? | from question 13, up to 40 % |
+| 1 | Flags, Name it, Find it | alone for 2 questions, later one in five |
+| 2 | Outline, Capitals, Pin the city | from question 3 |
+| 3 | On the line, Border hop, Short trip, Figures, Match up, Where am I? | from question 6, up to 45 % |
 
-Medium and hard start 6 and 12 questions further on in this table. A level nobody chose is replaced by the next easier one, or else by the easiest there is. Versus runs through the mix of 20 questions, however many rounds it has.
+Medium, hard and extreme start 6, 12 and 18 questions further on in this table. A level nobody chose is replaced by the next easier one, or else by the easiest there is. Versus runs through the mix of 20 questions, however many rounds it has.
 
 **No quick returns.** A place, and every city in it, stays away for 15 questions in all minigames, or as long as possible in small regions.
 
@@ -93,9 +95,9 @@ Medium and hard start 6 and 12 questions further on in this table. A level nobod
 ## What an answer is worth
 Everything follows from the **usual time** of a minigame (`usualSeconds` in `shared/minigames.ts`): how long somebody who knows the answer takes. The longer a game takes, the slower the bar drains, the more is at stake, and the more there is to win.
 
-Values for the first question of a run. "Plus" is a right answer in the usual time without a boost.
+Values for the first question of a run. "Plus" is a right answer in the usual time, without what quickness and a boost add.
 
-| Minigame | Usual time | Drain per s | Cost in that time | Plus | Doing nothing, over after | Versus, perfect |
+| Minigame | Usual time | Drain per s | Cost in that time | Plus | Doing nothing, over after | Versus, perfect but slow |
 |---|---|---|---|---|---|---|
 | Flags, Name it (choice) | 3.5 s | 5.7 | 20 | +19 | 10 s | 200 |
 | Outline, Capitals (choice) | 4 s | 5.3 | 21 | +20 | 11 s | 300 |
@@ -113,51 +115,54 @@ Values for the first question of a run. "Plus" is a right answer in the usual ti
 
 The usual times are estimates; they have never been measured with real players.
 
+**Quick is worth more** (`speedOf`, `SPEED_BONUS` in `shared/scoring.ts`). Quickness is measured by the usual time of the question, so a quick Match up counts like a quick flag: up to half the usual time it is 1, in the usual time 0.5, from one and a half times on 0. A right answer wins up to 50 % more for it, in points and energy. It counts only where there is a clock: in Survival and in Versus with a time limit.
+
 **Close is not wrong** (`shared/scoring.ts`). In the graded games (Where am I?, Pin the city, On the line, Border hop, Short trip, Figures, Match up) the reward grows smoothly with the score, with a last jump for near-perfect answers.
 
-| Score | Shown as | Energy | Boost row |
+| Score | Shown as | Energy | Boost |
 |---|---|---|---|
-| 0.9 and more | perfect, gold | most; 1.4 times the usual plus where hardly anybody is exact | grows |
-| 0.5 to 0.9 | good, green | plus | grows |
+| 0.9 and more | perfect, gold | most; 1.4 times the usual plus where hardly anybody is exact | rises |
+| 0.5 to 0.9 | good, green | plus | rises |
 | 0.15 to 0.5 | fair, neutral | a little | stays |
 | 0.08 to 0.15 | fair, neutral | nothing | stays |
 | below 0.08, skipped, no answer | miss, red | minus | ends |
 
-The other games only know good and miss.
+The other games only know good and miss. In Border hop and Short trip every score from 0.08 on wins its even share.
 
 ## Survival
 It has to be stressful from the first second to the last: only right answers keep you above water.
 
 - The bar holds 100 and starts at 60. The numbers are `ENERGY` in `shared/session.ts`.
-- **Drain:** with T the usual time, a question costs `24 × (T / 5.5)^(0.4 / √pace) × pace × level` in the time T. `pace` = 1 + (usual time of all questions so far / 5.5 s) / 31, so it gets faster and faster. `level` = 0.45 + 0.55 × bar / 60: a full bar runs out fast, a nearly empty one leaves a chance.
+- **Drain:** with T the usual time, a question costs `24 × (T / 5.5)^(0.4 / √pace) × pace × level` in the time T. `pace` = 1 + (usual time of all questions so far / 5.5 s) / 26, so it gets faster and faster. `level` = 0.45 + 0.55 × bar / 60: a full bar runs out fast, a nearly empty one leaves a chance.
 - **Doing nothing** ends the first question after 12 to 14 seconds (longer in slow minigames), later in half of that.
-- **A right answer** wins `1 - exp(-0.75 × (T / 5.5)^0.4 × boost × share)` of what is missing up to 80, where `share` is what its score earns. Low bars recover fast, and nobody gets far above the start.
+- **A right answer** wins `1 - exp(-0.6 × (T / 5.5)^0.4 × boost × share)` of what is missing up to 80, where `share` is what its score and its quickness earn. Low bars recover fast, and nobody gets far above the start.
 - **A miss or a skip** costs 7 on top.
-- **Boost:** ×1.1, ×1.2 and ×1.3 from 3, 5 and 8 right answers in a row.
+- **Boost:** a factor from ×1.00 to ×2.00 on energy and points that never stands still (`BOOST` in `shared/session.ts`). A right answer adds 0.04, a quick one up to 0.12 more. While a question is open it cools by a quarter in the usual time. A miss or a skip ends it.
+- **The score** is the sum of the points, as in Versus, times the boost. It is what the results and the best runs go by.
 - There is no pause, not even by the menu or a hidden tab. The bar only stands still while the solution is shown.
 - At the end every question can be looked at again on the globe.
 
-The default setup uses the six quick minigames and all places; the long ones can be added in Customize.
+The default setup uses every minigame that can be played, and all places.
 
 **Simulated runs** (medians of 75, `tests/engine-data.test.ts`; time for solutions not counted):
 
-| Player | Default setup | All minigames |
+| Player | Default setup | Only the six quick minigames |
 |---|---|---|
-| guesses one of four blindly | 12 s | 15 s |
-| newcomer (right 85 % at first, 35 % half way) | 41 s | 45 s |
-| average (95 % falling to 60 %) | 91 s | 90 s |
-| good (100 % falling to 75 %, quick) | 2:12 | 2:11 |
-| never wrong and very quick | 3:51 | 3:22 |
+| guesses one of four blindly | 19 s | 12 s |
+| newcomer (right 85 % at first, 35 % half way) | 45 s | 42 s |
+| average (95 % falling to 60 %) | 85 s | 86 s |
+| good (100 % falling to 75 %, quick) | 2:21 | 2:08 |
+| never wrong and very quick | 3:19 | 3:40 |
 
 ## After every question
 The solution is always shown, in every mode and whatever happened, also for the question that ended the run. It says how good the answer was and what would have been better, on the globe and in the headline. Then the next question comes by itself (`REVEAL_MS` in `shared/session.ts`):
 
 | | Quick games | Border hop, Short trip, Match up |
 |---|---|---|
-| right, in Survival and Learn | 1 s | 2 s |
-| everything else | 2 s | 3 s |
+| right, in Survival and Learn | 1.6 s | 2.2 s |
+| everything else | 2.2 s | 3.2 s |
 
-Versus with several players always takes 3 s; the end of a Survival run half a second more. Enter, a click or a tap goes on earlier, but not in the first 0.3 s. Online that takes everybody. In Learn, turning the globe holds the solution until the next tap.
+Versus with several players always takes 3.2 s; the end of a Survival run half a second more. Enter, a click or a tap goes on earlier, but not in the first 0.3 s. Online that takes everybody. In Learn, turning the globe holds the solution until the next tap.
 
 ## Places
 - **World and 19 areas,** from Europe to the Pacific islands. "Countries" sets who counts: well known (114), all 197 states, or 48 territories as well.
@@ -173,7 +178,7 @@ It needs a Google key and therefore a running game server ([HOSTING.md](HOSTING.
 
 ## Menu
 - **Home:** Survival, Versus and Learn, each one press away from the first question. Survival and Versus each remember their own setup.
-- **Customize:** profiles, minigames, places; under *Options* also countries, difficulty, way of answering, borders, cities, rounds, time, players and different games per place.
+- **Customize:** profiles, difficulty, minigames, places; under *Options* also countries, way of answering, borders, cities, rounds, time, players and different games per place.
 - **Learn:** choose a place, then one minigame. Progress is kept per place, minigame and set of countries.
 - **Settings:** design, profiles (rename, copy, share as a link, import, delete), name, own Google key, server, sources.
 

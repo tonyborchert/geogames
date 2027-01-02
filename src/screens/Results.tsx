@@ -37,7 +37,7 @@ export function Results({ view, data, meId, again, onHome, actions }: { view: Se
               <li key={p.id} className={`panel${place(p.score) === 1 ? ' first' : ''}`}>
                 {place(p.score) === 1 && winners.length === 1 && <Burst color={p.color} />}
                 <span className="place num">{place(p.score)}</span><i className="dot" style={{ background: p.color }} />
-                <span className="who">{p.name}{place(p.score) === 1 && p.score > 0 && <Icon name="crown" size={20} />}<small className="muted num"><Icon name="check" size={14} />{p.correct}</small></span>
+                <span className="who">{p.name}{place(p.score) === 1 && p.score > 0 && <Icon name="crown" size={20} />}</span>
                 <b className="num"><CountUp from={0} value={p.score} ms={900} /></b>
               </li>
             ))}

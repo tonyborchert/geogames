@@ -32,6 +32,8 @@ export interface Play {
   shared: boolean;
   /** false: not sent, because an answer is already on its way. */
   submit(a: Answer): boolean;
+  /** Border hop and Short trip: what has been named so far. */
+  progress(a: Answer): void;
   assets: Assets;
   globe: Globe | null;
   layout: 'full' | 'corner';

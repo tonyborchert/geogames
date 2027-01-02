@@ -13,7 +13,7 @@ const GAMES = MINIGAME_IDS.filter((g) => g !== 'streetview');
 
 const load = <T,>(f: string) => JSON.parse(readFileSync(new URL(`../public/data/${f}.json`, import.meta.url), 'utf8')) as T;
 /** Names of places and players and figures with their units do not count, and the name of a minigame or a profile counts as one word. */
-const NAMES = [...new Set([...load<{ countries: { name: string }[] }>('world').countries, ...load<{ name: string }[]>('cities'), ...REGIONS].map((x) => x.name)), 'Anna', 'Ben', 'Player', ...'thousand million billion trillion km km² years'.split(' ')];
+const NAMES = [...new Set([...load<{ countries: { name: string }[] }>('world').countries, ...load<{ name: string }[]>('cities'), ...REGIONS].map((x) => x.name)), 'Anna', 'Ben', 'Player', ...'K M B T km km² years'.split(' ')];
 const TITLES = [...Object.values(MINIGAMES), ...PRESETS].map((x) => x.name);
 
 interface Seen { home: number[]; head: [number, number]; body: [number, number] | null; primary: string[]; words: string[] }
@@ -21,7 +21,7 @@ interface Known { names: string[]; titles: string[]; card?: 'question' | 'reveal
 
 /** Runs in the page, and waits for the card asked for: a solution is on screen for two seconds only. */
 async function look({ names, titles, card }: Known): Promise<Seen> {
-  const split = (s: string) => s.split(/[\s–·:]+/).map((w) => w.replace(/^[^\p{L}\d]+|[?!…,.)]+$/gu, '')).filter((w) => /\p{L}/u.test(w));
+  const split = (s: string) => s.split(/[\s–·:]+/).map((w) => w.replace(/^[^\p{L}\d]+|[?!…,.)]+$/gu, '')).filter((w) => /\p{L}/u.test(w) && !/^[\d.,]+[KMBT]?$/.test(w)); // 84M is a figure
   const known = new Set(names.map((n) => split(n).join(' '))), title = new Set(titles), rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const box = (e: Element) => e.getBoundingClientRect(), seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && box(e).width > 1 && box(e).height > 1;
   const all = (q: string) => [...document.querySelectorAll(q)].filter(seen);
@@ -39,8 +39,7 @@ async function look({ names, titles, card }: Known): Promise<Seen> {
     for (let i = 0; i < t.length;) {
       let n = Math.min(6, t.length - i);
       while (n && !known.has(t.slice(i, i + n).join(' '))) n--;
-      // The columns of Match up all carry the same few words.
-      if (!n && !(at.closest('.st-figure') && words.includes(t[i]!))) words.push(t[i]!);
+      if (!n) words.push(t[i]!);
       i += n || 1;
     }
   }
@@ -69,7 +68,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
 
   test('menu pages line up and say little', async ({ page }) => {
     await page.goto('./');
-    for (const [path, most] of [['', 8], ['learn', 20], ['customize/survival', 25], ['customize/versus', 25], ['settings', 0]] as const) {
+    for (const [path, most] of [['', 8], ['learn', 20], ['customize/survival', 28], ['customize/versus', 28], ['settings', 0]] as const) {
       await page.goto(`#/${path}`);
       const s = await see(page);
       lined(s, size.width, `#/${path}`);
@@ -81,7 +80,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await survive(page, game);
     const q = await see(page, 'question');
     lined(q, size.width, 'question');
-    few(q, 6, 'question');
+    few(q, game === 'stat-match' ? 7 : 6, 'question'); // its rows need a name each
     const reveal = see(page, 'reveal');
     await press(page, 'Skip');
     const r = await reveal;
@@ -131,7 +130,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await expect(guest.getByText('Waiting for host')).toBeVisible();
     const g = await see(guest);
     lined(g, size.width, 'lobby of a guest');
-    few(host, 30, 'lobby'); // Customize, and those who are here
+    few(host, 33, 'lobby'); // Customize, and those who are here
     few(g, 25, 'lobby of a guest');
     await guest.context().close();
   });

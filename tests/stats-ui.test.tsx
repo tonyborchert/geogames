@@ -35,9 +35,10 @@ const lying = () => [...document.querySelectorAll('.st-slot')].map((s) => s.getA
 const key = (k: string, on: Element = document.body) => fireEvent.keyDown(on, { key: k });
 
 describe('Match up', () => {
-  it('shows bare figures with one word each, and no answer button before all are placed', () => {
+  it('shows bare figures, what each row is about only once, and no answer button before all are placed', () => {
     render(play(match));
-    expect([...who(0).querySelectorAll('.st-figure')].map((f) => f.textContent)).toEqual(['84 millionpeople', '360,000km²', '$61,000income']);
+    expect([...who(0).querySelectorAll('.st-figure')].map((f) => f.textContent)).toEqual(['84M', '360K', '$61,000']);
+    expect([...document.querySelectorAll('.st-label')].map((l) => l.textContent)).toEqual(['People', 'Areakm²', 'Income']);
     expect(document.querySelector('table')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Answer' })).toBeNull();
     expect(document.body.textContent).not.toMatch(/US\$|per person|20\d\d/);
@@ -83,7 +84,7 @@ describe('Match up', () => {
     expect(draft.current).toBeNull();
     fireEvent.click(card('Cland'));
     expect(draft.current).toEqual({ type: 'match', assign: { r1: 'CCC' } });
-    expect(screen.getByRole('status').textContent).toBe('Cland: 84 million people, 360,000 km², $61,000 income');
+    expect(screen.getByRole('status').textContent).toBe('Cland: People 84M, Area 360K km², Income $61,000');
     fireEvent.click(card('Cland'));
     expect(screen.getByRole('status').textContent).toBe('Cland taken back');
   });
@@ -133,7 +134,7 @@ describe('Figures', () => {
   it('stands ready in its scale and sends the whole number with one Enter', () => {
     render(play(guess));
     expect(document.querySelector('.gg-title')!.textContent).toBe('Population of Aland?');
-    expect(document.querySelector('.st-entry')!.textContent).toBe('million');
+    expect(document.querySelector('.st-entry')!.textContent).toBe('M');
     expect([field().inputMode, document.activeElement]).toEqual(['decimal', field()]);
     fireEvent.change(field(), { target: { value: '84' } });
     expect(draft.current).toEqual({ type: 'number', value: 84e6 });
@@ -143,25 +144,25 @@ describe('Figures', () => {
   it('says how it understood a number typed out, and refuses what is none', () => {
     render(play(guess));
     fireEvent.change(field(), { target: { value: '84000000' } });
-    expect(document.querySelector('.st-entry')!.textContent).toBe('84 million');
+    expect(document.querySelector('.st-entry')!.textContent).toBe('84M');
     fireEvent.change(field(), { target: { value: 'many' } });
     key('Enter', field());
     expect(submit).not.toHaveBeenCalled();
   });
   it('shows the own figure beside the right one on one line', () => {
-    const reveal = { solution: { type: 'number', value: 83.6e6 }, results: { me: result({ answer: { type: 'number', value: 60e6 }, score: 0.7, detail: '60 million' }) } } as unknown as Reveal;
+    const reveal = { solution: { type: 'number', value: 83.6e6 }, results: { me: result({ answer: { type: 'number', value: 60e6 }, score: 0.7, detail: '60M' }) } } as unknown as Reveal;
     const r = render(play(guess, reveal));
-    expect(document.querySelector('.gg-title')!.textContent).toContain('84 million');
-    expect(document.querySelector('.st-guess')!.textContent).toBe('60 million');
+    expect(document.querySelector('.gg-title')!.textContent).toContain('84M');
+    expect(document.querySelector('.st-guess')!.textContent).toBe('60M');
     const at = () => Number(document.querySelector<HTMLElement>('.st-guess')!.style.getPropertyValue('--p'));
     expect(at()).toBeGreaterThan(0.3); expect(at()).toBeLessThan(0.5);
-    r.rerender(play(guess, { ...reveal, results: { me: result({ answer: { type: 'number', value: 9e8 }, score: 0.05, correct: false, detail: '900 million' }) } } as unknown as Reveal));
+    r.rerender(play(guess, { ...reveal, results: { me: result({ answer: { type: 'number', value: 9e8 }, score: 0.05, correct: false, detail: '900M' }) } } as unknown as Reveal));
     expect(at()).toBe(1);
   });
   it('gives each of several players a dot, and the names below', () => {
     const at = (value: number) => result({ answer: { type: 'number', value }, score: 0.7, points: 500, detail: '' });
     render(play(guess, { solution: { type: 'number', value: 83.6e6 }, results: { me: at(60e6), you: at(90e6) } } as unknown as Reveal, {}, [player('me'), player('you')]));
     expect(document.querySelectorAll('.st-dot').length).toBe(2);
-    expect([...document.querySelectorAll('.gg-results li')].map((l) => l.textContent)).toEqual([expect.stringContaining('60 million'), expect.stringContaining('90 million')]);
+    expect([...document.querySelectorAll('.gg-results li')].map((l) => l.textContent)).toEqual([expect.stringContaining('60M'), expect.stringContaining('90M')]);
   });
 });

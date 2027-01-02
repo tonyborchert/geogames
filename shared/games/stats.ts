@@ -5,47 +5,49 @@ import { remember, type Ctx, type GameDef } from './common.ts';
 
 // ───────────────────────── Figures as people say them ─────────────────────────
 
-const STEPS: [number, string][] = [[1e12, ' trillion'], [1e9, ' billion'], [1e6, ' million'], [1, '']];
+/** Short, as on a scoreboard: 1.4B, 84M, 360K. Money is written out up to a million ($61,000), as on a payslip. */
+const STEPS: [number, string][] = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K'], [1, '']], PLAIN = STEPS[4]!;
+const isMoney = (d: Pick<StatDef, 'unit'>) => /^(US)?\$$/.test(d.unit);
 /** Percentages and years live in a narrow range: whole numbers, judged by difference. Everything else by ratio. */
 export const isBounded = (d: Pick<StatDef, 'unit'>) => d.unit.includes('%') || /\byears?\b/i.test(d.unit);
-const stepOf = (v: number, digits: number) => STEPS.find(([s]) => Math.abs(Number(v.toPrecision(digits))) >= s) ?? STEPS[3]!;
-/** Leaving out the decimal of a number below ten would misstate it ("1.4 billion", but "9 million"). */
-const needsDecimal = (v: number) => { const x = Math.abs(v / stepOf(v, 2)[0]); return x < 10 && Math.abs(Math.round(x) - x) >= 0.05 * x; };
+const stepOf = (v: number, digits: number, money: boolean) => STEPS.find(([s]) => !(money && s === 1e3) && Math.abs(Number(v.toPrecision(digits))) >= s) ?? PLAIN;
+/** Leaving out the decimal of a number below ten would misstate it ("1.4B", but "9M"). */
+const needsDecimal = (money: boolean) => (v: number) => { const x = Math.abs(v / stepOf(v, 2, money)[0]); return x < 10 && Math.abs(Math.round(x) - x) >= 0.05 * x; };
 
-/** Two meaningful digits, whole where possible, in words from a million on; `extra` more digits only to keep two rows apart. */
-function rounded(v: number, bounded: boolean, decimal: boolean, extra: number): string {
-  const [step, word] = bounded ? STEPS[3]! : stepOf(v, 2 + extra), x = v / step;
+/** Two meaningful digits, whole where possible, shortened from a thousand on; `extra` more digits only to keep two rows apart. */
+function rounded(v: number, bounded: boolean, money: boolean, decimal: boolean, extra: number): string {
+  const [step, word] = bounded ? PLAIN : stepOf(v, 2 + extra, money), x = v / step;
   const whole = bounded ? !extra && !(x && Math.abs(x) < 1) : !extra && Math.abs(x) < 10 && !decimal;
   const text = whole ? Math.round(x) : bounded ? Number(x.toFixed(Math.max(1, extra))) : Number(x.toPrecision(2 + extra));
   return text.toLocaleString('en-US', { maximumFractionDigits: 6, minimumFractionDigits: bounded && extra ? extra : 0 }) + word;
 }
 
-/** The figures of one statistic that stand side by side, formatted alike: "84 million", "360,000 km²", "$61,000", "81 years", "33%". Different ones never look the same. */
+/** The figures of one statistic that stand side by side, formatted alike: "84M", "360K km²", "$61,000", "81 years", "33%". Different ones never look the same. */
 export function formatStats(values: (number | null)[], { unit }: Pick<StatDef, 'unit'>): string[] {
-  const all = values.filter(v => v !== null), bounded = isBounded({ unit }), decimal = all.some(needsDecimal), different = new Set(all).size;
+  const all = values.filter(v => v !== null), bounded = isBounded({ unit }), money = isMoney({ unit }), decimal = all.some(needsDecimal(money)), different = new Set(all).size;
   let extra = 0;
-  while (extra < 6 && new Set(all.map(v => rounded(v, bounded, decimal, extra))).size < different) extra++;
+  while (extra < 6 && new Set(all.map(v => rounded(v, bounded, money, decimal, extra))).size < different) extra++;
   return values.map(v => {
     if (v === null) return '–';
-    const text = rounded(v, bounded, decimal, extra);
-    return unit === '%' ? `${text}%` : /^(US)?\$$/.test(unit) ? `$${text}` : unit && unit !== 'people' ? `${text} ${unit}` : text;
+    const text = rounded(v, bounded, money, decimal, extra);
+    return unit === '%' ? `${text}%` : money ? `$${text}` : unit && unit !== 'people' ? `${text} ${unit}` : text;
   });
 }
 export type Scale = 1 | 1e3 | 1e6 | 1e9 | 1e12;
-const SCALES: [Scale, string][] = [[1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million'], [1e3, 'thousand'], [1, '']];
+const SCALES: [Scale, string][] = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K'], [1, '']];
 /** The scale in which a figure lies between 1 and 999, as it is entered in Figures. Years and percentages have none. */
 export const scaleOf = (value: number, d: Pick<StatDef, 'unit'>): Scale => (isBounded(d) ? 1 : SCALES.find(([s]) => Number(Math.abs(value).toPrecision(3)) >= s)?.[0] ?? 1);
-/** What stands before and after a figure in this scale: "$" and "thousand", "" and "thousand km²". */
+/** What stands before and after a figure in this scale: "$" and "K", "" and "K km²". */
 export function unitOf({ unit }: Pick<StatDef, 'unit'>, scale: Scale = 1): { before: string; after: string } {
-  const word = SCALES.find(([s]) => s === scale)![1], money = /^(US)?\$$/.test(unit);
+  const word = SCALES.find(([s]) => s === scale)![1], money = isMoney({ unit });
   return { before: money ? '$' : '', after: [word, money || (word && unit === 'people') ? '' : unit.replace(/^births /, '')].filter(Boolean).join(' ') };
 }
-/** A single figure. With the scale of a question it is told in that scale, whole from ten on: "357 thousand km²", "1.4 million". */
+/** A single figure. With the scale of a question it is told in that scale, whole from ten on: "357K km²", "1.4M". */
 export function formatStat(value: number, def: Pick<StatDef, 'unit'>, scale?: Scale): string {
   const x = scale ? value / scale : 0;
   if (!scale || isBounded(def) || x < 0.1 || x >= 1e4) return formatStats([value], def)[0]!;
   const { before, after } = unitOf(def, scale);
-  return `${before}${(x < 10 ? Number(x.toPrecision(2)) : Math.round(x)).toLocaleString('en-US')} ${after === 'people' ? '' : after}`.trim();
+  return `${before}${(x < 10 ? Number(x.toPrecision(2)) : Math.round(x)).toLocaleString('en-US')}${scale > 1 ? '' : ' '}${after === 'people' ? '' : after}`.trim();
 }
 
 // ───────────────────────── What players roughly know ─────────────────────────

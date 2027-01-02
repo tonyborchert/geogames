@@ -60,8 +60,8 @@ export function StatGuess({ q }: { q: Q<'stat-guess'> }) {
 
 // ───────────────────────── Match up ─────────────────────────
 
-/** The one word that goes with a figure. */
-const WORD: Partial<Record<StatId, string>> = { population: 'people', gdpPerCapita: 'income', urban: 'urban', internet: 'online', gdp: 'GDP' };
+/** What a row of figures is about, said once beside it, with the unit unless the figures carry it. */
+const ROW: Partial<Record<StatId, string>> = { population: 'People', area: 'Area', gdpPerCapita: 'Income', lifeExpectancy: 'Life', urban: 'Urban', internet: 'Online', gdp: 'GDP' };
 /** A press that moves less than this is a click. */
 const CLICK_PX = 6;
 /** On a touch screen the card floats above the finger. */
@@ -91,8 +91,9 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
   const flags = spots.every((t) => t.flag);
   const outlines = useAsync(flags ? null : () => data.geo(region.country ?? 'world'), [q.id]).value;
 
-  const figures = q.stats.map((s, k) => formatStats(q.rows.map((r) => r.values[k] ?? null), s).map((text) => (WORD[s.id] || !s.unit ? { text, word: WORD[s.id] ?? '' } : { text: text.replace(` ${s.unit}`, ''), word: s.unit })));
-  const told = q.rows.map((_, i) => figures.map((f) => `${f[i]!.text} ${f[i]!.word}`).join(', '));
+  const figures = q.stats.map((s, k) => formatStats(q.rows.map((r) => r.values[k] ?? null), s).map((text) => text.replace(` ${s.unit}`, '')));
+  const rows = q.stats.map((s, k) => ({ word: ROW[s.id] ?? s.label, unit: figures[k]!.some((f) => /[$%]/.test(f)) || s.unit === 'people' ? '' : s.unit }));
+  const told = q.rows.map((_, i) => figures.map((f, k) => `${rows[k]!.word} ${f[i]!} ${rows[k]!.unit}`.trim()).join(', '));
   const share = q.stats.map((_, k) => { const v = q.rows.map((r) => r.values[k] ?? 0), most = Math.max(...v); return v.map((x) => (most > 0 ? Math.max(0, x / most) : 0)); });
   const name = (id: string) => q.options.find((o) => o.id === id)?.label ?? '';
   const rowOf = (id: string, a: Assign = right ?? assign) => q.rows.find((r) => a[r.rowId] === id)?.rowId ?? null;
@@ -103,7 +104,9 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
   const lie = JSON.stringify(right ?? assign), lay = useRef(lie), shown = useRef(!!right);
   const leave = () => { cards.current.forEach((el, id) => seen.current.set(id, el.getBoundingClientRect())); leaving.current = true; };
   const settle = () => cards.current.forEach((el, id) => {
-    const row = rowOf(id), spot = row && slots.current.get(row);
+    const row = rowOf(id), spot = row ? slots.current.get(row) : undefined;
+    // A spot may be narrower than the place in the tray.
+    el.style.width = spot?.offsetWidth ? `${spot.offsetWidth}px` : '';
     el.style.translate = spot ? `${spot.offsetLeft - el.offsetLeft}px ${spot.offsetTop - el.offsetTop}px` : '';
   });
   const settled = useRef(settle);
@@ -200,11 +203,12 @@ export function StatMatch({ q }: { q: Q<'stat-match'> }) {
   useEffect(() => { if (off) drop(null, false); }, [off]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const thing = (
-    <div ref={board} className="st-match" data-places={q.rows.length} data-figures={q.stats.length} data-held={held ? '' : undefined} data-done={done || undefined} data-solved={right ? '' : undefined}>
-      <div className="st-row">
+    <div ref={board} className="st-match" style={{ '--figures': q.stats.length } as CSSProperties} data-places={q.rows.length} data-figures={q.stats.length} data-held={held ? '' : undefined} data-done={done || undefined} data-solved={right ? '' : undefined}>
+      <div className="st-row st-board">
+        {rows.map(({ word, unit }, k) => <div key={q.stats[k]!.id} className="st-label" style={{ '--k': k + 1 } as CSSProperties} aria-hidden="true"><b>{word}</b>{unit && <span>{unit}</span>}</div>)}
         {q.rows.map((r, i) => (
           <div key={r.rowId} className="st-who" ref={(el) => { if (el) whose.current.set(r.rowId, el); }} data-next={next === r.rowId || undefined} data-over={over === r.rowId || undefined} onClick={() => { if (!off && !assign[r.rowId]) setChosen(r.rowId); }}>
-            {figures.map((f, k) => <div key={q.stats[k]!.id} className="st-figure"><b className="num">{f[i]!.text}</b><span>{f[i]!.word}</span><i style={at(share[k]![i]!)} /></div>)}
+            {figures.map((f, k) => <div key={q.stats[k]!.id} className="st-figure"><b className="num">{f[i]!}</b><i style={at(share[k]![i]!)} /></div>)}
             <button type="button" ref={(el) => { if (el) slots.current.set(r.rowId, el); }} className="st-slot" disabled={off || !!assign[r.rowId]} aria-pressed={next === r.rowId} aria-label={`${told[i]}: ${name((right ?? assign)[r.rowId] ?? '') || 'empty'}`}>?</button>
           </div>
         ))}

@@ -106,6 +106,10 @@ export class RoomConnection {
         this.pendingAnswer = { questionId: q.id, answer };
         this.send({ t: 'answer', ...this.pendingAnswer });
       },
+      progress: (answer) => {
+        const q = this.view?.phase === 'question' ? this.view.question : undefined;
+        if (q && !this.answered()) this.send({ t: 'progress', questionId: q.id, answer });
+      },
       next: () => this.send({ t: 'next' }),
       finish: () => this.finish(),
       skipWaiting: () => this.send({ t: 'skip-waiting' }),

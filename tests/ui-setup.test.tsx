@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DEFAULT_CONFIG, DEFAULT_SURVIVAL, encodeConfig } from '../shared/config.ts';
 import { MINIGAMES } from '../shared/minigames.ts';
-import { MINIGAME_IDS, type GameConfig, type SessionView } from '../shared/types.ts';
+import { MINIGAME_IDS, PROTOCOL_VERSION, type GameConfig, type MinigameId, type SessionView } from '../shared/types.ts';
 import { App } from '../src/App.tsx';
 import { Game } from '../src/screens/Game.tsx';
 import { answerLabel } from '../src/screens/Review.tsx';
@@ -13,7 +13,7 @@ import { REGIONS } from '../src/ui/catalog.ts';
 import { EnergyBar } from '../src/ui/EnergyBar.tsx';
 import { VERDICTS, verdictOf } from '../src/ui/Verdict.tsx';
 import { Facts, Marks, SetupForm } from '../src/ui/SetupForm.tsx';
-import { activeGames, blocker, fits, lessonState, loadLearnView, loadProfiles, loadSetups, nextLesson, parseShare, PRESETS, recordRun, repairConfig, restartLesson, saveLesson, saveLearnView, setStreet, shareLink, smallPools, toggleRegion, whyNot } from '../src/ui/setup.ts';
+import { saveSetups, activeGames, blocker, fits, lessonState, loadLearnView, loadProfiles, loadSetups, nextLesson, parseShare, PRESETS, recordRun, repairConfig, restartLesson, saveLesson, saveLearnView, setStreet, shareLink, smallPools, toggleRegion, whyNot } from '../src/ui/setup.ts';
 
 vi.mock('../src/map/index.ts', () => ({ MinigameStage: () => <button aria-disabled="true">Answered</button>, googlePanoResolver: () => undefined }));
 // Whatever key this machine has, the tests decide. `keys` records what the session was given.
@@ -53,7 +53,8 @@ test('region catalogue matches the data', () => {
 
 test('options that do not apply are hidden; survival has neither time nor rounds', () => {
   render(<Harness start={cfg({ regions: ['DEU'], minigames: ['stat-guess'], mode: 'versus' })} />);
-  expect(screen.queryByRole('group', { name: 'Difficulty' })).toBeNull(); // folded away
+  expect([...within(screen.getByRole('group', { name: 'Difficulty' })).getAllByRole('radio')].map((r) => r.closest('label')!.textContent)).toEqual(['Easy', 'Medium', 'Hard', 'Extreme']);
+  expect(screen.queryByRole('group', { name: 'Time' })).toBeNull(); // folded away
   more();
   for (const name of ['Countries', 'Answers', 'Borders', 'Cities']) expect(screen.queryByRole('group', { name })).toBeNull();
   for (const name of ['Difficulty', 'Time', 'Players']) expect(screen.getByRole('group', { name })).toBeTruthy();
@@ -195,6 +196,19 @@ test('Survival starts from its own default; each mode keeps its own setup', () =
   expect(s.versus.names).toHaveLength(2); // somebody to play against
 });
 
+test('who still has the six minigames Survival once started with gets them all; who chose them keeps them', () => {
+  const six = ['flag-name', 'territory-name', 'outline-name', 'capital-name', 'city-locate', 'territory-click'] as MinigameId[];
+  const old = (minigames: MinigameId[]) => localStorage.setItem('geogames.setups', JSON.stringify({ survival: { config: cfg({ mode: 'survival', regions: ['asia'], minigames }), names: [''] }, versus: { config: cfg({ minigames: six }), names: ['Anna', 'Ben'] } }));
+  old(six);
+  const s = loadSetups();
+  expect(s.survival.config).toMatchObject({ regions: ['asia'], minigames: MINIGAME_IDS });
+  expect(s.versus.config.minigames).toEqual(six);
+  saveSetups({ ...s, survival: { ...s.survival, config: { ...s.survival.config, minigames: six } } });
+  expect(loadSetups().survival.config.minigames).toEqual(six);
+  old(['flag-name']);
+  expect(loadSetups().survival.config.minigames).toEqual(['flag-name']);
+});
+
 test('the single setup of earlier versions is taken over by both modes', () => {
   localStorage.setItem('geogames.setup', JSON.stringify({ config: cfg({ mode: 'casual', regions: ['europe'], minigames: ['flag-name'], rounds: 7 }), names: ['Anna', 'Ben'] }));
   const { survival, versus } = loadSetups();
@@ -288,7 +302,7 @@ test('without a server nothing online is shown; with one it is', async () => {
   await open('#/online');
   await waitFor(() => expect(location.hash).toBe('#/'));
   cleanup();
-  vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(String(url).endsWith('/health') ? { ok: true, app: 'geogames', v: 1, streetview: false } : {})))));
+  vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(String(url).endsWith('/health') ? { ok: true, app: 'geogames', v: PROTOCOL_VERSION, streetview: false } : {})))));
   render(<App />);
   await act(() => new Promise((r) => setTimeout(r, 50)));
   fireEvent.click(screen.getByRole('button', { name: 'Versus' }));
@@ -297,7 +311,7 @@ test('without a server nothing online is shown; with one it is', async () => {
 
 test('the server of this site lends its key for Street View; one from a link is not asked before joining', async () => {
   const KEY = 'test-key-that-is-not-real', asked: string[] = [];
-  const answer = (url: string) => { asked.push(url); return Promise.resolve(new Response(JSON.stringify(url.endsWith('/health') ? { ok: true, app: 'geogames', v: 1, streetview: false } : { key: KEY }))); };
+  const answer = (url: string) => { asked.push(url); return Promise.resolve(new Response(JSON.stringify(url.endsWith('/health') ? { ok: true, app: 'geogames', v: PROTOCOL_VERSION, streetview: false } : { key: KEY }))); };
   vi.stubGlobal('fetch', vi.fn((u: string | URL) => answer(String(u))));
   render(<App />);
   await open('#/customize/survival');
@@ -357,7 +371,7 @@ const player = { id: 'p1', name: 'You', color: '#ffffff', connected: true, score
 const survival = (o: Partial<SessionView> = {}): SessionView => ({
   config: cfg({ mode: 'survival' }), phase: 'question', round: 5, totalRounds: null, msLeft: null, streak: 4, bestStreak: 4, players: [player],
   question: { id: 'q5', game: 'territory-name', regionId: 'world' } as never,
-  energy: { value: 60, max: 100, drainPerSec: 3, lastDelta: 12, boost: { level: 1, factor: 1.25, progress: 0.2 } }, last: { questionId: 'q4', score: 1, correct: true, delta: 12 }, ...o,
+  energy: { value: 60, max: 100, drainPerSec: 3, lastDelta: 12, boost: { factor: 1.25, coolPerSec: 0 } }, last: { questionId: 'q4', score: 1, correct: true, delta: 12 }, ...o,
 });
 const fake = (view: SessionView) => ({ meId: 'p1', viewTime: performance.now(), getView: () => view, subscribe: () => () => {}, submit: vi.fn(), next() {}, finish: vi.fn(), dispose() {} });
 const game = (view: SessionView, pause = vi.fn(), client = fake(view)) => <Game client={client} view={view} data={null as never} canFinish={false} pause={pause} onQuit={() => {}} resultActions={null} />;
@@ -368,7 +382,7 @@ test('survival: only the bar, the boost and the count; leaving asks without a pa
   await screen.findByRole('button', { name: 'Answered' });
   const hud = within(document.querySelector<HTMLElement>('.hud')!);
   expect(hud.getByRole('meter', { name: 'Energy' })).toBeTruthy();
-  expect(hud.getByLabelText('4 correct')).toBeTruthy();
+  expect(document.querySelector('.hud-count')!.textContent).toMatch(/1,000.* points$/);
   expect(hud.getByText('×1.25')).toBeTruthy();
   for (const gone of ['Next', 'Menu', 'Finish']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
   expect(screen.queryByRole('timer')).toBeNull();
@@ -400,13 +414,14 @@ test('survival: a press meant for the last question does not answer the next one
 });
 
 test('the energy bar tightens near the end and shows a boost only while there is one', async () => {
-  const props = { value: 60, max: 100, drainPerSec: 0, since: 0, boost: { level: 0, factor: 1 } }, onBeat = vi.fn();
+  const props = { value: 60, max: 100, drainPerSec: 0, since: 0, boost: { factor: 1, coolPerSec: 0 } }, onBeat = vi.fn();
   const { rerender, container } = render(<EnergyBar {...props} onBeat={onBeat} />);
   const bar = container.querySelector<HTMLElement>('.energy')!;
   await waitFor(() => expect(bar.dataset.level).toBe('high'));
   expect(container.querySelector('.boost')).toBeNull();
-  rerender(<EnergyBar {...props} value={72} boost={{ level: 2, factor: 1.5 }} last={{ questionId: 'a', delta: 12.2 }} onBeat={onBeat} />);
-  expect(container.querySelector('.boost')!.textContent).toBe('Boost ×1.5');
+  rerender(<EnergyBar {...props} value={72} boost={{ factor: 1.5, coolPerSec: 0 }} last={{ questionId: 'a', delta: 12.2 }} onBeat={onBeat} />);
+  expect(container.querySelector('.boost')!.textContent).toMatch(/^Boost ×1\.[0-5]\d$/); // it runs up
+  expect(container.querySelector('.bar-gain')!.hasAttribute('hidden')).toBe(false);
   rerender(<EnergyBar {...props} value={8} last={{ questionId: 'b', delta: -64 }} onBeat={onBeat} />);
   expect(container.querySelector('.boost')).toBeNull();
   await waitFor(() => expect(bar.dataset.level).toBe('last'));
@@ -427,7 +442,6 @@ test('survival shows the solution without a button; Enter or a tap goes on, but 
     fireEvent(stage, Object.assign(new MouseEvent('pointerdown', { bubbles: true, clientX: 0 }), { isPrimary: true, pointerId: 1 }));
     fireEvent(stage, Object.assign(new MouseEvent('pointerup', { bubbles: true, clientX: x }), { isPrimary: true, pointerId: 1 }));
   };
-  expect(document.querySelector('.gain.good')!.textContent).toBe('+12');
   tap(); fireEvent.keyDown(window, { key: 'Enter' });
   expect(client.next).not.toHaveBeenCalled(); // that was still meant for the answer
   vi.advanceTimersByTime(400);

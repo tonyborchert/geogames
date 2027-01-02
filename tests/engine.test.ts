@@ -5,9 +5,9 @@ import { MINIGAMES } from '../shared/minigames.ts';
 import { createRng } from '../shared/rng.ts';
 import { DEFAULT_SURVIVAL, decodeConfig, encodeConfig } from '../shared/config.ts';
 import { destination, QUARTER_KM, sectorScore } from '../shared/geo.ts';
-import { energyShare, pointsFor, verdictOf } from '../shared/scoring.ts';
+import { energyShare, pointsFor, SPEED_BONUS, verdictOf } from '../shared/scoring.ts';
 import { usualSeconds } from '../shared/minigames.ts';
-import { ENERGY, REVEAL_LEAST_MS, REVEAL_MS, GameSession, type SessionDeps } from '../shared/session.ts';
+import { BOOST, ENERGY, REVEAL_LEAST_MS, REVEAL_MS, GameSession, type SessionDeps } from '../shared/session.ts';
 import { MINIGAME_IDS, type Answer, type GameConfig, type GameMode, type MinigameId, type SessionView } from '../shared/types.ts';
 import { clock, config, FILES, fixtureData, panos, players, secret, solve, go } from './fixtures/engine.ts';
 
@@ -34,8 +34,8 @@ describe('round flow', () => {
     v = s.view();
     expect(v.phase).toBe('reveal');
     expect(v.reveal!.results.p1).toMatchObject({ score: 1, correct: true });
-    expect(v.players.map(p => [p.score, p.correct, p.wins])).toEqual([[400, 1, 1], [0, 0, 0]]);
-    expect(v.reveal!.results.p1).toMatchObject({ points: 400 });
+    expect(v.players.map(p => [p.score, p.correct, p.wins])).toEqual([[600, 1, 1], [0, 0, 0]]);
+    expect(v.reveal!.results.p1).toMatchObject({ points: 600, speed: 1, bonus: 200 });
     go(s); go(s);
     expect(s.view().phase).toBe('reveal');
     go(s, 'p2');
@@ -188,12 +188,12 @@ describe('leaving for good', () => {
     s.addPlayer({ id: 'p4', name: 'New', color: '#000' });
     s.removePlayer('p1');
     expect(s.view()).toMatchObject({ phase: 'question', round: 2 });
-    expect(s.view().players).toMatchObject([{ id: 'p1', connected: false, score: 400 }, { id: 'p4' }]);
+    expect(s.view().players).toMatchObject([{ id: 'p1', connected: false, score: 600 }, { id: 'p4' }]);
     expect(Object.keys(s.view().players[0]!)).not.toContain('played');
     s.setConnected('p1', true);
     expect(s.view().players[0]!.connected).toBe(false);
     s.addPlayer({ id: 'p1', name: 'Player 1', color: '#fff' });
-    expect(s.view().players[0]).toMatchObject({ connected: true, score: 400 });
+    expect(s.view().players[0]).toMatchObject({ connected: true, score: 600 });
   });
   it('the table stays small however many come and go', async () => {
     const { s } = await game({ ...flags, mode: 'versus' });
@@ -224,7 +224,7 @@ describe('survival', () => {
 
   it('shows the solution for a moment, then goes on by itself', async () => {
     const { s, time } = await run({ timeLimit: 3 });
-    expect(s.view()).toMatchObject({ round: 1, msLeft: null, energy: { value: 60, max: 100, drainPerSec: DRAIN, boost: { level: 0, factor: 1, progress: 0 } } });
+    expect(s.view()).toMatchObject({ round: 1, msLeft: null, energy: { value: 60, max: 100, drainPerSec: DRAIN, boost: { factor: 1, coolPerSec: 0 } } });
     expect(s.view().last).toBeUndefined();
     time.add(4000);
     const first = s.questionId()!;
@@ -279,7 +279,7 @@ describe('survival', () => {
   it('one miss from half a bar is never the end, and the bar never stays full', async () => {
     const { s, time } = await run();
     const inner = s as unknown as { energy: number };
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 24; i++) { // about as far as a good player gets
       s.submit('p1', solve(s));
       expect(energy(s).value).toBeLessThanOrEqual(ENERGY.top);
       inner.energy = 50; go(s);
@@ -290,16 +290,75 @@ describe('survival', () => {
     time.add(1000); expect(energy(s).drainPerSec).toBe(before); // steady within a question
   });
 
-  it('a row of right answers boosts, a miss or a skip ends it', async () => {
-    const { s } = await run();
-    const seen: [number, number, number][] = [];
-    for (let i = 0; i < 9; i++) { const { boost } = energy(s); seen.push([boost.level, boost.factor, boost.progress]); turn(s, solve(s)); }
-    expect(seen.map(x => x[1])).toEqual([1, 1, 1, 1.1, 1.1, 1.2, 1.2, 1.2, 1.3]);
-    expect(seen.map(x => x[0])).toEqual([0, 0, 0, 1, 1, 2, 2, 2, 3]);
-    expect(seen[1]![2]).toBeCloseTo(1 / 3); expect(seen[4]![2]).toBeCloseTo(0.5); expect(seen[8]![2]).toBe(1);
+  it('every right answer lifts the boost, a quick one more; it cools while one thinks, and a miss or a skip ends it', async () => {
+    const { s, time } = await run();
+    const seen = [energy(s).boost.factor], usual = usualSeconds(s.view().question!);
+    for (let i = 0; i < 9; i++) { turn(s, solve(s)); seen.push(energy(s).boost.factor); }
+    for (let i = 1; i < 7; i++) expect(seen[i]! - seen[i - 1]!).toBeCloseTo(BOOST.right + BOOST.quick);
+    expect(seen.at(-1)).toBe(1 + BOOST.most);
+    const { coolPerSec } = energy(s).boost;
+    time.add(1000 * usual);
+    expect(energy(s).boost.factor).toBeCloseTo(1 + BOOST.most * (1 - BOOST.cool));
+    expect(coolPerSec * usual).toBeCloseTo(BOOST.most * BOOST.cool);
     s.submit('p1', skip);
-    expect(energy(s).boost).toEqual({ level: 0, factor: 1, progress: 0 });
+    expect(energy(s).boost).toEqual({ factor: 1, coolPerSec: 0 });
     expect(energy(s).lastDelta).toBeCloseTo(-ENERGY.loss);
+    const slow = await run();
+    slow.time.add(1500 * usual); slow.s.submit('p1', solve(slow.s));
+    expect(energy(slow.s).boost.factor).toBeCloseTo(1 + BOOST.right);
+    expect(slow.s.view().last!.bonus).toBeUndefined();
+  });
+
+  it('quick answers win more, in energy and points, measured by what the minigame usually takes', async () => {
+    for (const g of ['flag-name', 'stat-match'] as const) {
+      const won = [];
+      for (const share of [0.5, 1, 1.5]) {
+        const { s, time } = await run({ minigames: [g] }), usual = usualSeconds(s.view().question!, secret(s).solution);
+        time.add(1000 * usual * share);
+        const before = energy(s).value, stake = (usual / 5.5) ** ENERGY.stake;
+        s.submit('p1', solve(s));
+        const { last, reveal } = s.view(), speed = 1.5 - share;
+        expect(last!.delta, g).toBeCloseTo(wins(before, 1, stake, 1 + SPEED_BONUS * speed));
+        expect((last!.bonus ?? 0), g).toBeCloseTo(last!.delta - wins(before, 1, stake));
+        won.push(reveal!.results.p1!.points!);
+      }
+      expect(won[0]! / won[2]!, g).toBeCloseTo(1 + SPEED_BONUS, 2); expect(won[1]! / won[2]!, g).toBeCloseTo(1 + SPEED_BONUS / 2, 2);
+    }
+    // Without a clock nobody is hurried.
+    const { s } = await game({ ...flags, mode: 'versus', timeLimit: null });
+    s.submit('p1', solve(s));
+    expect(s.view().players[0]!.score).toBe(400);
+  });
+
+  it('path games pay every step at once, and together no more than the whole', async () => {
+    for (const g of ['country-path', 'city-path'] as const) {
+      const { s } = await run({ minigames: [g] }), best = (secret(s).solution as { ids: string[] }).ids, start = energy(s).value;
+      for (let n = 1; n < best.length; n++) {
+        const before = energy(s).value;
+        s.progress('p1', { type: 'path', ids: best.slice(0, n) });
+        expect(s.view(), g).toMatchObject({ phase: 'question', energy: { step: { n } } });
+        expect(energy(s).value, g).toBeGreaterThan(before);
+        const again = energy(s).value;
+        s.progress('p1', { type: 'path', ids: best.slice(0, n) }); // told twice, paid once
+        expect(energy(s).value, g).toBe(again);
+      }
+      s.submit('p1', { type: 'path', ids: best });
+      const whole = await run({ minigames: [g] });
+      whole.s.submit('p1', solve(whole.s));
+      expect(energy(s).value, g).toBeCloseTo(energy(whole.s).value, 0);
+      expect(energy(s).value).toBeGreaterThan(start);
+    }
+  });
+
+  it('an unfinished way counts when the question is skipped or the time runs out', async () => {
+    const over: Partial<GameConfig> = { mode: 'versus', minigames: ['country-path'], timeLimit: 30 };
+    for (const end of ['skip', 'time'] as const) {
+      const { s, time } = await game(over), best = (secret(s).solution as { ids: string[] }).ids;
+      s.progress('p1', { type: 'path', ids: best.slice(0, 1) });
+      if (end === 'skip') s.submit('p1', skip); else { time.add(31_000); s.tick(); }
+      expect(s.view(), end).toMatchObject({ phase: 'reveal', reveal: { results: { p1: { correct: false, answer: { type: 'path' } } } } });
+      expect(s.view().players[0]!.score, end).toBeGreaterThan(0);
+    }
   });
 
   it('wins follow boost, usual time and closeness', async () => {
@@ -311,9 +370,13 @@ describe('survival', () => {
       s.submit('p1', answer(s));
       return { ...s.view().last!, before, stake };
     };
-    for (const [row, factor] of [[0, 1], [2, 1], [3, 1.1], [5, 1.2]] as const) { const w = await won('flag-name', row, solve); expect(w.delta).toBeCloseTo(wins(w.before, factor)); }
+    const QUICKEST = 1 + SPEED_BONUS;
+    for (const row of [0, 2, 3, 5]) {
+      const w = await won('flag-name', row, solve), above = row * (BOOST.right + BOOST.quick);
+      expect(w.delta).toBeCloseTo(wins(w.before, 1 + above * (1 - (BOOST.cool * 2) / 5.5), 1, QUICKEST));
+    }
     const trip = await won('city-path', 0, solve);
-    expect(trip.stake).toBeGreaterThan(1.4); expect(trip.delta).toBeCloseTo(wins(trip.before, 1, trip.stake));
+    expect(trip.stake).toBeGreaterThan(1.4); expect(trip.delta).toBeCloseTo(wins(trip.before, 1, trip.stake, QUICKEST));
     // Every bit closer pays; only a wild guess costs energy.
     const pin = (km: number) => won('city-locate', 0, s => { const { at } = secret(s).solution as { at: [number, number] }; return { type: 'point', at: destination(at, 180, km) }; });
     const near = [await pin(0), await pin(4), await pin(12), await pin(25), await pin(100)].map(l => l.delta);
@@ -346,7 +409,7 @@ describe('survival', () => {
     expect(s.view().phase).toBe('reveal'); // a little longer, nothing follows
     time.add(REVEAL_MS.end); s.tick();
     const v = s.view();
-    expect(v).toMatchObject({ phase: 'finished', round: 3, energy: { value: 0 }, players: [{ correct: 1, score: 400 }] });
+    expect(v).toMatchObject({ phase: 'finished', round: 3, energy: { value: 0 }, players: [{ correct: 1, score: 600 }] });
     expect(v.history!.map(h => h.question)).toEqual(asked);
     expect(v.history!.map(h => h.reveal.results.p1!.correct)).toEqual([true, false, false]);
     expect(v.history!.map(h => h.reveal.results.p1!.detail)).toEqual(['', '', '']);
@@ -411,6 +474,7 @@ describe('survival', () => {
 
   it('the default setup survives being shared', () => {
     expect(decodeConfig(encodeConfig(DEFAULT_SURVIVAL))).toEqual(DEFAULT_SURVIVAL);
+    for (const difficulty of [1, 2, 3, 4] as const) expect(decodeConfig(encodeConfig({ ...DEFAULT_SURVIVAL, difficulty }))?.difficulty).toBe(difficulty);
   });
 });
 
@@ -451,7 +515,7 @@ describe('the solution is always shown', () => {
     }
   });
 
-  it('takes a second after a right answer, two otherwise, three where there is more to see', async () => {
+  it('shows longer what was missed, and longest where there is more to see', async () => {
     const lasts = async (g: MinigameId, mode: GameMode, answer: (s: GameSession) => Answer, n = 1) => {
       const { s, time } = await game({ mode, minigames: [g], rounds: 5 }, n, { resolvePano: panos }), id = s.questionId();
       for (let i = 1; i <= n; i++) s.submit(`p${i}`, answer(s));
@@ -459,8 +523,8 @@ describe('the solution is always shown', () => {
       while (s.questionId() === id && s.view().phase === 'reveal') { ms += 100; time.add(100); s.tick(); }
       return ms;
     };
-    for (const mode of ['survival', 'learn'] as const) expect([await lasts('flag-name', mode, solve), await lasts('flag-name', mode, () => skip), await lasts('stat-match', mode, solve), await lasts('city-path', mode, () => skip)]).toEqual([1000, 2000, 2000, 3000]);
-    expect([await lasts('flag-name', 'casual', solve), await lasts('flag-name', 'versus', solve), await lasts('flag-name', 'versus', solve, 2), await lasts('country-path', 'versus', solve)]).toEqual([2000, 2000, 3000, 3000]);
+    for (const mode of ['survival', 'learn'] as const) expect([await lasts('flag-name', mode, solve), await lasts('flag-name', mode, () => skip), await lasts('stat-match', mode, solve), await lasts('city-path', mode, () => skip)]).toEqual([1600, 2200, 2200, 3200]);
+    expect([await lasts('flag-name', 'casual', solve), await lasts('flag-name', 'versus', solve), await lasts('flag-name', 'versus', solve, 2), await lasts('country-path', 'versus', solve)]).toEqual([2200, 2200, 3200, 3200]);
   });
 
   it('on this device it can be held to look around, and Next ends that', async () => {
@@ -816,7 +880,7 @@ describe('answers per minigame', () => {
     }
   });
 
-  it('country-path: optimal / used, 0 when not connected', async () => {
+  it('country-path: optimal / used when linked, and every step towards it counts', async () => {
     const { s } = await one('country-path');
     const round = secret(s), best = (round.solution as { ids: string[] }).ids;
     const { from, to } = round.question as { from: string; to: string };
@@ -824,13 +888,16 @@ describe('answers per minigame', () => {
     expect(round.grade({ type: 'path', ids: [...best, ...spare] })!.score).toBeCloseTo(best.length / (best.length + 2));
     expect(round.grade({ type: 'path', ids: [from, ...best, to] })!.score).toBe(1);
     expect(round.grade({ type: 'path', ids: [] })!.score).toBe(0);
-    expect(round.grade({ type: 'path', ids: best.slice(1) })!.score).toBe(0);
+    const part = round.grade({ type: 'path', ids: best.slice(1) })!;
+    expect(part.score).toBeCloseTo((0.49 * (best.length - 1)) / best.length);
+    expect(part.detail).toBe(`${best.length - 1} of ${best.length}`);
   });
-  it('city-path: naming everything does not win', async () => {
+  it('city-path: naming everything earns no more than half', async () => {
     const { s } = await one('city-path');
     const { solution, grade } = secret(s), best = (solution as { ids: string[] }).ids;
     expect(grade({ type: 'path', ids: [...best].reverse() })!.score).toBe(1);
-    expect(grade({ type: 'path', ids: ['PRT', 'ESP', 'FRA', 'BEL', 'LUX', 'NLD', 'DEU', 'CHE', 'AUT', 'CZE', 'POL', 'GBR'] })!.score).toBeLessThan(0.5);
+    expect(grade({ type: 'path', ids: ['PRT', 'ESP', 'FRA', 'BEL', 'LUX', 'NLD', 'DEU', 'CHE', 'AUT', 'CZE', 'POL', 'GBR'] })!.score).toBe(0.5);
+    for (let n = 1; n < best.length; n++) expect(grade({ type: 'path', ids: best.slice(0, n) })!.score).toBeCloseTo((0.49 * n) / best.length);
     expect(grade({ type: 'path', ids: [] })!.score).toBe(0);
   });
   it('line-city: cities next to the origin do not count', async () => {
@@ -872,7 +939,7 @@ describe('full games', () => {
       const rand = () => (r = (r * 48271) % 2147483647) / 2147483647;
       const check = (v: SessionView) => {
         if (v.energy) { expect(v.energy.value).toBeGreaterThanOrEqual(0); expect(v.energy.value).toBeLessThanOrEqual(100); }
-        for (const p of v.players) expect(p.score).toBeLessThanOrEqual(2300 * v.round);
+        for (const p of v.players) expect(p.score).toBeLessThanOrEqual(2300 * 3 * v.round);
       };
       await s.start();
       let rounds = 0;

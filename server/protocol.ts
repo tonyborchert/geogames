@@ -6,7 +6,7 @@ import type { Answer } from '../shared/types';
 export type SafeMsg =
   | { t: 'join'; v: number; name: string; room?: string; token?: string; instanceId?: string; avatar?: string }
   | { t: 'config'; config: unknown }
-  | { t: 'answer'; questionId: string; answer: Answer }
+  | { t: 'answer' | 'progress'; questionId: string; answer: Answer }
   | { t: 'start' | 'next' | 'skip-waiting' | 'finish' | 'lobby' | 'leave' | 'ping' };
 
 export const MAX_MESSAGE_BYTES = 32 * 1024;
@@ -43,9 +43,9 @@ export function parseMessage(raw: string): SafeMsg | null {
       return msg;
     }
     case 'config': return isObj(x.config) ? { t: 'config', config: x.config } : null;
-    case 'answer': {
+    case 'answer': case 'progress': {
       const answer = parseAnswer(x.answer);
-      return answer && isStr(x.questionId, 200) ? { t: 'answer', questionId: x.questionId, answer } : null;
+      return answer && isStr(x.questionId, 200) ? { t: x.t, questionId: x.questionId, answer } : null;
     }
     case 'start': case 'next': case 'skip-waiting': case 'finish': case 'lobby': case 'leave': case 'ping': return { t: x.t };
     default: return null;

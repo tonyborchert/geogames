@@ -15,11 +15,11 @@ export const HudFrame = ({ onHome, children }: { onHome?(): void; children?: Rea
   <header className="hud"><div className="hud-row"><HomeButton ask={onHome} />{children}</div></header>;
 
 /** The bar for time and progress, 0..1; it looks like the energy bar. */
-export function Bar({ value, tone = 'accent', badge, label, role = 'progressbar' }: { value: number; tone?: 'accent' | 'good' | 'low'; badge?: ReactNode; label: string; role?: 'progressbar' | 'timer' }) {
+export function Bar({ value, tone = 'accent', badge, label, role = 'progressbar', ms }: { value: number; /** Takes this long to get to its value. */ ms?: number; tone?: 'accent' | 'good' | 'low'; badge?: ReactNode; label: string; role?: 'progressbar' | 'timer' }) {
   const x = Math.min(1, Math.max(0, value));
   return (
     <div className="bar-box">
-      <div className="bar" data-level={tone} role={role} aria-label={label} {...(role === 'progressbar' && { 'aria-valuenow': Math.round(x * 100) })}><span className="bar-fill" style={{ transform: `translateX(${(x - 1) * 100}%)` }} /></div>
+      <div className="bar" data-level={tone} role={role} aria-label={label} {...(role === 'progressbar' && { 'aria-valuenow': Math.round(x * 100) })}><span className="bar-fill" style={{ transform: `translateX(${(x - 1) * 100}%)`, ...(ms && { transition: `transform ${ms}ms cubic-bezier(.3, 0, .3, 1)` }) }} /></div>
       {badge !== undefined && <b className="bar-badge num" aria-hidden="true">{badge}</b>}
     </div>
   );
@@ -45,12 +45,14 @@ export function Hud({ view, viewTime, meId, hotseat, paused, onHome, showPlayers
   const round = Math.max(1, view.round);
   const rank = me ? 1 + view.players.filter((p) => p.score > me.score).length : 0;
 
-  const bar = energy ? <EnergyBar value={energy.value} max={energy.max} drainPerSec={view.phase === 'question' ? energy.drainPerSec : 0} since={viewTime} boost={energy.boost} last={last} onBeat={(n) => play('beat', n)} />
+  const bar = energy ? <EnergyBar value={energy.value} max={energy.max} drainPerSec={view.phase === 'question' ? energy.drainPerSec : 0} since={viewTime} boost={energy.boost} last={last} step={energy.step} revealMs={view.revealMs} tone={last && !energy.step ? VERDICTS[verdictOf(last)].tone : 'good'} onBeat={(n) => play('beat', n)} onTick={(n) => play('tick', n)} />
     : learn ? <Bar tone="good" value={learn.mastered / learn.total} label="Progress" />
-    : view.config.timeLimit !== null ? <Clock key={`${view.round}:${meId}`} msLeft={view.msLeft} since={viewTime} running={asking} />
+    : view.config.timeLimit !== null ? <Clock key={`${view.round}:${meId}`} msLeft={view.msLeft} since={viewTime} running={asking} revealMs={view.revealMs} />
     : <Bar value={(view.round - (view.phase === 'question' ? 1 : 0)) / (totalRounds ?? 1)} label="Progress" />;
-  const count = energy ? <span className="hud-count num" aria-label={`${me?.correct ?? 0} correct`}><Icon name="check" size={18} /><b key={me?.correct} className="pop">{me?.correct ?? 0}</b></span>
-    : versus && me && <span className="hud-count num"><b><CountUp value={me.score} /></b>{many && !hotseat && <small key={rank} className="pop">#{rank}</small>}</span>;
+  // The points run up while the plus is on its way: in survival along with the energy, in versus once they have flown over.
+  const showing = view.revealMs ?? 1600;
+  const count = energy ? <span className="hud-count num"><b><CountUp value={me?.score ?? 0} ms={showing * 0.7} /></b><span className="sr-only"> points</span></span>
+    : versus && me && <span className="hud-count num"><b><CountUp value={me.score} ms={showing * 0.35} delay={showing * 0.32} /></b>{many && !hotseat && <small key={rank} className="pop">#{rank}</small>}</span>;
   return (
     <HudFrame onHome={onHome}>
       {bar}
@@ -67,43 +69,43 @@ export function Hud({ view, viewTime, meId, hotseat, paused, onHome, showPlayers
   );
 }
 
-function Clock({ msLeft, since, running }: { msLeft: number | null; since: number; running: boolean }) {
+/** During the solution the time that was left runs out of the bar, into the points. */
+function Clock({ msLeft, since, running, revealMs }: { msLeft: number | null; since: number; running: boolean; revealMs?: number }) {
   const elapsed = useElapsed(since, running && msLeft !== null);
   const left = msLeft === null ? null : Math.max(0, msLeft - elapsed);
-  // The longest time seen in a question is its full time; the contract carries no total. What was left stays on the bar during the solution.
+  // The longest time seen in a question is its full time; the contract carries no total.
   const seen = useRef({ full: 0, left: 0 });
   if (left !== null) seen.current = { full: Math.max(seen.current.full, left), left };
   const { full, left: rest } = seen.current, secs = left === null ? null : Math.ceil(left / 1000), low = secs !== null && secs <= 5;
   return <>
-    <Bar role="timer" tone={low ? 'low' : 'accent'} value={full ? rest / full : 1} label={secs === null ? 'Time' : `${secs} seconds left`} badge={running && secs !== null ? secs : undefined} />
+    <Bar role="timer" tone={low ? 'low' : 'accent'} value={revealMs ? 0 : full ? rest / full : 1} ms={revealMs && revealMs * 0.6} label={secs === null ? 'Time' : `${secs} seconds left`} badge={running && secs !== null ? secs : undefined} />
     <span className="sr-only" aria-live="polite">{running && secs !== null && secs <= 10 && secs > 0 ? '10 seconds left' : ''}</span>
   </>;
 }
 
 /**
- * What the answer brought, the first thing to see: it pops up beside the headline in the colour of the verdict and flies
- * to where it counts, the tip of the energy bar or the score.
+ * Versus: what the answer brought pops up beside the headline in the colour of the verdict, quickness with a flash, and flies to the score.
+ * In survival the plus rides on the energy bar instead.
  */
-export function Gain({ view, result }: { view: SessionView; result: AnswerResult }) {
-  const el = useRef<HTMLElement>(null), { energy, last } = view;
-  const gain = energy ? Math.round(last?.delta ?? 0) : pointsOf(result);
+export function Gain({ result, ms }: { result: AnswerResult; /** How long the solution shows. */ ms: number }) {
+  const el = useRef<HTMLElement>(null), points = pointsOf(result), bonus = result.bonus ?? 0;
   useEffect(() => {
     const chip = el.current!, game = chip.closest('.game')!, card = game.querySelector('.gg-card')?.getBoundingClientRect();
-    const to = game.querySelector(energy ? '.bar' : '.hud-count')?.getBoundingClientRect(), at = energy ? energy.value / energy.max : 0.5;
+    const to = game.querySelector('.hud-count')?.getBoundingClientRect();
     const { width: w, height: h } = chip.getBoundingClientRect(), right = card ? card.right + 14 + w < innerWidth : false;
     const x = right ? card!.right + 14 : (innerWidth - w) / 2, y = right ? card!.top + 6 : (card?.bottom ?? 80) + 12;
     chip.style.translate = `${x}px ${y}px`;
     if (!to || reducedMotion()) return;
-    const by = [Math.max(to.left, Math.min(innerWidth - w - 4, to.left + to.width * at - w / 2)) - x, to.top + to.height / 2 - h / 2 - y] as const, there = `translate(${by[0]}px, ${by[1]}px)`;
+    const by = [Math.max(to.left, Math.min(innerWidth - w - 4, to.left + to.width * 0.5 - w / 2)) - x, to.top + to.height / 2 - h / 2 - y] as const, there = `translate(${by[0]}px, ${by[1]}px)`;
     animate(chip, [
-      { transform: 'scale(.3)', opacity: 0 }, { transform: 'scale(1.15)', opacity: 1, offset: 0.12 }, { transform: 'none', offset: 0.18 }, { transform: 'none', opacity: 1, offset: 0.45, easing: 'ease-in' },
+      { transform: 'scale(.3)', opacity: 0 }, { transform: 'scale(1.2)', opacity: 1, offset: 0.1 }, { transform: 'none', offset: 0.16 }, { transform: 'none', opacity: 1, offset: 0.55, easing: 'ease-in' },
       // Where it has to cross the headline, it lets the answer shine through.
-      { transform: `translate(${by[0] / 2}px, ${by[1] / 2}px) scale(.8)`, opacity: right ? 1 : 0.1, offset: 0.6, easing: 'ease-out' },
-      { transform: `${there} scale(.6)`, opacity: 1, offset: 0.75 }, { transform: `${there} scale(.6)`, opacity: 1, offset: 0.9 }, { transform: `${there} scale(.4)`, opacity: 0 },
-    ], { duration: 950, fill: 'forwards' });
+      { transform: `translate(${by[0] / 2}px, ${by[1] / 2}px) scale(.8)`, opacity: right ? 1 : 0.1, offset: 0.68, easing: 'ease-out' },
+      { transform: `${there} scale(.6)`, opacity: 1, offset: 0.8 }, { transform: `${there} scale(.4)`, opacity: 0 },
+    ], { duration: ms * 0.5, fill: 'forwards' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return <b ref={el} className={`gain num ${VERDICTS[verdictOf(energy && last ? last : result)].tone}`} aria-hidden="true">{gain < 0 ? '−' : '+'}{Math.abs(gain).toLocaleString('en')}</b>;
+  return <b ref={el} className={`gain num ${VERDICTS[verdictOf(result)].tone}`} aria-hidden="true">+{points.toLocaleString('en')}{bonus > 0 && <span className="gain-bolt"><Icon name="survival" size={22} /></span>}</b>;
 }
 
 function Standings({ view, meId }: { view: SessionView; meId: string }) {
